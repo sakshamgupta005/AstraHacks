@@ -1,0 +1,303 @@
+# Physical and behavioural parameters.
+#
+# Every leaf is {value, unit, source}. The source must start with one of:
+#   "lab paper:"          published lab data (or a fit to it)
+#   "approx "             rough public figures, to be replaced with official data
+#   "assumption"          our guess, with the reason
+#   "physical constant:"  textbook constant
+#   "field-measured:"     measured at a real Battery Smart station  (NONE YET)
+# tests/test_params.py enforces this. Nothing invented may be labelled "measured".
+
+battery:
+  chemistry:
+    value: LFP
+    unit: "-"
+    source: "assumption: LFP per project brief; confirm against Battery Smart pack spec"
+  nominal_voltage_v:
+    value: 51.2
+    unit: V
+    source: "assumption: 16S LFP (16 x 3.2 V), a common e-rickshaw/2W pack voltage; replace with pack spec"
+  series_cells:
+    value: 16
+    unit: cells
+    source: "assumption: follows from 51.2 V nominal LFP"
+  nominal_kwh:
+    value: 2.56
+    unit: kWh
+    source: "assumption: 51.2 V x 50 Ah swappable pack; replace with pack spec"
+  internal_resistance_ohm:
+    value: 0.06
+    unit: ohm
+    source: "assumption: typical pack-level DC resistance for a ~50 Ah 16S LFP pack incl. interconnects"
+  thermal_mass_j_per_k:
+    value: 22000
+    unit: J/K
+    source: "assumption: ~22 kg pack x ~1000 J/(kg K)"
+  thermal_tau_s:
+    value: 5400
+    unit: s
+    source: "assumption: ~1.5 h cooling time constant for an enclosed pack in still air"
+  ocv_soc_points:
+    value: [0, 5, 10, 20, 40, 60, 80, 90, 95, 100]
+    unit: "%"
+    source: "assumption: generic LFP OCV shape; replace with cell datasheet"
+  ocv_cell_v:
+    value: [2.50, 3.00, 3.15, 3.22, 3.27, 3.30, 3.33, 3.35, 3.38, 3.45]
+    unit: V/cell
+    source: "assumption: generic LFP OCV shape (flat ~3.3 V plateau); replace with cell datasheet"
+  max_age_days:
+    value: 730
+    unit: days
+    source: "assumption: fleet commissioned uniformly over the past ~2 years"
+  prior_temp_c:
+    value: 30
+    unit: degC
+    source: "assumption: average pack temperature before the simulation, used to age the fleet to its start SoH"
+  prior_soc_pct:
+    value: 60
+    unit: "%"
+    source: "assumption: average SoC before the simulation, used to age the fleet to its start SoH"
+  prior_fec_per_day:
+    value: 0.7
+    unit: FEC/day
+    source: "assumption: matches the simulated fleet's average daily throughput"
+  manufacturing_soh_sd_pct:
+    value: 0.5
+    unit: "%"
+    source: "assumption: cell-to-cell spread at commissioning"
+  bms_soh_noise_sd_pct:
+    value: 0.3
+    unit: "%"
+    source: "assumption: BMS SoH estimates are noisy at the sub-percent level"
+
+segments:
+  E_RICKSHAW:
+    share:
+      value: 0.6
+      unit: fraction
+      source: "assumption: e-rickshaws are the core segment; real split not public"
+    wh_per_km:
+      value: 55
+      unit: Wh/km
+      source: "assumption: approx public e-rickshaw consumption, ~45-70 Wh/km loaded"
+    daily_km_mean:
+      value: 110
+      unit: km/day
+      source: "assumption: typical e-rickshaw daily distance, ~100-120 km"
+    daily_km_sd:
+      value: 20
+      unit: km/day
+      source: "assumption: driver-to-driver spread"
+    shift_start_hour_mean:
+      value: 7.5
+      unit: h (IST)
+      source: "assumption: morning start, to be field-measured (rush hours)"
+    shift_start_hour_sd:
+      value: 1.0
+      unit: h
+      source: "assumption: spread of start times"
+    shift_length_h:
+      value: 11
+      unit: h
+      source: "assumption: long single shift typical for e-rickshaw drivers"
+  DELIVERY_2W:
+    share:
+      value: 0.4
+      unit: fraction
+      source: "assumption: remainder of the fleet"
+    wh_per_km:
+      value: 28
+      unit: Wh/km
+      source: "assumption: approx public low-speed e-scooter consumption, ~25-35 Wh/km"
+    daily_km_mean:
+      value: 100
+      unit: km/day
+      source: "assumption: full-time delivery rider daily distance"
+    daily_km_sd:
+      value: 25
+      unit: km/day
+      source: "assumption: rider-to-rider spread"
+    shift_start_hour_mean:
+      value: 10.5
+      unit: h (IST)
+      source: "assumption: late-morning start covering lunch and dinner peaks, to be field-measured"
+    shift_start_hour_sd:
+      value: 2.0
+      unit: h
+      source: "assumption: spread of start times"
+    shift_length_h:
+      value: 10
+      unit: h
+      source: "assumption: full-time rider shift"
+
+drivers:
+  swap_threshold_soc_mean:
+    value: 20
+    unit: "%"
+    source: "assumption: drivers swap at ~20 % SoC, to be field-measured from swap logs"
+  swap_threshold_soc_sd:
+    value: 6
+    unit: "%"
+    source: "assumption: driver-to-driver spread"
+  swap_threshold_soc_min:
+    value: 5
+    unit: "%"
+    source: "assumption: clip"
+  swap_threshold_soc_max:
+    value: 40
+    unit: "%"
+    source: "assumption: clip"
+  load_factor_mean:
+    value: 1.0
+    unit: x Wh/km
+    source: "assumption: 1.0 = nominal load"
+  load_factor_sd:
+    value: 0.15
+    unit: x Wh/km
+    source: "assumption: overloading drivers draw more energy and current"
+  load_factor_min:
+    value: 0.7
+    unit: x Wh/km
+    source: "assumption: clip"
+  load_factor_max:
+    value: 1.6
+    unit: x Wh/km
+    source: "assumption: clip"
+  speed_noise_sd:
+    value: 0.3
+    unit: fraction
+    source: "assumption: tick-to-tick variation in driving speed (traffic, stops)"
+  min_soc_gain_pct:
+    value: 10
+    unit: "%"
+    source: "assumption: a driver won't take a pack that isn't meaningfully fuller than theirs"
+  min_minutes_between_swaps:
+    value: 20
+    unit: min
+    source: "assumption: after a failed or partial swap a driver drives on before trying again"
+  p_home_station:
+    value: 0.8
+    unit: probability
+    source: "assumption: drivers mostly swap at their home station, otherwise the nearest other"
+  deg_per_km:
+    value: 0.009
+    unit: deg/km
+    source: "physical constant: ~1/111 degree of latitude per km"
+
+stations:
+  shelf_temp_offset_c_mean:
+    value: 3.0
+    unit: degC
+    source: "assumption, to be field-measured: shop interior warmer than outside air"
+  shelf_temp_offset_c_sd:
+    value: 1.5
+    unit: degC
+    source: "assumption: shops differ (ventilation, roof, crowding)"
+  demand_weight_sigma:
+    value: 0.5
+    unit: lognormal sigma
+    source: "assumption: some stations are much busier than others"
+  chargers_per_pack:
+    value: 0.35
+    unit: chargers per stocked pack
+    source: "assumption: sized so a typical station keeps up with its daily swaps"
+  slots_per_pack:
+    value: 1.1
+    unit: slots per stocked pack
+    source: "assumption: a little spare shelf space"
+
+charging:
+  default_c_rate:
+    value: 0.5
+    unit: 1/h
+    source: "assumption: ~25 A shop charger on a 50 Ah pack"
+  taper_start_soc:
+    value: 90
+    unit: "%"
+    source: "assumption: crude CC-CV, current tapers linearly above this SoC"
+  taper_min_fraction:
+    value: 0.15
+    unit: fraction of CC current
+    source: "assumption: current at 100 % SoC relative to CC current"
+  efficiency:
+    value: 0.95
+    unit: fraction
+    source: "assumption: energy reaching the cells / energy from the charger"
+  extra_heat_fraction:
+    value: 0.02
+    unit: fraction of charge power
+    source: "assumption: share of charging power dissipated as heat in the pack beyond I^2 R"
+  full_soc_pct:
+    value: 98
+    unit: "%"
+    source: "assumption: a pack at or above this SoC counts as full for handout"
+  baseline_target_soc_pct:
+    value: 100
+    unit: "%"
+    source: "assumption: shops charge to 100 % today (project brief)"
+
+weather:
+  monthly_max_c:
+    value: [21, 24, 30, 36, 40, 39, 35, 34, 34, 33, 28, 23]
+    unit: degC
+    source: "approx IMD normals — replace with official data"
+  monthly_min_c:
+    value: [7, 10, 15, 21, 26, 28, 27, 27, 25, 19, 13, 8]
+    unit: degC
+    source: "approx IMD normals — replace with official data"
+  peak_hour_local:
+    value: 15
+    unit: h (IST)
+    source: "assumption: daily max around mid-afternoon, min ~12 h earlier"
+
+aging:
+  gas_constant:
+    value: 8.314
+    unit: J/(mol K)
+    source: "physical constant: molar gas constant"
+  calendar:
+    k_ref_pct_per_sqrt_day:
+      value: 0.13
+      unit: "% SoH / sqrt(day)"
+      source: "lab paper: order of magnitude for LFP/graphite at 25 degC, 100 % SoC (~2.5 % in year 1), cf. Naumann et al. 2018, J. Energy Storage 17 — approximate fit, verify"
+    t_ref_c:
+      value: 25
+      unit: degC
+      source: "lab paper: reference temperature of the Arrhenius fit"
+    ea_j_per_mol:
+      value: 50000
+      unit: J/mol
+      source: "lab paper: LFP calendar-ageing activation energies reported ~30-60 kJ/mol (e.g. Naumann et al. 2018); mid value"
+    soc_factor_at_0:
+      value: 0.4
+      unit: x rate at 100 % SoC
+      source: "lab paper: calendar ageing rises with SoC for LFP (Naumann et al. 2018); linear shape and endpoint are our simplification"
+  cycle:
+    k_pct_per_fec:
+      value: 0.005
+      unit: "% SoH / full equivalent cycle"
+      source: "lab paper: LFP cells commonly reach ~80 % SoH after ~3,000-5,000 FEC at moderate C-rate, 25 degC (cf. Naumann et al. 2020, J. Power Sources 451) — approximate"
+    t_ref_c:
+      value: 25
+      unit: degC
+      source: "lab paper: reference temperature"
+    ea_j_per_mol:
+      value: 30000
+      unit: J/mol
+      source: "assumption: cycle ageing accelerates with temperature, magnitude assumed"
+    ref_c_rate:
+      value: 0.5
+      unit: 1/h
+      source: "assumption: reference C-rate with no extra stress"
+    c_rate_slope:
+      value: 0.6
+      unit: extra factor per 1/h above ref
+      source: "assumption: higher C-rate accelerates ageing (direction from literature, magnitude assumed)"
+    low_soc_threshold_pct:
+      value: 20
+      unit: "%"
+      source: "assumption: working the pack below this SoC is a deep drain"
+    low_soc_extra_factor:
+      value: 1.5
+      unit: extra factor at 0 % SoC
+      source: "assumption: deep-discharge stress, linear from threshold to 0 %"

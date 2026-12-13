@@ -1,0 +1,130 @@
+name: battery-guardian
+
+x-pg-env: &pg-env
+  PGHOST: timescaledb
+  PGUSER: bg
+  PGPASSWORD: bg
+  PGDATABASE: bg
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.2.13
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container
+      - --smp=2
+      - --memory=1500M
+      - --default-log-level=warn
+    ports:
+      - "19092:19092"
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: create topics (safe to re-run).
+  topics:
+    image: redpandadata/redpanda:v24.2.13
+    profiles: ["setup"]
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -u
+        B=redpanda:9092
+        rpk topic create telemetry.v1 -p 12 -r 1 -c retention.ms=86400000 -X brokers=$$B || true
+        rpk topic create swaps.v1 -p 3 -r 1 -c retention.ms=604800000 -X brokers=$$B || true
+        rpk topic create charge_sessions.v1 -p 3 -r 1 -c retention.ms=604800000 -X brokers=$$B || true
+        rpk topic list -X brokers=$$B
+
+  console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8080:8080"
+    depends_on:
+      redpanda: { condition: service_healthy }
+
+  timescaledb:
+    image: timescale/timescaledb:2.17.2-pg16
+    environment:
+      POSTGRES_USER: bg
+      POSTGRES_PASSWORD: bg
+      POSTGRES_DB: bg
+      TS_TUNE_MEMORY: 2GB
+      TS_TUNE_NUM_CPUS: "4"
+    ports:
+      - "5432:5432"
+    shm_size: 512m
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bg -d bg"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: apply SQL migrations in order (safe to re-run).
+  migrate:
+    image: timescale/timescaledb:2.17.2-pg16
+    profiles: ["setup"]
+    depends_on:
+      timescaledb: { condition: service_healthy }
+    environment:
+      <<: *pg-env
+      TELEMETRY_RETENTION_DAYS: ${TELEMETRY_RETENTION_DAYS:-90}
+    volumes:
+      - ./src/bg/db:/db:ro
+    entrypoint: ["/bin/sh", "/db/migrate.sh"]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # App services (optional; `make ingest` / `make api` run them on the host instead).
+  ingest:
+    build: .
+    profiles: ["app"]
+    command: ["python", "-m", "bg.ingest.consumer", "--stream", "all"]
+    environment:
+      KAFKA_BOOTSTRAP: redpanda:9092
+      PG_DSN: postgresql://bg:bg@timescaledb:5432/bg
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redpanda: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  api:
+    build: .
+    profiles: ["app"]
+    command: ["uvicorn", "bg.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      PG_DSN: postgresql://bg:bg@timescaledb:5432/bg
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      timescaledb: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  redpanda:
+  pgdata:

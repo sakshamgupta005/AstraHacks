@@ -1,0 +1,35 @@
+# Simulator configuration: world size, modes, seeds.
+# Physical and behavioural parameters live in params.yaml (each with a source).
+
+seed: 42
+
+world:
+  n_batteries: 50000
+  # Battery Smart public ratios: ~270k batteries : ~100k drivers : ~1,600 stations
+  drivers_per_battery: 0.37037     # 100k / 270k  -> ~18,500 drivers at 50k batteries
+  stations_per_battery: 0.0059259  # 1,600 / 270k -> ~296 stations at 50k batteries
+  # Delhi NCT bounding box (approx)
+  bbox:
+    lat_min: 28.40
+    lat_max: 28.88
+    lon_min: 76.84
+    lon_max: 77.35
+  timezone_offset_hours: 5.5  # IST, used for shifts and the daily temperature curve
+
+modes:
+  realtime:
+    tick_s: 1
+    report_interval_s: 30
+  fast_forward:
+    start: "2026-05-01T00:00:00Z"
+    tick_s: 30
+    report_interval_s: 300
+    time_multiplier: 0   # 0 = as fast as possible; N = N sim-seconds per wall second
+
+truth:
+  snapshot_dir: data/truth
+  snapshot_every_sim_s: 3600
+
+producer:
+  linger_ms: 20
+  max_batch_size: 262144

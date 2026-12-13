@@ -1,0 +1,499 @@
+"""The simulated world: all battery state in numpy arrays, advanced one tick at a time.
+
+Continuous physics (driving, heat, charging, ageing) is vectorised over every battery.
+Discrete events (swaps, charge start/end) are rare and handled per battery in Python.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import numpy as np
+
+from bg.common import ids
+from bg.common.config import Params
+from bg.common.schemas import STATE_CODES, BatteryState
+from bg.sim import battery_physics as phys
+from bg.sim.aging_truth import (
+    BUCKET_CHARGER,
+    BUCKET_ROAD,
+    BUCKET_SHELF,
+    AgingParams,
+    AgingTruth,
+    calendar_rate,
+)
+from bg.sim.drivers import SEGMENTS, DriversStatic, build_drivers, on_shift
+from bg.sim.policies.base import ChargingPolicy
+from bg.sim.stations import StationInventory, StationsStatic, build_stations
+from bg.sim.weather import Weather
+
+S_VEHICLE = STATE_CODES.index(BatteryState.ON_VEHICLE)
+S_SHELF = STATE_CODES.index(BatteryState.ON_SHELF)
+S_CHARGING = STATE_CODES.index(BatteryState.CHARGING)
+S_COOLING = STATE_CODES.index(BatteryState.COOLING)
+S_FAULT = STATE_CODES.index(BatteryState.FAULT)
+
+# state code -> ageing bucket
+STATE_TO_BUCKET = np.array(
+    [BUCKET_ROAD, BUCKET_SHELF, BUCKET_CHARGER, BUCKET_SHELF, BUCKET_SHELF], dtype=np.int8
+)
+STATE_NAMES = [s.value for s in STATE_CODES]
+
+
+def iso(ts: datetime) -> str:
+    return ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+@dataclass
+class TickEvents:
+    swaps: list[dict[str, Any]] = field(default_factory=list)
+    sessions: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Counters:
+    swaps: int = 0
+    partial_swaps: int = 0  # handed-over pack below the "full" threshold
+    stranded: int = 0  # wanted to swap, no pack at home or nearest station
+    sessions: int = 0
+
+
+class World:
+    def __init__(
+        self,
+        sim_cfg: dict[str, Any],
+        params: Params,
+        policy: ChargingPolicy,
+        start_ts: datetime,
+        n_batteries: int | None = None,
+        seed: int | None = None,
+    ):
+        self.p = params
+        self.policy = policy
+        self.seed = int(seed if seed is not None else sim_cfg["seed"])
+        self.rng = np.random.default_rng(self.seed)
+        w = sim_cfg["world"]
+        n = int(n_batteries or w["n_batteries"])
+        n_drv = max(1, round(n * w["drivers_per_battery"]))
+        n_stn = max(2, round(n * w["stations_per_battery"]))
+        if n_drv >= n:
+            raise ValueError("need more batteries than drivers")
+
+        self.tz = timedelta(hours=w["timezone_offset_hours"])
+        self.bbox = w["bbox"]
+        self.weather = Weather(params, w["timezone_offset_hours"])
+        self.spec = phys.PackSpec.from_params(params)
+        self.start_ts = start_ts
+        self.now = start_ts
+
+        self.stations: StationsStatic = build_stations(n_stn, self.bbox, self.rng, params)
+        self.drivers: DriversStatic = build_drivers(
+            n_drv, self.stations.demand_weight, self.rng, params
+        )
+        self.n = n
+
+        # Static ids, built once (string formatting is the slow part of telemetry).
+        self.battery_ids = [ids.battery_id(i) for i in range(n)]
+        self.driver_ids = [ids.driver_id(i) for i in range(n_drv)]
+        self.vehicle_ids = [ids.vehicle_id(i) for i in range(n_drv)]
+        self.station_ids = [ids.station_id(i) for i in range(n_stn)]
+
+        self._init_batteries()
+        self.counters = Counters()
+
+        # Charging bookkeeping, per battery
+        self.chg_c_rate = np.zeros(n)
+        self.chg_target = np.zeros(n)
+        self.chg_charger = np.full(n, -1, dtype=np.int32)
+        self.chg_start_ts: list[datetime | None] = [None] * n
+        self.chg_start_soc = np.zeros(n)
+        self.chg_start_temp = np.zeros(n)
+        self.chg_max_temp = np.zeros(n)
+        self.chg_energy = np.zeros(n)
+
+    # ------------------------------------------------------------------ setup
+
+    def _init_batteries(self) -> None:
+        p, rng, n = self.p, self.rng, self.n
+        n_drv, n_stn = self.drivers.n, self.stations.n
+        amb = self.weather.ambient_c(self.start_ts)
+
+        self.soc = np.zeros(n)
+        self.temp = np.full(n, amb)
+        self.current = np.zeros(n)
+        self.state = np.full(n, S_SHELF, dtype=np.int8)
+        self.station = np.full(n, -1, dtype=np.int32)
+        self.driver_of = np.full(n, -1, dtype=np.int32)
+
+        # Fleet age -> prior wear, so start SoH is consistent with the ageing model.
+        age_days = rng.uniform(0, p("battery.max_age_days"), n)
+        self.commissioned_at = [self.start_ts - timedelta(days=float(a)) for a in age_days]
+        ap = AgingParams.from_params(p)
+        k_prior = calendar_rate(
+            np.full(n, float(p("battery.prior_temp_c"))),
+            np.full(n, float(p("battery.prior_soc_pct"))),
+            ap,
+        )
+        prior_fec = age_days * p("battery.prior_fec_per_day")
+        prior_cal = k_prior * np.sqrt(age_days)
+        prior_cyc = ap.cyc_k * prior_fec
+        self.truth = AgingTruth(ap, prior_cal, prior_cyc)
+        self.fec = prior_fec.copy()
+        self.mfg_soh_offset = rng.normal(0, p("battery.manufacturing_soh_sd_pct"), n)
+        self.initial_soh = np.clip(100.0 - prior_cal - prior_cyc + self.mfg_soh_offset, 0, 100)
+
+        # First n_drv batteries sit on the drivers' vehicles.
+        self.driver_batt = np.arange(n_drv, dtype=np.int32)
+        self.driver_of[:n_drv] = np.arange(n_drv)
+        self.state[:n_drv] = S_VEHICLE
+        self.soc[:n_drv] = rng.uniform(40, 100, n_drv)
+        home = self.drivers.home
+        self.drv_lat = self.stations.lat[home] + rng.normal(0, 0.005, n_drv)
+        self.drv_lon = self.stations.lon[home] + rng.normal(0, 0.005, n_drv)
+
+        # The rest are stocked at stations, roughly in proportion to local demand.
+        demand = np.bincount(home, minlength=n_stn).astype(float) + 1.0
+        rest = np.arange(n_drv, n)
+        self.station[rest] = rng.choice(n_stn, size=rest.size, p=demand / demand.sum())
+        self.soc[rest] = rng.uniform(30, 100, rest.size)
+        self.temp[rest] = amb + self.stations.shelf_offset_c[self.station[rest]]
+
+        stock = np.bincount(self.station[rest], minlength=n_stn)
+        self.stations.n_chargers = np.maximum(
+            2, np.round(stock * p("stations.chargers_per_pack"))
+        ).astype(np.int32)
+        self.stations.n_slots = np.ceil(stock * p("stations.slots_per_pack")).astype(np.int32)
+        self.inventory = StationInventory(n_stn, self.stations.n_chargers)
+        full = p("charging.full_soc_pct")
+        for b in rest:
+            s = int(self.station[b])
+            group = self.inventory.ready if self.soc[b] >= full else self.inventory.waiting
+            group[s][int(b)] = None
+
+        # Telemetry phase: spreads each battery's report evenly over the interval.
+        self.report_phase = np.arange(n) / n  # fraction of the reporting interval
+
+        # Cached params used every tick
+        self.deg_per_km = float(p("drivers.deg_per_km"))
+        self.speed_noise = float(p("drivers.speed_noise_sd"))
+        self.p_home = float(p("drivers.p_home_station"))
+        self.min_gain = float(p("drivers.min_soc_gain_pct"))
+        self.swap_cooldown_s = float(p("drivers.min_minutes_between_swaps")) * 60.0
+        self.next_swap_ok = np.full(n_drv, -np.inf)  # elapsed sim-seconds
+        self.full_soc = float(full)
+        self.eff = float(p("charging.efficiency"))
+        self.taper_start = float(p("charging.taper_start_soc"))
+        self.taper_min = float(p("charging.taper_min_fraction"))
+        self.extra_heat = float(p("charging.extra_heat_fraction"))
+        self.bms_noise = float(p("battery.bms_soh_noise_sd_pct"))
+
+    # ------------------------------------------------------------------ time
+
+    def local_hour(self, ts: datetime) -> float:
+        loc = ts + self.tz
+        return loc.hour + loc.minute / 60 + loc.second / 3600
+
+    def step(self, dt_s: float) -> TickEvents:
+        """Advance the world by dt seconds. Returns the discrete events of this tick."""
+        self.now = self.now + timedelta(seconds=dt_s)
+        ev = TickEvents()
+        amb = self.weather.ambient_c(self.now)
+        self._drive(dt_s)
+        self._thermal(amb, dt_s)
+        self._charge(dt_s, ev)
+        self.truth.step(
+            self.temp, self.soc, self.current, STATE_TO_BUCKET[self.state], dt_s,
+            self.spec.capacity_ah,
+        )
+        self.fec += np.abs(self.current) * dt_s / 3600.0 / (2.0 * self.spec.capacity_ah)
+        self._swaps(ev)
+        for cmd in self.policy.plan_charging(self, self.now):
+            self.start_charging(cmd.battery, cmd.c_rate, cmd.target_soc)
+        return ev
+
+    # ------------------------------------------------------------------ physics
+
+    def _drive(self, dt_s: float) -> None:
+        d = self.drivers
+        active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+        b = self.driver_batt
+        soc_b = self.soc[b]
+        noise = 1.0 + self.speed_noise * self.rng.standard_normal(d.n)
+        speed = np.maximum(d.avg_speed_kmh * noise, 0.0)
+        km = np.where(active & (soc_b > 0), speed * dt_s / 3600.0, 0.0)
+        energy_wh = km * d.wh_per_km
+        volts = phys.ocv(soc_b, self.spec)
+        current = energy_wh / (dt_s / 3600.0) / volts
+        self.soc[b] = phys.discharge(soc_b, energy_wh, self.spec)
+        self.current[b] = current
+
+        step = km * self.deg_per_km
+        self.drv_lat = np.clip(
+            self.drv_lat + step * self.rng.standard_normal(d.n),
+            self.bbox["lat_min"], self.bbox["lat_max"],
+        )
+        self.drv_lon = np.clip(
+            self.drv_lon + step * self.rng.standard_normal(d.n),
+            self.bbox["lon_min"], self.bbox["lon_max"],
+        )
+
+    def _thermal(self, amb: float, dt_s: float) -> None:
+        at_station = self.station >= 0
+        offset = self.stations.shelf_offset_c[np.where(at_station, self.station, 0)]
+        env = np.where(at_station, amb + offset, amb)
+        heat = phys.joule_heat_w(self.current, self.spec)
+        charging = self.state == S_CHARGING
+        volts = phys.ocv(self.soc, self.spec)
+        heat = heat + np.where(charging, self.extra_heat * volts * np.abs(self.current), 0.0)
+        self.temp = phys.relax_temperature(self.temp, env, heat, dt_s, self.spec)
+
+    def _charge(self, dt_s: float, ev: TickEvents) -> None:
+        idx = np.nonzero(self.state == S_CHARGING)[0]
+        if idx.size == 0:
+            return
+        new_soc, cur, energy = phys.charge_step(
+            self.soc[idx], self.chg_c_rate[idx], self.chg_target[idx], dt_s, self.spec,
+            self.eff, self.taper_start, self.taper_min,
+        )
+        self.soc[idx] = new_soc
+        self.current[idx] = cur
+        self.chg_energy[idx] += energy
+        self.chg_max_temp[idx] = np.maximum(self.chg_max_temp[idx], self.temp[idx])
+        done = idx[new_soc >= self.chg_target[idx] - 1e-9]
+        for b in done:
+            s = int(self.station[b])
+            ev.sessions.append(self._end_charging(int(b)))
+            self.inventory.ready[s][int(b)] = None
+
+    # ------------------------------------------------------------------ charging
+
+    def start_charging(self, b: int, c_rate: float, target_soc: float) -> bool:
+        s = int(self.station[b])
+        inv = self.inventory
+        if s < 0 or b not in inv.waiting[s] or not inv.free_chargers[s]:
+            return False
+        del inv.waiting[s][b]
+        inv.charging[s][b] = None
+        self.chg_charger[b] = inv.free_chargers[s].pop()
+        self.state[b] = S_CHARGING
+        self.chg_c_rate[b] = c_rate
+        self.chg_target[b] = target_soc
+        self.chg_start_ts[b] = self.now
+        self.chg_start_soc[b] = self.soc[b]
+        self.chg_start_temp[b] = self.temp[b]
+        self.chg_max_temp[b] = self.temp[b]
+        self.chg_energy[b] = 0.0
+        return True
+
+    def _end_charging(self, b: int) -> dict[str, Any]:
+        """Take a pack off its charger and return the ChargeSession message."""
+        s = int(self.station[b])
+        inv = self.inventory
+        inv.charging[s].pop(b, None)
+        inv.free_chargers[s].append(int(self.chg_charger[b]))
+        start = self.chg_start_ts[b] or self.now
+        hours = max((self.now - start).total_seconds() / 3600.0, 1e-9)
+        energy = float(self.chg_energy[b])
+        msg = {
+            "schema_version": 1,
+            "session_id": ids.session_id(self.seed, self.counters.sessions),
+            "battery_id": self.battery_ids[b],
+            "station_id": self.station_ids[s],
+            "charger_id": ids.charger_id(s, int(self.chg_charger[b])),
+            "start_ts": iso(start),
+            "end_ts": iso(self.now),
+            "start_soc": round(float(self.chg_start_soc[b]), 2),
+            "end_soc": round(float(self.soc[b]), 2),
+            "start_temp_c": round(float(self.chg_start_temp[b]), 2),
+            "max_temp_c": round(float(max(self.chg_max_temp[b], self.chg_start_temp[b])), 2),
+            "energy_kwh": round(energy, 4),
+            "avg_c_rate": round(energy / self.spec.nominal_kwh / hours, 4),
+        }
+        self.counters.sessions += 1
+        self.chg_charger[b] = -1
+        self.chg_start_ts[b] = None
+        self.state[b] = S_SHELF
+        self.current[b] = 0.0
+        return msg
+
+    # ------------------------------------------------------------------ swaps
+
+    def _swaps(self, ev: TickEvents) -> None:
+        d = self.drivers
+        active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+        elapsed = (self.now - self.start_ts).total_seconds()
+        need = np.nonzero(
+            active
+            & (self.soc[self.driver_batt] <= d.threshold_soc)
+            & (self.next_swap_ok <= elapsed)
+        )[0]
+        for drv in need:
+            self.next_swap_ok[drv] = elapsed + self.swap_cooldown_s
+            self._swap_one(int(drv), ev)
+
+    def _swap_one(self, drv: int, ev: TickEvents) -> None:
+        home = int(self.drivers.home[drv])
+        other = int(self.stations.nearest_other[home])
+        first, second = (home, other) if self.rng.random() < self.p_home else (other, home)
+        b_in = int(self.driver_batt[drv])
+        for s in (first, second):
+            out = self.policy.pick_handout(self, s)
+            if out is not None and self.soc[out] >= self.soc[b_in] + self.min_gain:
+                break
+        else:
+            self.counters.stranded += 1  # no useful pack at either station
+            return
+
+        inv = self.inventory
+        if self.state[out] == S_CHARGING:
+            ev.sessions.append(self._end_charging(out))
+        inv.remove(s, out)
+        soc_out = float(self.soc[out])
+
+        # Returned pack -> station queue
+        self.state[b_in] = S_SHELF
+        self.station[b_in] = s
+        self.driver_of[b_in] = -1
+        self.current[b_in] = 0.0
+        inv.waiting[s][b_in] = None
+
+        # Handed-over pack -> vehicle
+        self.state[out] = S_VEHICLE
+        self.station[out] = -1
+        self.driver_of[out] = drv
+        self.current[out] = 0.0
+        self.driver_batt[drv] = out
+        self.drv_lat[drv] = self.stations.lat[s]
+        self.drv_lon[drv] = self.stations.lon[s]
+
+        if soc_out < self.full_soc:
+            self.counters.partial_swaps += 1
+        ev.swaps.append({
+            "schema_version": 1,
+            "swap_id": ids.swap_id(self.seed, self.counters.swaps),
+            "ts": iso(self.now),
+            "station_id": self.station_ids[s],
+            "driver_id": self.driver_ids[drv],
+            "battery_in_id": self.battery_ids[b_in],
+            "soc_in": round(float(self.soc[b_in]), 2),
+            "temp_in": round(float(self.temp[b_in]), 2),
+            "battery_out_id": self.battery_ids[out],
+            "soc_out": round(soc_out, 2),
+        })
+        self.counters.swaps += 1
+
+    # ------------------------------------------------------------------ telemetry
+
+    def due_for_report(self, elapsed_prev_s: float, elapsed_s: float, interval_s: float):
+        """Indices of batteries whose report time falls in (elapsed_prev, elapsed]."""
+        phase = self.report_phase * interval_s
+        k_now = np.floor((elapsed_s - phase) / interval_s)
+        k_prev = np.floor((elapsed_prev_s - phase) / interval_s)
+        return np.nonzero(k_now > k_prev)[0]
+
+    def bms_soh(self, idx: np.ndarray) -> np.ndarray:
+        noise = self.rng.normal(0, self.bms_noise, idx.size)
+        true_soh = 100.0 - self.truth.total_loss[idx] + self.mfg_soh_offset[idx]
+        return np.clip(true_soh + noise, 0, 100)
+
+    def telemetry(self, idx: np.ndarray) -> list[dict[str, Any]]:
+        """BatteryTelemetry v1 dicts for the given battery indices, stamped `self.now`."""
+        if idx.size == 0:
+            return []
+        ts = iso(self.now)
+        soc = np.round(self.soc[idx], 2)
+        cur = np.round(self.current[idx], 2)
+        volt = np.round(phys.terminal_voltage(self.soc[idx], self.current[idx], self.spec), 2)
+        temp = np.round(self.temp[idx], 2)
+        soh = np.round(self.bms_soh(idx), 2)
+        cyc = np.floor(self.fec[idx]).astype(np.int64)
+        state = self.state[idx]
+        stn = self.station[idx]
+        drv = self.driver_of[idx]
+        kwh = self.spec.nominal_kwh
+        out = []
+        for j, b in enumerate(idx.tolist()):
+            st = int(state[j])
+            rec = {
+                "schema_version": 1,
+                "battery_id": self.battery_ids[b],
+                "ts": ts,
+                "soc_pct": float(soc[j]),
+                "voltage_v": float(volt[j]),
+                "current_a": float(cur[j]),
+                "temp_c": float(temp[j]),
+                "bms_soh_pct": float(soh[j]),
+                "cycle_count": int(cyc[j]),
+                "state": STATE_NAMES[st],
+                "station_id": None,
+                "vehicle_id": None,
+                "lat": None,
+                "lon": None,
+                "chemistry": "LFP",
+                "nominal_kwh": kwh,
+            }
+            if st == S_VEHICLE:
+                dd = int(drv[j])
+                rec["vehicle_id"] = self.vehicle_ids[dd]
+                rec["lat"] = round(float(self.drv_lat[dd]), 5)
+                rec["lon"] = round(float(self.drv_lon[dd]), 5)
+            else:
+                rec["station_id"] = self.station_ids[int(stn[j])]
+            out.append(rec)
+        return out
+
+    # ------------------------------------------------------------------ static rows
+
+    def station_rows(self) -> list[dict[str, Any]]:
+        s = self.stations
+        return [
+            {
+                "station_id": self.station_ids[i],
+                "lat": round(float(s.lat[i]), 6),
+                "lon": round(float(s.lon[i]), 6),
+                "zone": s.zone[i],
+                "n_chargers": int(s.n_chargers[i]),
+                "n_slots": int(s.n_slots[i]),
+                "partner_id": ids.partner_id(i),
+                "shelf_temp_offset_c": round(float(s.shelf_offset_c[i]), 3),
+            }
+            for i in range(s.n)
+        ]
+
+    def driver_rows(self) -> list[dict[str, Any]]:
+        d = self.drivers
+        return [
+            {
+                "driver_id": self.driver_ids[i],
+                "segment": SEGMENTS[int(d.segment[i])].value,
+                "home_station_id": self.station_ids[int(d.home[i])],
+                "shift_start_hour": round(float(d.shift_start_h[i]), 3),
+                "shift_end_hour": round(float((d.shift_start_h[i] + d.shift_len_h[i]) % 24), 3),
+                "typical_daily_km": round(float(d.daily_km[i]), 2),
+                "swap_threshold_soc": round(float(d.threshold_soc[i]), 2),
+                "load_factor": round(float(d.load_factor[i]), 3),
+            }
+            for i in range(d.n)
+        ]
+
+    def battery_rows(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "battery_id": self.battery_ids[i],
+                "chemistry": "LFP",
+                "nominal_kwh": self.spec.nominal_kwh,
+                "commissioned_at": self.commissioned_at[i],
+                "initial_soh_pct": round(float(self.initial_soh[i]), 3),
+            }
+            for i in range(self.n)
+        ]
+
+
+def sim_start(sim_cfg: dict[str, Any], mode: str) -> datetime:
+    """Realtime uses wall-clock now (rounded to the second); fast-forward a fixed date."""
+    if mode == "realtime":
+        return datetime.now(UTC).replace(microsecond=0)
+    return datetime.fromisoformat(sim_cfg["modes"]["fast_forward"]["start"].replace("Z", "+00:00"))
+

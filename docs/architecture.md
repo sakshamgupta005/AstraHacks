@@ -102,8 +102,9 @@ One generic batching consumer (`consumer.py`) is reused for each stream:
    effectively-once by the dedupe.
 
 Live stats (`ingest:stats:{worker}` hashes, 10 s TTL) carry msgs/s, totals, batch latency
-p50/p95, offset lag (messages) and time lag (now − newest message timestamp). Batch
-latencies are also pushed to a capped Redis list for the load check.
+p50/p95, offset lag (messages) and time lag (commit time − Kafka timestamp of the
+*oldest* message in the batch, i.e. worst end-to-end delay). Every batch is also pushed to a
+capped Redis list (`ingest:batches`) for the load check.
 
 **Redis layout**
 
@@ -112,7 +113,7 @@ latencies are also pushed to a capped Redis list for the load check.
 | `battery:{id}` | hash | latest telemetry fields |
 | `station:{id}:shelf` | sorted set | battery IDs at the station (ON_SHELF / CHARGING / COOLING), score = SoC |
 | `ingest:stats:{worker}` | hash | live worker counters |
-| `ingest:batch_latency_ms` | list | recent batch latencies (capped) |
+| `ingest:batches` | list | one entry per batch: time, write latency, size, time lag (capped) |
 
 When a battery leaves a station (state becomes ON_VEHICLE or its station changes) it is
 removed from the old station's set. The worker remembers each battery's last station in
