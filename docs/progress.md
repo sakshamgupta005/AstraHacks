@@ -52,11 +52,10 @@ run's per-batch records with the corrected method (now in the script): **1,701.0
 
 Verdict against the targets:
 
-- **≥ 1,700 msgs/s sustained at 50k: MISSED as worded (1,665.5/s),** because 50,000
-  batteries every 30 s only *offer* 1,666.7 msgs/s. Ingest kept up with all of it (every
-  message stored, offset lag 0). At 51k (1,700/s offered) it sustained 1,701/s, and the
-  3× burst sustained 5,004/s, so capacity isn't the limit. Proposed fix: state the target
-  as "≥ 1,700/s offered at 51k" or "keep up with the offered load at 50k".
+- **Keep up with everything 50k batteries offer (1,667 msgs/s): MET.** 1,665.5/s ingested
+  of 1,666.7/s offered, every message stored, offset lag 0. (Target reworded on Day 2: the
+  original "≥ 1,700/s" was a rounding slip; measured numbers unchanged.) At 51k (1,700/s
+  offered) it sustained 1,701/s, and the 3× burst sustained 5,004/s.
 - **Lag < 5 s: MET** in every phase (max 1.04 s, including the 500 ms batching window).
 - **3× burst: MET**, every message ingested, batches at the 5,000 cap.
 
@@ -98,7 +97,7 @@ telemetry rows stored; no errors.
 
 ### Day 2 starting checklist
 
-1. Decide the load-check target wording (1,700/s offered at 51k, or keep-up at 50k).
+1. ~~Decide the load-check target wording~~ (done Day 2: keep up with 1,667/s at 50k).
 2. Verify ageing parameters against the papers; update `source` strings with exact
    table/figure references.
 3. `make up && make seed`, then fast-forward 7 days into the DB

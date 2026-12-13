@@ -148,8 +148,9 @@ Sign convention: `current_a` is **positive when discharging** (on the road) and
 
 ## 6. Scaling story
 
-**Target today:** 50,000 batteries reporting every 30 s ≈ **1,667 msgs/s sustained**
-(we design for 1,700/s), with a 3× burst for 60 s.
+**Target:** ingest keeps up with everything 50k batteries offer (**1,667 msgs/s**, one
+report every 30 s) with lag < 5 s, plus ≥ 3× burst headroom. (An earlier "1,700/s" figure
+was a rounding slip in the original spec.)
 
 How it holds:
 

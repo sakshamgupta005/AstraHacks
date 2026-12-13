@@ -6,6 +6,7 @@
 #   "assumption"          our guess, with the reason
 #   "physical constant:"  textbook constant
 #   "field-measured:"     measured at a real Battery Smart station  (NONE YET)
+#   "UNVERIFIED"          cited from memory, not yet checked against the source
 # tests/test_params.py enforces this. Nothing invented may be labelled "measured".
 
 battery:
@@ -259,28 +260,28 @@ aging:
     k_ref_pct_per_sqrt_day:
       value: 0.13
       unit: "% SoH / sqrt(day)"
-      source: "lab paper: order of magnitude for LFP/graphite at 25 degC, 100 % SoC (~2.5 % in year 1), cf. Naumann et al. 2018, J. Energy Storage 17 — approximate fit, verify"
+      source: "UNVERIFIED — from memory: order of magnitude for LFP/graphite at 25 degC, 100 % SoC (~2.5 % in year 1), cf. Naumann et al. 2018, J. Energy Storage 17:153-169; check against the paper's fitted k(T, SoC)"
     t_ref_c:
       value: 25
       unit: degC
-      source: "lab paper: reference temperature of the Arrhenius fit"
+      source: "UNVERIFIED — from memory: reference temperature of the Arrhenius fit in Naumann et al. 2018; check"
     ea_j_per_mol:
       value: 50000
       unit: J/mol
-      source: "lab paper: LFP calendar-ageing activation energies reported ~30-60 kJ/mol (e.g. Naumann et al. 2018); mid value"
+      source: "UNVERIFIED — from memory: LFP calendar-ageing activation energies ~30-60 kJ/mol (e.g. Naumann et al. 2018); mid value; check the paper's fitted Ea"
     soc_factor_at_0:
       value: 0.4
       unit: x rate at 100 % SoC
-      source: "lab paper: calendar ageing rises with SoC for LFP (Naumann et al. 2018); linear shape and endpoint are our simplification"
+      source: "UNVERIFIED — from memory: calendar ageing rises with SoC for LFP (Naumann et al. 2018); linear shape and endpoint are our simplification; check the paper's SoC dependence"
   cycle:
     k_pct_per_fec:
       value: 0.005
       unit: "% SoH / full equivalent cycle"
-      source: "lab paper: LFP cells commonly reach ~80 % SoH after ~3,000-5,000 FEC at moderate C-rate, 25 degC (cf. Naumann et al. 2020, J. Power Sources 451) — approximate"
+      source: "UNVERIFIED — from memory: LFP cells commonly reach ~80 % SoH after ~3,000-5,000 FEC at moderate C-rate, 25 degC (cf. Naumann et al. 2020, J. Power Sources 451:227666); check the paper's fitted cycle model"
     t_ref_c:
       value: 25
       unit: degC
-      source: "lab paper: reference temperature"
+      source: "UNVERIFIED — from memory: reference temperature (Naumann et al. 2020 test temperature); check"
     ea_j_per_mol:
       value: 30000
       unit: J/mol

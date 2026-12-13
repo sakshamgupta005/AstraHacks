@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-ALLOWED_PREFIXES = ("lab paper", "approx ", "assumption", "physical constant", "field-measured")
+ALLOWED_PREFIXES = ("lab paper", "approx ", "assumption", "physical constant", "field-measured", "UNVERIFIED")
 
 
 def test_every_param_has_value_unit_source(params):
@@ -37,3 +37,11 @@ def test_weather_has_twelve_months(params):
             params("weather.monthly_max_c"), params("weather.monthly_min_c"), strict=True
         )
     )
+
+
+def test_paper_citations_are_not_dressed_as_verified(params):
+    """A value citing a paper we haven't checked must say UNVERIFIED, never 'lab paper:'."""
+    for path, leaf in params.leaves():
+        src = str(leaf["source"])
+        if "Naumann" in src:
+            assert src.startswith("UNVERIFIED"), f"{path} cites a paper we haven't verified"
