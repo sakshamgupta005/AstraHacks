@@ -40,8 +40,9 @@ TARGET_LAG_S = 5.0
 def spawn(args: list[str], log_path: Path) -> subprocess.Popen:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     f = open(log_path, "w", encoding="utf-8")  # noqa: SIM115 - closed with the process
-    return subprocess.Popen([sys.executable, *args], stdout=f, stderr=subprocess.STDOUT,
-                            cwd=project_root())
+    return subprocess.Popen(
+        [sys.executable, *args], stdout=f, stderr=subprocess.STDOUT, cwd=project_root()
+    )
 
 
 async def telemetry_rows(pg: asyncpg.Pool) -> int:
@@ -92,15 +93,34 @@ def pct(xs: list[float], q: float) -> float:
 
 
 async def run_phase(
-    name: str, r: aioredis.Redis, pg: asyncpg.Pool, logdir: Path, batteries: int,
-    seconds: float, report_interval: float, warmup_s: float,
+    name: str,
+    r: aioredis.Redis,
+    pg: asyncpg.Pool,
+    logdir: Path,
+    batteries: int,
+    seconds: float,
+    report_interval: float,
+    warmup_s: float,
 ) -> dict:
-    print(f"\n== {name}: {batteries} batteries, report every {report_interval:g} s, "
-          f"{seconds:g} s ==")
+    print(
+        f"\n== {name}: {batteries} batteries, report every {report_interval:g} s, {seconds:g} s =="
+    )
     rows0 = await telemetry_rows(pg)
-    sim = spawn(["-m", "bg.sim.runner", "--mode", "realtime", "--batteries", str(batteries),
-                 "--minutes", str(seconds / 60), "--report-interval", str(report_interval)],
-                logdir / f"sim_{name}.log")
+    sim = spawn(
+        [
+            "-m",
+            "bg.sim.runner",
+            "--mode",
+            "realtime",
+            "--batteries",
+            str(batteries),
+            "--minutes",
+            str(seconds / 60),
+            "--report-interval",
+            str(report_interval),
+        ],
+        logdir / f"sim_{name}.log",
+    )
     start = time.time()
     max_offset_lag = 0
     while sim.poll() is None:
@@ -118,9 +138,14 @@ async def run_phase(
     await asyncio.sleep(3)
     rows1 = await telemetry_rows(pg)
 
-    b = await batches_between(r, int((start + warmup_s) * 1000), int(end * 1000))
-    window = end - (start + warmup_s)
-    msgs = sum(x[2] for x in b)
+    all_b = sorted(await batches_between(r, int(start * 1000), int((end + 3) * 1000)))
+    (logdir / f"batches_{name}.json").write_text(json.dumps(all_b), encoding="utf-8")
+    # Steady window starts `warmup_s` after the FIRST batch (not process spawn: the sim
+    # spends several seconds building the world before it sends anything). Rate = messages
+    # committed after the first window batch / time between first and last window commits.
+    b = [x for x in all_b if all_b and x[0] >= all_b[0][0] + warmup_s * 1000]
+    window = (b[-1][0] - b[0][0]) / 1000 if len(b) > 1 else 0.0
+    msgs = sum(x[2] for x in b[1:])
     lat = [x[1] for x in b]
     lags = [x[3] / 1000 for x in b]
     sim_log = (logdir / f"sim_{name}.log").read_text(encoding="utf-8")
@@ -160,18 +185,23 @@ async def main(a: argparse.Namespace) -> int:
 
     workers = [spawn(["-m", "bg.ingest.consumer", "--stream", "all"], logdir / "ingest0.log")]
     for i in range(1, a.workers):
-        workers.append(spawn(["-m", "bg.ingest.consumer", "--stream", "telemetry"],
-                             logdir / f"ingest{i}.log"))
+        workers.append(
+            spawn(["-m", "bg.ingest.consumer", "--stream", "telemetry"], logdir / f"ingest{i}.log")
+        )
     results = []
     try:
         print("draining any backlog...")
         await wait_drained(r)
-        results.append(await run_phase("sustained", r, pg, logdir, a.batteries,
-                                       a.minutes * 60, 30, a.warmup))
+        results.append(
+            await run_phase("sustained", r, pg, logdir, a.batteries, a.minutes * 60, 30, a.warmup)
+        )
         if a.burst_seconds > 0:
             await wait_drained(r)
-            results.append(await run_phase("burst_3x", r, pg, logdir, a.batteries,
-                                           a.burst_seconds, 10, min(a.warmup, 15)))
+            results.append(
+                await run_phase(
+                    "burst_3x", r, pg, logdir, a.batteries, a.burst_seconds, 10, min(a.warmup, 15)
+                )
+            )
     finally:
         for w in workers:
             w.terminate()
@@ -197,8 +227,7 @@ async def main(a: argparse.Namespace) -> int:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawTextHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--batteries", type=int, default=50_000)
     ap.add_argument("--minutes", type=float, default=10.0)
     ap.add_argument("--burst-seconds", type=float, default=60.0)

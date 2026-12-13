@@ -108,12 +108,14 @@ def parse_batch(model: type[BaseModel], values: list[bytes]) -> tuple[list[Any],
 
 def make_handler(spec: StreamSpec, pool: Any, live: writers.RedisLiveWriter | None) -> Handler:
     if spec.name == "telemetry":
+
         async def handle(records: list[Any]) -> int:
             recs = writers.dedupe_telemetry(records)
             inserted = await writers.write_telemetry(pool, recs)
             if live is not None:
                 await live.write(recs)
             return inserted
+
         return handle
     if spec.name == "swaps":
         return lambda records: writers.write_swaps(pool, records)
@@ -133,8 +135,14 @@ async def _with_retry(fn: Callable[[], Awaitable[int]], what: str) -> int:
 
 class BatchConsumer:
     def __init__(
-        self, spec: StreamSpec, cfg: Settings, pool: Any, redis: Any, worker_id: str,
-        group: str | None = None, from_latest: bool = False,
+        self,
+        spec: StreamSpec,
+        cfg: Settings,
+        pool: Any,
+        redis: Any,
+        worker_id: str,
+        group: str | None = None,
+        from_latest: bool = False,
     ):
         self.spec = spec
         self.cfg = cfg
@@ -263,9 +271,15 @@ async def run(streams: list[str], worker_id: str) -> None:
     pool = await asyncpg.create_pool(cfg.pg_dsn, min_size=2, max_size=2 + len(streams))
     redis = aioredis.from_url(cfg.redis_url)
     consumers = [BatchConsumer(STREAMS[s], cfg, pool, redis, worker_id) for s in streams]
-    log.info("ingest starting %s", kv(worker=worker_id, streams=",".join(streams),
-                                      batch_max=cfg.ingest_batch_max,
-                                      batch_ms=cfg.ingest_batch_ms))
+    log.info(
+        "ingest starting %s",
+        kv(
+            worker=worker_id,
+            streams=",".join(streams),
+            batch_max=cfg.ingest_batch_max,
+            batch_ms=cfg.ingest_batch_ms,
+        ),
+    )
     try:
         await asyncio.gather(*(c.run() for c in consumers))
     finally:

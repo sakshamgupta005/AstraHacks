@@ -41,7 +41,7 @@ Cadence: every 30 s per battery in realtime mode (phases spread evenly).
 | Field | Type | Unit | Notes |
 |---|---|---|---|
 | `schema_version` | int | – | `1` |
-| `swap_id` | str | – | unique, deterministic per seed |
+| `swap_id` | str | – | `SWP-{seed}-{run start epoch}-{n}`: unique per run, identical when the same run is replayed |
 | `ts` | datetime | UTC | |
 | `station_id` | str | – | |
 | `driver_id` | str | – | |
@@ -58,7 +58,7 @@ Emitted once, when a session ends (target reached or pack taken off the charger)
 | Field | Type | Unit | Notes |
 |---|---|---|---|
 | `schema_version` | int | – | `1` |
-| `session_id` | str | – | unique, deterministic per seed |
+| `session_id` | str | – | `CHG-{seed}-{run start epoch}-{n}`, same rule |
 | `battery_id`, `station_id`, `charger_id` | str | – | |
 | `start_ts`, `end_ts` | datetime | UTC | `end_ts ≥ start_ts` |
 | `start_soc`, `end_soc` | float | % | |

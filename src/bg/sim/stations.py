@@ -62,7 +62,11 @@ def build_stations(n: int, bbox: dict, rng: np.random.Generator, p: Params) -> S
     nearest = np.argmin(d2, axis=1) if n > 1 else np.zeros(n, dtype=np.int64)
 
     return StationsStatic(
-        lat=lat, lon=lon, zone=zone, shelf_offset_c=offset, demand_weight=weight,
+        lat=lat,
+        lon=lon,
+        zone=zone,
+        shelf_offset_c=offset,
+        demand_weight=weight,
         nearest_other=nearest.astype(np.int32),
     )
 
@@ -81,9 +85,7 @@ class StationInventory:
         self.waiting: list[dict[int, None]] = [{} for _ in range(n_stations)]
         self.charging: list[dict[int, None]] = [{} for _ in range(n_stations)]
         self.ready: list[dict[int, None]] = [{} for _ in range(n_stations)]
-        self.free_chargers: list[list[int]] = [
-            list(range(int(k) - 1, -1, -1)) for k in n_chargers
-        ]
+        self.free_chargers: list[list[int]] = [list(range(int(k) - 1, -1, -1)) for k in n_chargers]
 
     def remove(self, s: int, b: int) -> None:
         for group in (self.waiting[s], self.charging[s], self.ready[s]):

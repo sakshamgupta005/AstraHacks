@@ -7,8 +7,7 @@ from fastapi import APIRouter, Request
 router = APIRouter(tags=["ops"])
 
 _INT = {"msgs_total", "inserted_total", "invalid_total", "batches_total", "offset_lag"}
-_FLOAT = {"msgs_per_s", "batch_latency_p50_ms", "batch_latency_p95_ms", "time_lag_s",
-          "updated_at"}
+_FLOAT = {"msgs_per_s", "batch_latency_p50_ms", "batch_latency_p95_ms", "time_lag_s", "updated_at"}
 
 
 def _typed(h: dict[str, str]) -> dict[str, Any]:
@@ -32,15 +31,24 @@ async def ingest_stats(request: Request) -> dict[str, Any]:
             workers.append(_typed(h))
     streams: dict[str, dict[str, Any]] = {}
     for w in workers:
-        s = streams.setdefault(w["stream"], {
-            "workers": 0, "msgs_per_s": 0.0, "msgs_total": 0, "inserted_total": 0,
-            "invalid_total": 0, "offset_lag": 0, "time_lag_s": 0.0,
-            "batch_latency_p95_ms": 0.0,
-        })
+        s = streams.setdefault(
+            w["stream"],
+            {
+                "workers": 0,
+                "msgs_per_s": 0.0,
+                "msgs_total": 0,
+                "inserted_total": 0,
+                "invalid_total": 0,
+                "offset_lag": 0,
+                "time_lag_s": 0.0,
+                "batch_latency_p95_ms": 0.0,
+            },
+        )
         s["workers"] += 1
         for k in ("msgs_per_s", "msgs_total", "inserted_total", "invalid_total", "offset_lag"):
             s[k] += w.get(k, 0)
         s["time_lag_s"] = max(s["time_lag_s"], w.get("time_lag_s", 0.0))
-        s["batch_latency_p95_ms"] = max(s["batch_latency_p95_ms"],
-                                        w.get("batch_latency_p95_ms", 0.0))
+        s["batch_latency_p95_ms"] = max(
+            s["batch_latency_p95_ms"], w.get("batch_latency_p95_ms", 0.0)
+        )
     return {"streams": streams, "workers": workers}

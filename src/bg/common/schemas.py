@@ -29,9 +29,7 @@ class BatteryState(StrEnum):
 
 # Integer codes used inside the simulator's numpy arrays.
 STATE_CODES: tuple[BatteryState, ...] = tuple(BatteryState)
-AT_STATION_STATES = frozenset(
-    {BatteryState.ON_SHELF, BatteryState.CHARGING, BatteryState.COOLING}
-)
+AT_STATION_STATES = frozenset({BatteryState.ON_SHELF, BatteryState.CHARGING, BatteryState.COOLING})
 
 
 class Segment(StrEnum):

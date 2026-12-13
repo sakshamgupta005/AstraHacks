@@ -50,18 +50,26 @@ def _messages(prefix: str) -> list[dict]:
     for i in range(N_MSGS):
         b = i % N_BATTERIES
         on_vehicle = b % 2 == 0
-        out.append({
-            "schema_version": 1,
-            "battery_id": f"{prefix}{b:04d}",
-            "ts": (t0 + timedelta(seconds=30 * (i // N_BATTERIES))).isoformat(),
-            "soc_pct": 50.0, "voltage_v": 52.0, "current_a": 10.0 if on_vehicle else 0.0,
-            "temp_c": 31.0, "bms_soh_pct": 95.0, "cycle_count": 100,
-            "state": "ON_VEHICLE" if on_vehicle else "ON_SHELF",
-            "station_id": None if on_vehicle else f"{prefix}STN",
-            "vehicle_id": f"{prefix}VEH" if on_vehicle else None,
-            "lat": 28.6 if on_vehicle else None, "lon": 77.2 if on_vehicle else None,
-            "chemistry": "LFP", "nominal_kwh": 2.56,
-        })
+        out.append(
+            {
+                "schema_version": 1,
+                "battery_id": f"{prefix}{b:04d}",
+                "ts": (t0 + timedelta(seconds=30 * (i // N_BATTERIES))).isoformat(),
+                "soc_pct": 50.0,
+                "voltage_v": 52.0,
+                "current_a": 10.0 if on_vehicle else 0.0,
+                "temp_c": 31.0,
+                "bms_soh_pct": 95.0,
+                "cycle_count": 100,
+                "state": "ON_VEHICLE" if on_vehicle else "ON_SHELF",
+                "station_id": None if on_vehicle else f"{prefix}STN",
+                "vehicle_id": f"{prefix}VEH" if on_vehicle else None,
+                "lat": 28.6 if on_vehicle else None,
+                "lon": 77.2 if on_vehicle else None,
+                "chemistry": "LFP",
+                "nominal_kwh": 2.56,
+            }
+        )
     return out
 
 
@@ -108,18 +116,16 @@ async def test_end_to_end_10k_messages():
         consumer = BatchConsumer(spec, cfg, pool, redis, worker_id=f"it-{run}")
         task = asyncio.create_task(consumer.run())
         t0 = time.monotonic()
-        count = 0
-        while time.monotonic() - t0 < 60:
+        while time.monotonic() - t0 < 60 and consumer.stats.msgs_total < N_MSGS + 501:
             await asyncio.sleep(0.5)
-            count = await pool.fetchval(
-                "SELECT count(*) FROM telemetry WHERE battery_id LIKE $1", prefix + "%"
-            )
-            if consumer.stats.msgs_total >= N_MSGS + 501:
-                break
         elapsed = time.monotonic() - t0
         consumer.stop()
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, 10)
+        # Count only after the consumer has stopped (its last batch is committed).
+        count = await pool.fetchval(
+            "SELECT count(*) FROM telemetry WHERE battery_id LIKE $1", prefix + "%"
+        )
 
         assert consumer.stats.msgs_total == N_MSGS + 501
         assert consumer.stats.invalid_total == 1

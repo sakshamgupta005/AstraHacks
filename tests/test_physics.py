@@ -42,10 +42,12 @@ def test_charge_step_keeps_soc_in_range_and_stops_at_target(spec):
 
 
 def test_charge_rate_tapers_near_full(spec):
-    low, _, _ = phys.charge_step(np.array([50.0]), np.array([0.5]), np.array([100.0]), 60, spec,
-                                 0.95, 90, 0.15)
-    high, _, _ = phys.charge_step(np.array([95.0]), np.array([0.5]), np.array([100.0]), 60, spec,
-                                  0.95, 90, 0.15)
+    low, _, _ = phys.charge_step(
+        np.array([50.0]), np.array([0.5]), np.array([100.0]), 60, spec, 0.95, 90, 0.15
+    )
+    high, _, _ = phys.charge_step(
+        np.array([95.0]), np.array([0.5]), np.array([100.0]), 60, spec, 0.95, 90, 0.15
+    )
     assert (high - 95.0)[0] < (low - 50.0)[0]
 
 
@@ -88,8 +90,14 @@ def test_truth_books_wear_to_buckets(params):
     truth = AgingTruth(ap, np.zeros(3), np.zeros(3))
     bucket = np.array([BUCKET_ROAD, BUCKET_CHARGER, BUCKET_SHELF])
     for _ in range(100):
-        truth.step(np.full(3, 35.0), np.array([50.0, 60.0, 100.0]),
-                   np.array([30.0, -25.0, 0.0]), bucket, 600.0, 50.0)
+        truth.step(
+            np.full(3, 35.0),
+            np.array([50.0, 60.0, 100.0]),
+            np.array([30.0, -25.0, 0.0]),
+            bucket,
+            600.0,
+            50.0,
+        )
     cal, cyc = truth.cal_by_bucket, truth.cyc_by_bucket
     assert cyc[BUCKET_ROAD, 0] > 0 and cyc[BUCKET_CHARGER, 1] > 0
     assert cyc[:, 2].sum() == 0  # shelf pack has no current -> no cycle wear
@@ -102,8 +110,14 @@ def test_sqrt_time_calendar_law(params):
     ap = AgingParams.from_params(params)
     truth = AgingTruth(ap, np.zeros(1), np.zeros(1))
     for _ in range(365):
-        truth.step(np.array([25.0]), np.array([100.0]), np.array([0.0]),
-                   np.array([BUCKET_SHELF]), 86400.0, 50.0)
+        truth.step(
+            np.array([25.0]),
+            np.array([100.0]),
+            np.array([0.0]),
+            np.array([BUCKET_SHELF]),
+            86400.0,
+            50.0,
+        )
     assert np.isclose(truth.total_loss[0], ap.cal_k_ref * np.sqrt(365), rtol=1e-6)
 
 

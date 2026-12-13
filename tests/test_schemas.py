@@ -60,20 +60,36 @@ def test_location_only_on_vehicle():
 
 
 def test_swap_event():
-    s = SwapEvent.model_validate({
-        "swap_id": "SWP-1", "ts": "2026-12-13T10:00:00+05:30", "station_id": "STN0001",
-        "driver_id": "DRV000001", "battery_in_id": "BAT000001", "soc_in": 18.0,
-        "temp_in": 38.0, "battery_out_id": "BAT000002", "soc_out": 99.0,
-    })
+    s = SwapEvent.model_validate(
+        {
+            "swap_id": "SWP-1",
+            "ts": "2026-12-13T10:00:00+05:30",
+            "station_id": "STN0001",
+            "driver_id": "DRV000001",
+            "battery_in_id": "BAT000001",
+            "soc_in": 18.0,
+            "temp_in": 38.0,
+            "battery_out_id": "BAT000002",
+            "soc_out": 99.0,
+        }
+    )
     assert s.schema_version == 1
 
 
 def test_charge_session_ordering():
     good = {
-        "session_id": "CHG-1", "battery_id": "BAT000001", "station_id": "STN0001",
-        "charger_id": "STN0001-C00", "start_ts": "2026-12-13T10:00:00Z",
-        "end_ts": "2026-12-13T12:00:00Z", "start_soc": 20, "end_soc": 100,
-        "start_temp_c": 35, "max_temp_c": 41, "energy_kwh": 2.0, "avg_c_rate": 0.4,
+        "session_id": "CHG-1",
+        "battery_id": "BAT000001",
+        "station_id": "STN0001",
+        "charger_id": "STN0001-C00",
+        "start_ts": "2026-12-13T10:00:00Z",
+        "end_ts": "2026-12-13T12:00:00Z",
+        "start_soc": 20,
+        "end_soc": 100,
+        "start_temp_c": 35,
+        "max_temp_c": 41,
+        "energy_kwh": 2.0,
+        "avg_c_rate": 0.4,
     }
     ChargeSession.model_validate(good)
     with pytest.raises(ValidationError):

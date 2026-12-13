@@ -31,9 +31,7 @@ class BaselinePolicy(ChargingPolicy):
         for b in inv.ready[station]:  # oldest ready first
             if world.soc[b] >= self.full_soc:
                 return b
-        candidates = [
-            *inv.ready[station], *inv.charging[station], *inv.waiting[station]
-        ]
+        candidates = [*inv.ready[station], *inv.charging[station], *inv.waiting[station]]
         if not candidates:
             return None
         return max(candidates, key=lambda b: world.soc[b])

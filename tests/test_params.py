@@ -33,6 +33,7 @@ def test_weather_has_twelve_months(params):
     assert len(params("weather.monthly_min_c")) == 12
     assert all(
         hi > lo
-        for hi, lo in zip(params("weather.monthly_max_c"), params("weather.monthly_min_c"),
-                          strict=True)
+        for hi, lo in zip(
+            params("weather.monthly_max_c"), params("weather.monthly_min_c"), strict=True
+        )
     )

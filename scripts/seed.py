@@ -44,8 +44,14 @@ async def upsert(conn: asyncpg.Connection, table: str, key: str, rows: list[dict
 async def main(batteries: int | None, seed: int | None) -> None:
     cfg, params = load_sim_config(), load_params()
     t0 = time.monotonic()
-    world = World(cfg, params, BaselinePolicy(params), sim_start(cfg, "realtime"),
-                  n_batteries=batteries, seed=seed)
+    world = World(
+        cfg,
+        params,
+        BaselinePolicy(params),
+        sim_start(cfg, "realtime"),
+        n_batteries=batteries,
+        seed=seed,
+    )
     conn = await asyncpg.connect(settings().pg_dsn)
     try:
         await upsert(conn, "stations", "station_id", world.station_rows())
@@ -53,8 +59,15 @@ async def main(batteries: int | None, seed: int | None) -> None:
         await upsert(conn, "batteries", "battery_id", world.battery_rows())
     finally:
         await conn.close()
-    log.info("seeded %s", kv(stations=world.stations.n, drivers=world.drivers.n,
-                             batteries=world.n, seconds=round(time.monotonic() - t0, 1)))
+    log.info(
+        "seeded %s",
+        kv(
+            stations=world.stations.n,
+            drivers=world.drivers.n,
+            batteries=world.n,
+            seconds=round(time.monotonic() - t0, 1),
+        ),
+    )
 
 
 if __name__ == "__main__":

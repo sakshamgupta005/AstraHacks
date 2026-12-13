@@ -101,15 +101,27 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         multiplier = args.multiplier
 
     world = World(
-        cfg, params, BaselinePolicy(params), sim_start(cfg, args.mode),
-        n_batteries=args.batteries, seed=args.seed,
+        cfg,
+        params,
+        BaselinePolicy(params),
+        sim_start(cfg, args.mode),
+        n_batteries=args.batteries,
+        seed=args.seed,
     )
     duration_s = args.minutes * 60 if args.minutes else (args.days * 86400 if args.days else None)
-    log.info("world ready %s", kv(
-        mode=args.mode, batteries=world.n, drivers=world.drivers.n, stations=world.stations.n,
-        tick_s=tick_s, report_interval_s=interval, start=iso(world.now),
-        expected_msgs_per_s=round(world.n / interval, 1),
-    ))
+    log.info(
+        "world ready %s",
+        kv(
+            mode=args.mode,
+            batteries=world.n,
+            drivers=world.drivers.n,
+            stations=world.stations.n,
+            tick_s=tick_s,
+            report_interval_s=interval,
+            start=iso(world.now),
+            expected_msgs_per_s=round(world.n / interval, 1),
+        ),
+    )
 
     if args.dry_run:
         sink: Sink = NullSink()
@@ -155,12 +167,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             now = time.monotonic()
             if now - last_log >= args.log_every:
                 rate = (sink.sent - last_sent) / (now - last_log)
-                log.info("progress %s", kv(
-                    sim_ts=iso(world.now), sent=sink.sent, msgs_per_s=round(rate, 1),
-                    swaps=world.counters.swaps, partial=world.counters.partial_swaps,
-                    stranded=world.counters.stranded, sessions=world.counters.sessions,
-                    late_ticks=late_ticks,
-                ))
+                log.info(
+                    "progress %s",
+                    kv(
+                        sim_ts=iso(world.now),
+                        sent=sink.sent,
+                        msgs_per_s=round(rate, 1),
+                        swaps=world.counters.swaps,
+                        partial=world.counters.partial_swaps,
+                        stranded=world.counters.stranded,
+                        sessions=world.counters.sessions,
+                        late_ticks=late_ticks,
+                    ),
+                )
                 last_log, last_sent = now, sink.sent
     finally:
         await sink.stop()
@@ -168,10 +187,14 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
     wall = time.monotonic() - wall0
     summary = {
-        "sent": sink.sent, "wall_s": round(wall, 1), "sim_s": elapsed,
+        "sent": sink.sent,
+        "wall_s": round(wall, 1),
+        "sim_s": elapsed,
         "msgs_per_s": round(sink.sent / wall, 1) if wall else 0.0,
-        "swaps": world.counters.swaps, "partial_swaps": world.counters.partial_swaps,
-        "stranded": world.counters.stranded, "sessions": world.counters.sessions,
+        "swaps": world.counters.swaps,
+        "partial_swaps": world.counters.partial_swaps,
+        "stranded": world.counters.stranded,
+        "sessions": world.counters.sessions,
         "late_ticks": late_ticks,
     }
     log.info("done %s", kv(**summary))
@@ -191,10 +214,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--minutes", type=float, default=None, help="sim duration in minutes")
     ap.add_argument("--days", type=float, default=None, help="sim duration in days")
     ap.add_argument("--tick", type=float, default=None, help="override tick length (s)")
-    ap.add_argument("--report-interval", type=float, default=None,
-                    help="override telemetry interval (s); 10 = 3x the default load")
-    ap.add_argument("--multiplier", type=float, default=None,
-                    help="sim-seconds per wall-second (0 = as fast as possible)")
+    ap.add_argument(
+        "--report-interval",
+        type=float,
+        default=None,
+        help="override telemetry interval (s); 10 = 3x the default load",
+    )
+    ap.add_argument(
+        "--multiplier",
+        type=float,
+        default=None,
+        help="sim-seconds per wall-second (0 = as fast as possible)",
+    )
     ap.add_argument("--dry-run", action="store_true", help="don't send to Kafka")
     ap.add_argument("--log-every", type=float, default=10.0, help="progress log period (s)")
     return ap.parse_args(argv)

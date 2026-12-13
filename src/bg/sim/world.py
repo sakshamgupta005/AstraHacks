@@ -73,6 +73,7 @@ class World:
         self.p = params
         self.policy = policy
         self.seed = int(seed if seed is not None else sim_cfg["seed"])
+        self.run_key = ids.run_key(self.seed, int(start_ts.timestamp()))
         self.rng = np.random.default_rng(self.seed)
         w = sim_cfg["world"]
         n = int(n_batteries or w["n_batteries"])
@@ -204,7 +205,11 @@ class World:
         self._thermal(amb, dt_s)
         self._charge(dt_s, ev)
         self.truth.step(
-            self.temp, self.soc, self.current, STATE_TO_BUCKET[self.state], dt_s,
+            self.temp,
+            self.soc,
+            self.current,
+            STATE_TO_BUCKET[self.state],
+            dt_s,
             self.spec.capacity_ah,
         )
         self.fec += np.abs(self.current) * dt_s / 3600.0 / (2.0 * self.spec.capacity_ah)
@@ -232,11 +237,13 @@ class World:
         step = km * self.deg_per_km
         self.drv_lat = np.clip(
             self.drv_lat + step * self.rng.standard_normal(d.n),
-            self.bbox["lat_min"], self.bbox["lat_max"],
+            self.bbox["lat_min"],
+            self.bbox["lat_max"],
         )
         self.drv_lon = np.clip(
             self.drv_lon + step * self.rng.standard_normal(d.n),
-            self.bbox["lon_min"], self.bbox["lon_max"],
+            self.bbox["lon_min"],
+            self.bbox["lon_max"],
         )
 
     def _thermal(self, amb: float, dt_s: float) -> None:
@@ -254,8 +261,14 @@ class World:
         if idx.size == 0:
             return
         new_soc, cur, energy = phys.charge_step(
-            self.soc[idx], self.chg_c_rate[idx], self.chg_target[idx], dt_s, self.spec,
-            self.eff, self.taper_start, self.taper_min,
+            self.soc[idx],
+            self.chg_c_rate[idx],
+            self.chg_target[idx],
+            dt_s,
+            self.spec,
+            self.eff,
+            self.taper_start,
+            self.taper_min,
         )
         self.soc[idx] = new_soc
         self.current[idx] = cur
@@ -298,7 +311,7 @@ class World:
         energy = float(self.chg_energy[b])
         msg = {
             "schema_version": 1,
-            "session_id": ids.session_id(self.seed, self.counters.sessions),
+            "session_id": ids.session_id(self.run_key, self.counters.sessions),
             "battery_id": self.battery_ids[b],
             "station_id": self.station_ids[s],
             "charger_id": ids.charger_id(s, int(self.chg_charger[b])),
@@ -370,18 +383,20 @@ class World:
 
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
-        ev.swaps.append({
-            "schema_version": 1,
-            "swap_id": ids.swap_id(self.seed, self.counters.swaps),
-            "ts": iso(self.now),
-            "station_id": self.station_ids[s],
-            "driver_id": self.driver_ids[drv],
-            "battery_in_id": self.battery_ids[b_in],
-            "soc_in": round(float(self.soc[b_in]), 2),
-            "temp_in": round(float(self.temp[b_in]), 2),
-            "battery_out_id": self.battery_ids[out],
-            "soc_out": round(soc_out, 2),
-        })
+        ev.swaps.append(
+            {
+                "schema_version": 1,
+                "swap_id": ids.swap_id(self.run_key, self.counters.swaps),
+                "ts": iso(self.now),
+                "station_id": self.station_ids[s],
+                "driver_id": self.driver_ids[drv],
+                "battery_in_id": self.battery_ids[b_in],
+                "soc_in": round(float(self.soc[b_in]), 2),
+                "temp_in": round(float(self.temp[b_in]), 2),
+                "battery_out_id": self.battery_ids[out],
+                "soc_out": round(soc_out, 2),
+            }
+        )
         self.counters.swaps += 1
 
     # ------------------------------------------------------------------ telemetry
@@ -496,4 +511,3 @@ def sim_start(sim_cfg: dict[str, Any], mode: str) -> datetime:
     if mode == "realtime":
         return datetime.now(UTC).replace(microsecond=0)
     return datetime.fromisoformat(sim_cfg["modes"]["fast_forward"]["start"].replace("Z", "+00:00"))
-

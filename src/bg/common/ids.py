@@ -25,9 +25,15 @@ def charger_id(station_idx: int, j: int) -> str:
     return f"{station_id(station_idx)}-C{j:02d}"
 
 
-def swap_id(seed: int, n: int) -> str:
-    return f"SWP-{seed}-{n:010d}"
+def run_key(seed: int, start_epoch_s: int) -> str:
+    """Identifies one simulator run: same seed + same start => same IDs (idempotent replays);
+    a different start (e.g. another realtime run) never collides."""
+    return f"{seed}-{start_epoch_s}"
 
 
-def session_id(seed: int, n: int) -> str:
-    return f"CHG-{seed}-{n:010d}"
+def swap_id(run: str, n: int) -> str:
+    return f"SWP-{run}-{n:010d}"
+
+
+def session_id(run: str, n: int) -> str:
+    return f"CHG-{run}-{n:010d}"

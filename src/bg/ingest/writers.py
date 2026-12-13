@@ -9,16 +9,47 @@ from typing import Any
 from bg.common.schemas import AT_STATION_STATES, BatteryTelemetry, ChargeSession, SwapEvent
 
 TELEMETRY_COLUMNS = (
-    "battery_id", "ts", "soc_pct", "voltage_v", "current_a", "temp_c", "bms_soh_pct",
-    "cycle_count", "state", "station_id", "vehicle_id", "lat", "lon", "schema_version",
+    "battery_id",
+    "ts",
+    "soc_pct",
+    "voltage_v",
+    "current_a",
+    "temp_c",
+    "bms_soh_pct",
+    "cycle_count",
+    "state",
+    "station_id",
+    "vehicle_id",
+    "lat",
+    "lon",
+    "schema_version",
 )
 SWAP_COLUMNS = (
-    "swap_id", "ts", "station_id", "driver_id", "battery_in_id", "soc_in", "temp_in",
-    "battery_out_id", "soc_out", "schema_version",
+    "swap_id",
+    "ts",
+    "station_id",
+    "driver_id",
+    "battery_in_id",
+    "soc_in",
+    "temp_in",
+    "battery_out_id",
+    "soc_out",
+    "schema_version",
 )
 SESSION_COLUMNS = (
-    "session_id", "battery_id", "station_id", "charger_id", "start_ts", "end_ts", "start_soc",
-    "end_soc", "start_temp_c", "max_temp_c", "energy_kwh", "avg_c_rate", "schema_version",
+    "session_id",
+    "battery_id",
+    "station_id",
+    "charger_id",
+    "start_ts",
+    "end_ts",
+    "start_soc",
+    "end_soc",
+    "start_temp_c",
+    "max_temp_c",
+    "energy_kwh",
+    "avg_c_rate",
+    "schema_version",
 )
 
 
@@ -40,8 +71,19 @@ def dedupe_telemetry(records: Sequence[BatteryTelemetry]) -> list[BatteryTelemet
 
 def telemetry_row(r: BatteryTelemetry) -> tuple[Any, ...]:
     return (
-        r.battery_id, r.ts, r.soc_pct, r.voltage_v, r.current_a, r.temp_c, r.bms_soh_pct,
-        r.cycle_count, r.state.value, r.station_id, r.vehicle_id, r.lat, r.lon,
+        r.battery_id,
+        r.ts,
+        r.soc_pct,
+        r.voltage_v,
+        r.current_a,
+        r.temp_c,
+        r.bms_soh_pct,
+        r.cycle_count,
+        r.state.value,
+        r.station_id,
+        r.vehicle_id,
+        r.lat,
+        r.lon,
         r.schema_version,
     )
 

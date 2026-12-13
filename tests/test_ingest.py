@@ -13,15 +13,28 @@ from bg.ingest.writers import RedisLiveWriter, dedupe_telemetry, telemetry_row
 T0 = datetime(2026, 12, 13, 10, 0, tzinfo=UTC)
 
 
-def tel(bid: str, ts: datetime, state: str = "ON_SHELF", station: str | None = "STN0001",
-        soc: float = 50.0) -> BatteryTelemetry:
+def tel(
+    bid: str,
+    ts: datetime,
+    state: str = "ON_SHELF",
+    station: str | None = "STN0001",
+    soc: float = 50.0,
+) -> BatteryTelemetry:
     on_vehicle = state == "ON_VEHICLE"
     return BatteryTelemetry(
-        battery_id=bid, ts=ts, soc_pct=soc, voltage_v=52.0, current_a=0.0, temp_c=30.0,
-        bms_soh_pct=95.0, cycle_count=10, state=state,
+        battery_id=bid,
+        ts=ts,
+        soc_pct=soc,
+        voltage_v=52.0,
+        current_a=0.0,
+        temp_c=30.0,
+        bms_soh_pct=95.0,
+        cycle_count=10,
+        state=state,
         station_id=None if on_vehicle else station,
         vehicle_id="VEH000001" if on_vehicle else None,
-        lat=28.6 if on_vehicle else None, lon=77.2 if on_vehicle else None,
+        lat=28.6 if on_vehicle else None,
+        lon=77.2 if on_vehicle else None,
         nominal_kwh=2.56,
     )
 
