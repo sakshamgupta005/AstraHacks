@@ -215,6 +215,15 @@ Fast-forward a week of history into the DB:
 uv run python -m bg.sim.runner --mode fast-forward --days 7
 ```
 
+Damage ledger (Day 2):
+
+```bash
+uv run python -m bg.ledger.worker            # keeps wear_ledger up to date with telemetry
+uv run python scripts/proof_run.py --seed 1042 --batteries 20000 --days 14   # proof run
+uv run python scripts/proof_eval.py data/proof/seed1042                      # grade it
+python scripts/make_figures.py data/proof/seed1042 docs/figures  # any Python with matplotlib
+```
+
 Useful URLs: API docs <http://localhost:8000/docs>, Redpanda console
 <http://localhost:8080>.
 
@@ -231,6 +240,8 @@ Useful URLs: API docs <http://localhost:8000/docs>, Redpanda console
   - `assumption: …` — our guess, with the reason;
   - `field-measured: …` — measured at a real Battery Smart station. **There are none
     yet.** A test fails if anything is labelled field-measured before we have the data.
+  - `UNVERIFIED — from memory: …` — cited from a paper we could not yet check. A test
+    fails if a paper citation is labelled anything else.
 - Nothing invented may ever be labelled "measured". The savings estimate must stay
   traceable to these sources.
 
@@ -240,13 +251,14 @@ Useful URLs: API docs <http://localhost:8000/docs>, Redpanda console
 config/       sim.yaml (world size, seeds), params.yaml (physics/behaviour + sources)
 docs/         architecture, data contracts, ADRs, progress log
 src/bg/
-  common/     schemas, config loader, logging, id helpers
-  sim/        world, stations, drivers, weather, battery physics, ageing truth, policies, runner
+  common/     schemas, config loader, logging, id helpers, weather feed
+  sim/        world, stations, drivers, battery physics, ageing truth, policies, runner
   ingest/     Kafka consumers and DB/Redis writers
   db/         SQL migrations (run automatically by `make up`)
-  api/        FastAPI app
-  ledger/ forecast/ scheduler/   Day 2-3 placeholders
-scripts/      seed.py, loadcheck.py
+  api/        FastAPI app (live state, ledger, scores, RM visit list)
+  ledger/     wear estimator, attribution, engine, scores, DB worker (Day 2)
+  forecast/ scheduler/   Day 3 placeholders
+scripts/      seed.py, loadcheck.py, proof_run.py / proof_eval.py / make_figures.py (Day 2)
 tests/
 ```
 

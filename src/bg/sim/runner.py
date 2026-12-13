@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -104,7 +105,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         cfg,
         params,
         BaselinePolicy(params),
-        sim_start(cfg, args.mode),
+        datetime.fromisoformat(args.start) if args.start else sim_start(cfg, args.mode),
         n_batteries=args.batteries,
         seed=args.seed,
         bad_actors=cfg["bad_actors"] if args.bad_actors else None,
@@ -227,6 +228,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="sim-seconds per wall-second (0 = as fast as possible)",
     )
+    ap.add_argument("--start", default=None, help="fast-forward start (ISO, with timezone)")
     ap.add_argument("--dry-run", action="store_true", help="don't send to Kafka")
     ap.add_argument(
         "--bad-actors", action="store_true", help="plant the bad drivers/shops from sim.yaml"

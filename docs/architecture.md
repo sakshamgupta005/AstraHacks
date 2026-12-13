@@ -139,6 +139,54 @@ Migrations are plain SQL in `src/bg/db/migrations/`, applied in order by a one-s
 
 FastAPI with an asyncpg pool and an async Redis client created in the app lifespan.
 Day 1 routes: `/health`, `/stats/ingest`, `/batteries/{id}`, `/stations/{id}/shelf`.
+Day 2 routes (`api/routes/ledger.py`): `/ledger/batteries/{id}`, `/ledger/summary`,
+`/scores/drivers/{id}`, `/scores/stations/{id}`, `/stations/leaderboard?zone=`,
+`/rm/visit-list?zone=&n=`. Periods end at the latest ledger window and span `days`.
+
+### 1.8 Damage ledger (`src/bg/ledger`) — Day 2
+
+The ledger turns telemetry into "who caused which wear", in SoH points, ₹ and days of life.
+
+1. **Intervals.** Every two consecutive samples of a battery form an interval. Its bucket
+   comes from the state at the start: ON_VEHICLE → road, CHARGING → charger,
+   ON_SHELF/COOLING → shelf.
+2. **Estimator** (`estimator.py`, ADR-004). Fade comes from observables only: SoC, pack
+   temperature, Ah from the SoC change, C-rate, time and pack age. Calendar fade is
+   `k(T,SoC)² dt / (2 k_hist √age)`; cycle fade is `k · FEC · e^{b(T−25)} · f(C) · f(DoD)`.
+   It has its own parameters, deliberately different from the simulator's truth.
+3. **Attribution** (`attribution.py`). Each interval is priced twice: as it happened, and
+   under a reference behaviour. Avoidable = actual − reference. It is split into reason
+   codes by changing one thing at a time, so `unavoidable + Σ reasons = total` exactly.
+
+   | bucket | reference | reasons → owner |
+   |---|---|---|
+   | road | same km, SoC ≥ 20 %, rated Wh/km for the segment | DEEP_DISCHARGE, OVERLOAD → driver |
+   | charger | T ≤ max(35 °C, ambient + 12 °C), C ≤ 0.5 | HOT_CHARGE → shop, FAST_CHARGE → policy |
+   | shelf | T ≤ ambient + normal post-charge heat; after 1 h full, wait at 30 % SoC | HOT_SHELF → shop, FULL_DWELL → policy |
+
+   The unavoidable part is owned by `environment`. ₹ = fade / 20 % × pack cost.
+4. **Owners.** The driver comes from the swap log (who was handed the pack, looked up at
+   the interval start). The shop is the station in the telemetry. The policy is the
+   active charging policy's name. Km come from the vehicle odometer in telemetry
+   (`odometer_km`, added Day 2), with Wh / rated Wh/km as a fallback.
+5. **Worker** (`worker.py`). Batteries are split into 12 contiguous id ranges, each with
+   its own watermark in `ledger_watermark`. A step takes one 1-hour window once
+   telemetry is complete past it (latest ts − 10 min lateness). It reads the window plus a
+   3-hour lookback and books only intervals that *end* inside the window. In one
+   transaction it deletes and re-inserts the window's rows and advances the watermark.
+   Re-running a window is idempotent, and windows add up exactly to a single pass (both
+   tested). Rows go to the `wear_ledger` hypertable, with daily continuous aggregates per
+   battery, station and driver (real-time aggregation on).
+6. **Scores** (`scores.py`). Drivers are compared within segment × week × ambient band ×
+   pack-SoH band (groups under 20 fall back to coarser keys). Ratio = avoidable wear per km
+   / peer median. Gentle km = km × (1 − avoidable/road wear); coins = gentle km × rate.
+   Shops are compared within zone × week: care = clip(1 − shop wear per swap / zone
+   median, 0, 1); bonus = swaps × care × rate.
+
+The ledger never imports `bg.sim`. It never reads the ageing truth or the per-driver and
+per-shop behaviour columns the seed script writes (`load_factor`, `swap_threshold_soc`,
+`shelf_temp_offset_c`). `tests/test_ledger.py` checks this. Ambient temperature comes
+from `bg.common.weather`, which stands in for a public weather feed.
 
 ## 2. Data flow for one reading
 
