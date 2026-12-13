@@ -28,6 +28,7 @@ Rules for every message:
 | `station_id` | str? | – | set when the pack is at a station |
 | `vehicle_id` | str? | – | set when the pack is on a vehicle |
 | `lat`, `lon` | float? | deg | only when `state = ON_VEHICLE` |
+| `odometer_km` | float? | km | vehicle odometer; only when `state = ON_VEHICLE` (added Day 2, optional, backward compatible) |
 | `chemistry` | str | – | `"LFP"` |
 | `nominal_kwh` | float | kWh | pack nominal energy |
 

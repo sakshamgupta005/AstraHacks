@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-ALLOWED_PREFIXES = ("lab paper", "approx ", "assumption", "physical constant", "field-measured", "UNVERIFIED")
+ALLOWED_PREFIXES = (
+    "lab paper",
+    "approx ",
+    "assumption",
+    "physical constant",
+    "field-measured",
+    "UNVERIFIED",
+)
 
 
 def test_every_param_has_value_unit_source(params):

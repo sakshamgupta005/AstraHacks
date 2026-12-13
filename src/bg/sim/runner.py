@@ -107,6 +107,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         sim_start(cfg, args.mode),
         n_batteries=args.batteries,
         seed=args.seed,
+        bad_actors=cfg["bad_actors"] if args.bad_actors else None,
     )
     duration_s = args.minutes * 60 if args.minutes else (args.days * 86400 if args.days else None)
     log.info(
@@ -227,6 +228,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="sim-seconds per wall-second (0 = as fast as possible)",
     )
     ap.add_argument("--dry-run", action="store_true", help="don't send to Kafka")
+    ap.add_argument(
+        "--bad-actors", action="store_true", help="plant the bad drivers/shops from sim.yaml"
+    )
     ap.add_argument("--log-every", type=float, default=10.0, help="progress log period (s)")
     return ap.parse_args(argv)
 

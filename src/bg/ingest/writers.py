@@ -22,6 +22,7 @@ TELEMETRY_COLUMNS = (
     "vehicle_id",
     "lat",
     "lon",
+    "odometer_km",
     "schema_version",
 )
 SWAP_COLUMNS = (
@@ -84,6 +85,7 @@ def telemetry_row(r: BatteryTelemetry) -> tuple[Any, ...]:
         r.vehicle_id,
         r.lat,
         r.lon,
+        r.odometer_km,
         r.schema_version,
     )
 

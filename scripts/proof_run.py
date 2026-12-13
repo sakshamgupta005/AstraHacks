@@ -1,0 +1,223 @@
+"""Day 2 proof run: simulate with planted bad actors, run the ledger on what it can observe.
+
+    python scripts/proof_run.py --batteries 20000 --days 14 --seed 1042
+
+The simulator runs in-process. Each tick, the same BatteryTelemetry dicts the simulator
+would publish to Kafka, plus the swap log, go through `LedgerEngine` (the code the DB
+worker uses). The ledger never sees the simulator's arrays, its ageing truth, or the
+planted answer key. Kafka/TimescaleDB are skipped only for speed (80M+ rows).
+
+Writes data/proof/seed<S>/:
+  accum.npz         ledger aggregates (per battery, driver-week, station-week, day) + truth
+  answer_key.json   the planted bad drivers and shops (hidden from the ledger)
+  meta.json         run parameters, timings, counters
+Then run scripts/proof_eval.py on that directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+
+from bg.common.config import load_params, load_sim_config, project_root
+from bg.common.logging import kv, setup_logging
+from bg.common.weather import Weather
+from bg.ledger.attribution import BUCKET_ROAD, R_DEEP, R_OVER, REASONS
+from bg.ledger.engine import LedgerEngine, telemetry_columns
+from bg.sim.drivers import SEGMENTS
+from bg.sim.policies.baseline import BaselinePolicy
+from bg.sim.world import World, sim_start
+
+log = logging.getLogger("bg.proof")
+WEEK_S = 7 * 86400.0
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--batteries", type=int, default=20000)
+    ap.add_argument("--days", type=float, default=14)
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    setup_logging("INFO")
+
+    cfg, params = load_sim_config(), load_params()
+    bad = dict(cfg["bad_actors"], enabled=True)
+    start = sim_start(cfg, "fast-forward")
+    world = World(cfg, params, BaselinePolicy(params), start, a.batteries, a.seed, bad)
+    ff = cfg["modes"]["fast_forward"]
+    tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
+    out = Path(a.out or project_root() / "data" / "proof" / f"seed{a.seed}")
+    out.mkdir(parents=True, exist_ok=True)
+
+    # What the company knows: registry rows (ids, segment, zone, commissioning date).
+    drivers = world.driver_rows()
+    stations = world.station_rows()
+    batteries = world.battery_rows()
+    weather = Weather(params, cfg["world"]["timezone_offset_hours"])
+    engine = LedgerEngine(
+        params,
+        weather.ambient_at,
+        [r["battery_id"] for r in batteries],
+        np.array([r["commissioned_at"].timestamp() for r in batteries]),
+        {r["driver_id"]: r["segment"] for r in drivers},
+        station_ids=[r["station_id"] for r in stations],
+    )
+    # Rental records: which pack each driver holds at the start.
+    t_start = start.timestamp()
+    engine.on_handouts(
+        [world.battery_ids[b] for b in world.driver_batt],
+        world.driver_ids,
+        np.full(world.drivers.n, t_start),
+    )
+    cap_ah = (
+        float(params("battery.nominal_kwh"))
+        * 1000.0
+        / float(params("ledger.reference.pack_nominal_v"))
+    )
+
+    n_b, n_d, n_s = world.n, world.drivers.n, world.stations.n
+    n_w = int(np.ceil(a.days * 86400.0 / WEEK_S))
+    n_days = int(np.ceil(a.days))
+    nr = len(REASONS)
+    acc = {
+        "batt_total": np.zeros((n_b, 3)),
+        "batt_unavoidable": np.zeros((n_b, 3)),
+        "batt_parts": np.zeros((n_b, nr)),
+        "drv_km": np.zeros((n_d, n_w)),
+        "drv_avoid": np.zeros((n_d, n_w)),
+        "drv_road_wear": np.zeros((n_d, n_w)),
+        "drv_amb_km": np.zeros((n_d, n_w)),
+        "drv_soh_km": np.zeros((n_d, n_w)),
+        "stn_parts": np.zeros((n_s, n_w, nr)),
+        "stn_total": np.zeros((n_s, n_w)),
+        "stn_swaps": np.zeros((n_s, n_w)),
+        "day_total": np.zeros(n_days),
+        "unattributed_road_wear": np.zeros(1),
+    }
+
+    def add(ib) -> None:
+        if ib.n == 0:
+            return
+        b, bk = ib.battery, ib.bucket
+        np.add.at(acc["batt_total"], (b, bk), ib.total)
+        np.add.at(acc["batt_unavoidable"], (b, bk), ib.unavoidable)
+        np.add.at(acc["batt_parts"], b, ib.parts)
+        day = np.minimum(((ib.t1 - t_start) // 86400).astype(int), n_days - 1)
+        np.add.at(acc["day_total"], day, ib.total)
+        wk = np.minimum(((ib.t1 - t_start) // WEEK_S).astype(int), n_w - 1)
+        road = bk == BUCKET_ROAD
+        d = ib.driver
+        rd = road & (d >= 0)
+        acc["unattributed_road_wear"] += ib.total[road & (d < 0)].sum()
+        drv_av = ib.parts[:, R_DEEP] + ib.parts[:, R_OVER]
+        np.add.at(acc["drv_km"], (d[rd], wk[rd]), ib.km[rd])
+        np.add.at(acc["drv_avoid"], (d[rd], wk[rd]), drv_av[rd])
+        np.add.at(acc["drv_road_wear"], (d[rd], wk[rd]), ib.total[rd])
+        np.add.at(acc["drv_amb_km"], (d[rd], wk[rd]), ib.ambient_c[rd] * ib.km[rd])
+        np.add.at(acc["drv_soh_km"], (d[rd], wk[rd]), ib.soh[rd] * ib.km[rd])
+        s = ib.station
+        st = s >= 0
+        np.add.at(acc["stn_parts"], (s[st], wk[st]), ib.parts[st])
+        np.add.at(acc["stn_total"], (s[st], wk[st]), ib.total[st])
+
+    duration = a.days * 86400.0
+    elapsed, wall0, last_log = 0.0, time.monotonic(), time.monotonic()
+    n_tel = n_swaps = 0
+    t_ledger = 0.0
+    while elapsed < duration:
+        prev = elapsed
+        ev = world.step(tick)
+        elapsed += tick
+        due = world.due_for_report(prev, elapsed, interval)
+        recs = world.telemetry(due)
+        t0 = time.monotonic()
+        if ev.swaps:
+            engine.on_handouts(
+                [s["battery_out_id"] for s in ev.swaps],
+                [s["driver_id"] for s in ev.swaps],
+                np.full(len(ev.swaps), world.now.timestamp()),
+            )
+            wk = min(int(elapsed // WEEK_S), n_w - 1)
+            for s in ev.swaps:
+                acc["stn_swaps"][engine.stations.index[s["station_id"]], wk] += 1
+            n_swaps += len(ev.swaps)
+        if recs:
+            cols = telemetry_columns(engine, recs)
+            add(engine.process(**cols, cap_ah=cap_ah))
+            n_tel += len(recs)
+        t_ledger += time.monotonic() - t0
+        if time.monotonic() - last_log > 30:
+            last_log = time.monotonic()
+            log.info(
+                "progress %s",
+                kv(
+                    sim_day=round(elapsed / 86400, 2),
+                    telemetry=n_tel,
+                    swaps=n_swaps,
+                    wall_s=round(last_log - wall0),
+                    ledger_s=round(t_ledger),
+                ),
+            )
+    wall = time.monotonic() - wall0
+
+    # Truth (evaluation only): wear accrued during the run, by bucket.
+    truth = world.truth.cal_by_bucket + world.truth.cyc_by_bucket  # (3, n)
+    seg_names = [s.value for s in SEGMENTS]
+    zones = sorted({r["zone"] for r in stations})
+    np.savez_compressed(
+        out / "accum.npz",
+        **acc,
+        truth_by_bucket=truth.T,
+        truth_soh_start=100.0 - world.truth.prior_cal - world.truth.prior_cyc,
+        drv_segment=np.array([seg_names.index(r["segment"]) for r in drivers]),
+        stn_zone=np.array([zones.index(r["zone"]) for r in stations]),
+        zones=np.array(zones),
+        stn_ids=np.array([r["station_id"] for r in stations]),
+        drv_ids=np.array([r["driver_id"] for r in drivers]),
+        # evaluation-only ground truth about behaviour (never given to the ledger)
+        drv_threshold_soc=world.drivers.threshold_soc,
+        drv_load_factor=world.drivers.load_factor,
+        stn_shelf_offset_c=world.stations.shelf_offset_c,
+    )
+    (out / "answer_key.json").write_text(
+        json.dumps(
+            {
+                "bad_drivers": [world.driver_ids[i] for i in world.answer_key["bad_drivers"]],
+                "bad_stations": [world.station_ids[i] for i in world.answer_key["bad_stations"]],
+            },
+            indent=1,
+        )
+    )
+    meta = {
+        "seed": a.seed,
+        "batteries": n_b,
+        "drivers": n_d,
+        "stations": n_s,
+        "days": a.days,
+        "start": start.isoformat(),
+        "end": (start + timedelta(seconds=duration)).isoformat(),
+        "tick_s": tick,
+        "report_interval_s": interval,
+        "telemetry_rows": n_tel,
+        "swaps": n_swaps,
+        "charge_sessions": world.counters.sessions,
+        "partial_swaps": world.counters.partial_swaps,
+        "stranded": world.counters.stranded,
+        "gaps_skipped": engine.gaps_skipped,
+        "wall_s": round(wall, 1),
+        "ledger_s": round(t_ledger, 1),
+        "ledger_rows_per_s": round(n_tel / max(t_ledger, 1e-9)),
+    }
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    log.info("done %s", kv(**meta))
+
+
+if __name__ == "__main__":
+    main()

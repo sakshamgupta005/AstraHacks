@@ -26,6 +26,17 @@ modes:
     report_interval_s: 300
     time_multiplier: 0   # 0 = as fast as possible; N = N sim-seconds per wall second
 
+# Day 2 detection test: planted bad actors. Their identities go to a hidden answer key
+# (data/proof/), never to Kafka or the DB the ledger reads. Off by default.
+bad_actors:
+  enabled: false
+  driver_fraction: 0.05         # share of drivers who...
+  driver_swap_soc_pct: 3        # ...run the pack down to 3 % SoC before swapping
+  driver_load_factor: 1.5       # ...and overload the vehicle (x nominal Wh/km)
+  shop_fraction: 0.05           # share of shops that...
+  shop_extra_shelf_offset_c: 10 # ...keep packs in a shop 10 degC hotter than normal
+                                # ...and plug returned packs in immediately (no rest)
+
 truth:
   snapshot_dir: data/truth
   snapshot_every_sim_s: 3600

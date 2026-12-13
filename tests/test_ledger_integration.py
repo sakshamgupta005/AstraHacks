@@ -1,0 +1,170 @@
+"""End to end: small sim -> TimescaleDB -> ledger worker -> API.
+
+Needs the compose stack (`make up`) with migration 004. Uses its own id prefix and worker
+namespace, writes with the ingest writers (the Kafka leg is covered by test_integration),
+and cleans up after itself.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+
+from bg.common.config import load_params, load_sim_config, settings
+from bg.common.schemas import BatteryTelemetry, SwapEvent
+from tests.test_integration import _stack_up
+
+pytestmark = pytest.mark.integration
+
+N_BATTERIES = 400
+HOURS = 6
+
+
+async def test_sim_ledger_api_end_to_end():
+    if not await _stack_up():
+        pytest.skip("compose stack not reachable (run `make up`)")
+    import asyncpg
+    import httpx
+
+    from bg.api.main import app
+    from bg.ingest.writers import write_swaps, write_telemetry
+    from bg.ledger.worker import LedgerWorker
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.world import World
+
+    cfg, params = load_sim_config(), load_params()
+    run = uuid.uuid4().hex[:6].upper()
+    pre = f"T{run}"
+    start = (datetime.now(UTC) - timedelta(hours=HOURS + 2)).replace(
+        minute=0, second=0, microsecond=0
+    )
+    bad = dict(cfg["bad_actors"], enabled=True)
+    w = World(cfg, params, BaselinePolicy(params), start, N_BATTERIES, 11, bad)
+    w.battery_ids = [pre + b for b in w.battery_ids]
+    w.driver_ids = [pre + d for d in w.driver_ids]
+    w.vehicle_ids = [pre + v for v in w.vehicle_ids]
+    w.station_ids = [pre + s for s in w.station_ids]
+
+    tel, swaps = [], []
+    elapsed, tick, interval = 0.0, 30.0, 300.0
+    while elapsed < HOURS * 3600:
+        ev = w.step(tick)
+        prev, elapsed = elapsed, elapsed + tick
+        tel += w.telemetry(w.due_for_report(prev, elapsed, interval))
+        swaps += ev.swaps
+    end = start + timedelta(hours=HOURS)
+
+    pool = await asyncpg.create_pool(settings().pg_dsn, min_size=1, max_size=4)
+    ns = f"it-{run}"
+    try:
+        from scripts.seed import upsert
+
+        async with pool.acquire() as c:
+            await upsert(c, "stations", "station_id", w.station_rows())
+            await upsert(c, "drivers", "driver_id", w.driver_rows())
+            await upsert(c, "batteries", "battery_id", w.battery_rows())
+        await write_telemetry(pool, [BatteryTelemetry.model_validate(t) for t in tel])
+        await write_swaps(pool, [SwapEvent.model_validate(s) for s in swaps])
+
+        worker = LedgerWorker(pool, params, ns=ns, n_partitions=3, battery_prefix=pre)
+        await worker.ensure_partitions(start)
+        stats = await worker.run_once(until=end)
+        assert stats["windows"] == 3 * HOURS
+        assert stats["telemetry_rows"] >= len(tel)  # windows re-read their lookback
+
+        sql_sum = (
+            "SELECT sum(wear_pct), sum(avoidable_pct), count(*) FROM wear_ledger "
+            "WHERE battery_id LIKE $1"
+        )
+        total, avoid, nrows = await pool.fetchrow(sql_sum, pre + "%")
+        assert nrows > 0 and total > 0 and 0 < avoid < total
+
+        # Same telemetry through the in-process engine (the proof-run path) agrees.
+        from bg.common.weather import Weather
+        from bg.ledger.engine import LedgerEngine, telemetry_columns
+
+        eng = LedgerEngine(
+            params,
+            Weather(params, 5.5).ambient_at,
+            w.battery_ids,
+            np.array([r["commissioned_at"].timestamp() for r in w.battery_rows()]),
+            {d["driver_id"]: d["segment"] for d in w.driver_rows()},
+        )
+        cap = 2.56 * 1000 / 51.2
+        expect = 0.0
+        by_ts: dict[str, list] = {}
+        for t in tel:
+            by_ts.setdefault(t["ts"], []).append(t)
+        for ts in sorted(by_ts):
+            expect += eng.process(**telemetry_columns(eng, by_ts[ts]), cap_ah=cap).total.sum()
+        assert total == pytest.approx(expect, rel=2e-3)  # DB stores SoC/temp as float32
+
+        # Idempotency: re-running windows and re-running the worker change nothing.
+        for pid in range(3):
+            await worker.reprocess(pid, start + timedelta(hours=2))
+        again = await worker.run_once(until=end)
+        assert again["windows"] == stats["windows"]  # no new windows
+        assert tuple(await pool.fetchrow(sql_sum, pre + "%")) == pytest.approx(
+            (total, avoid, nrows), rel=1e-12
+        )
+
+        # Driver ids come from the swap log.
+        drivers = await pool.fetchval(
+            "SELECT count(DISTINCT driver_id) FROM wear_ledger WHERE battery_id LIKE $1 "
+            "AND owner_type = 'driver'",
+            pre + "%",
+        )
+        assert drivers > 0
+
+        # API
+        import redis.asyncio as aioredis
+
+        app.state.pg = pool
+        app.state.redis = aioredis.from_url(settings().redis_url, decode_responses=True)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as cli:
+            r = await cli.get("/ledger/summary", params={"days": 1})
+            assert r.status_code == 200, r.text
+            js = r.json()
+            assert set(js["by_owner"]) >= {"environment", "shop", "policy"}
+            assert abs(sum(v["share"] for v in js["by_bucket"].values()) - 1) < 1e-3
+
+            b0 = w.battery_ids[-1]  # a shelf pack at the start
+            r = await cli.get(f"/ledger/batteries/{b0}", params={"days": 1})
+            assert r.status_code == 200, r.text
+            assert r.json()["total"]["wear_pct"] > 0
+
+            d = await pool.fetchval(
+                "SELECT driver_id FROM wear_ledger WHERE battery_id LIKE $1 AND km > 0 "
+                "AND driver_id IS NOT NULL LIMIT 1",
+                pre + "%",
+            )
+            r = await cli.get(f"/scores/drivers/{d}", params={"days": 1})
+            assert r.status_code == 200, r.text
+            assert r.json()["km"] > 0 and r.json()["coins"] >= 0
+
+            s0 = w.station_ids[0]
+            r = await cli.get(f"/scores/stations/{s0}", params={"days": 1})
+            assert r.status_code == 200, r.text
+            zone = r.json()["zone"]
+            r = await cli.get("/stations/leaderboard", params={"zone": zone, "days": 1})
+            assert r.status_code == 200 and r.json()["stations"], r.text
+            r = await cli.get("/rm/visit-list", params={"zone": zone, "n": 3, "days": 1})
+            assert r.status_code == 200 and len(r.json()["zones"][zone]) <= 3
+            assert (await cli.get("/scores/drivers/NOPE", params={"days": 1})).status_code == 404
+            assert (await cli.get("/ledger/batteries/NOPE")).status_code == 404
+        await app.state.redis.aclose()
+    finally:
+        async with pool.acquire() as c:
+            like = pre + "%"
+            await c.execute("DELETE FROM wear_ledger WHERE battery_id LIKE $1", like)
+            await c.execute("DELETE FROM ledger_watermark WHERE ns = $1", ns)
+            await c.execute("DELETE FROM telemetry WHERE battery_id LIKE $1", like)
+            await c.execute("DELETE FROM swaps WHERE station_id LIKE $1", like)
+            await c.execute("DELETE FROM batteries WHERE battery_id LIKE $1", like)
+            await c.execute("DELETE FROM drivers WHERE driver_id LIKE $1", like)
+            await c.execute("DELETE FROM stations WHERE station_id LIKE $1", like)
+        await pool.close()

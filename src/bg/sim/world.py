@@ -15,6 +15,7 @@ import numpy as np
 from bg.common import ids
 from bg.common.config import Params
 from bg.common.schemas import STATE_CODES, BatteryState
+from bg.common.weather import Weather
 from bg.sim import battery_physics as phys
 from bg.sim.aging_truth import (
     BUCKET_CHARGER,
@@ -27,7 +28,6 @@ from bg.sim.aging_truth import (
 from bg.sim.drivers import SEGMENTS, DriversStatic, build_drivers, on_shift
 from bg.sim.policies.base import ChargingPolicy
 from bg.sim.stations import StationInventory, StationsStatic, build_stations
-from bg.sim.weather import Weather
 
 S_VEHICLE = STATE_CODES.index(BatteryState.ON_VEHICLE)
 S_SHELF = STATE_CODES.index(BatteryState.ON_SHELF)
@@ -69,6 +69,7 @@ class World:
         start_ts: datetime,
         n_batteries: int | None = None,
         seed: int | None = None,
+        bad_actors: dict[str, Any] | None = None,
     ):
         self.p = params
         self.policy = policy
@@ -94,6 +95,8 @@ class World:
             n_drv, self.stations.demand_weight, self.rng, params
         )
         self.n = n
+        self.plug_rest_s = np.full(n_stn, float(params("charging.baseline_rest_min")) * 60.0)
+        self.answer_key = self._plant_bad_actors(bad_actors)
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -115,6 +118,28 @@ class World:
         self.chg_energy = np.zeros(n)
 
     # ------------------------------------------------------------------ setup
+
+    def _plant_bad_actors(self, cfg: dict[str, Any] | None) -> dict[str, list[int]]:
+        """Planted bad drivers and shops for the Day 2 detection test.
+
+        Uses its own RNG stream so the rest of the world is identical with or without it.
+        Returns the hidden answer key (indices); it is never written to Kafka or the DB.
+        """
+        if not cfg or not cfg.get("enabled"):
+            return {"bad_drivers": [], "bad_stations": []}
+        rng = np.random.default_rng((self.seed, 9001))
+        d, s = self.drivers, self.stations
+        n_bd = max(1, round(d.n * float(cfg["driver_fraction"])))
+        n_bs = max(1, round(s.n * float(cfg["shop_fraction"])))
+        bad_d = np.sort(rng.choice(d.n, n_bd, replace=False))
+        bad_s = np.sort(rng.choice(s.n, n_bs, replace=False))
+        load = float(cfg["driver_load_factor"])
+        d.wh_per_km[bad_d] = d.wh_per_km[bad_d] / d.load_factor[bad_d] * load
+        d.load_factor[bad_d] = load
+        d.threshold_soc[bad_d] = float(cfg["driver_swap_soc_pct"])
+        s.shelf_offset_c[bad_s] += float(cfg["shop_extra_shelf_offset_c"])
+        self.plug_rest_s[bad_s] = 0.0  # plug returned packs in immediately, however hot
+        return {"bad_drivers": bad_d.tolist(), "bad_stations": bad_s.tolist()}
 
     def _init_batteries(self) -> None:
         p, rng, n = self.p, self.rng, self.n
@@ -153,6 +178,8 @@ class World:
         home = self.drivers.home
         self.drv_lat = self.stations.lat[home] + rng.normal(0, 0.005, n_drv)
         self.drv_lon = self.stations.lon[home] + rng.normal(0, 0.005, n_drv)
+        self.odo = rng.uniform(0, 30000, n_drv)  # vehicle odometers, km
+        self.returned_at = np.full(n, -np.inf)  # elapsed sim-s when last returned
 
         # The rest are stocked at stations, roughly in proportion to local demand.
         demand = np.bincount(home, minlength=n_stn).astype(float) + 1.0
@@ -233,6 +260,7 @@ class World:
         current = energy_wh / (dt_s / 3600.0) / volts
         self.soc[b] = phys.discharge(soc_b, energy_wh, self.spec)
         self.current[b] = current
+        self.odo += km
 
         step = km * self.deg_per_km
         self.drv_lat = np.clip(
@@ -370,6 +398,7 @@ class World:
         self.station[b_in] = s
         self.driver_of[b_in] = -1
         self.current[b_in] = 0.0
+        self.returned_at[b_in] = elapsed_s(self)
         inv.waiting[s][b_in] = None
 
         # Handed-over pack -> vehicle
@@ -446,6 +475,7 @@ class World:
                 "vehicle_id": None,
                 "lat": None,
                 "lon": None,
+                "odometer_km": None,
                 "chemistry": "LFP",
                 "nominal_kwh": kwh,
             }
@@ -454,6 +484,7 @@ class World:
                 rec["vehicle_id"] = self.vehicle_ids[dd]
                 rec["lat"] = round(float(self.drv_lat[dd]), 5)
                 rec["lon"] = round(float(self.drv_lon[dd]), 5)
+                rec["odometer_km"] = round(float(self.odo[dd]), 3)
             else:
                 rec["station_id"] = self.station_ids[int(stn[j])]
             out.append(rec)
@@ -504,6 +535,10 @@ class World:
             }
             for i in range(self.n)
         ]
+
+
+def elapsed_s(world: World) -> float:
+    return (world.now - world.start_ts).total_seconds()
 
 
 def sim_start(sim_cfg: dict[str, Any], mode: str) -> datetime:

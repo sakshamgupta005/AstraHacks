@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from bg.common.weather import Weather
 from bg.sim import battery_physics as phys
 from bg.sim.aging_truth import (
     BUCKET_CHARGER,
@@ -12,7 +13,6 @@ from bg.sim.aging_truth import (
     AgingTruth,
     calendar_rate,
 )
-from bg.sim.weather import Weather
 
 
 @pytest.fixture(scope="module")
@@ -124,7 +124,7 @@ def test_sqrt_time_calendar_law(params):
 def test_weather_daily_cycle(params):
     from datetime import UTC, datetime
 
-    w = Weather(params, 5.5)
+    w = Weather(params, 5.5, anomalies=False)
     afternoon = w.ambient_c(datetime(2026, 5, 15, 9, 30, tzinfo=UTC))  # 15:00 IST
     night = w.ambient_c(datetime(2026, 5, 14, 21, 30, tzinfo=UTC))  # 03:00 IST
     assert np.isclose(afternoon, params("weather.monthly_max_c")[4])

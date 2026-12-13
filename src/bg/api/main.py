@@ -1,4 +1,4 @@
-"""FastAPI app. Day 1: health, ingest stats, battery live state, station shelf."""
+"""FastAPI app. Day 1: health, ingest stats, live state. Day 2: damage ledger and scores."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 
-from bg.api.routes import batteries, health, stations, stats
+from bg.api.routes import batteries, health, ledger, stations, stats
 from bg.common.config import settings
 
 
@@ -30,3 +30,4 @@ app.include_router(health.router)
 app.include_router(stats.router)
 app.include_router(batteries.router)
 app.include_router(stations.router)
+app.include_router(ledger.router)

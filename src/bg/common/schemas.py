@@ -56,6 +56,7 @@ class BatteryTelemetry(_Msg):
     vehicle_id: str | None = None
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
+    odometer_km: float | None = Field(default=None, ge=0)  # vehicle odometer, on a vehicle only
     chemistry: str = "LFP"
     nominal_kwh: float = Field(gt=0)
 
@@ -65,6 +66,8 @@ class BatteryTelemetry(_Msg):
             raise ValueError("lat and lon must both be set or both be absent")
         if self.lat is not None and self.state != BatteryState.ON_VEHICLE:
             raise ValueError("lat/lon are only reported when the battery is on a vehicle")
+        if self.odometer_km is not None and self.state != BatteryState.ON_VEHICLE:
+            raise ValueError("odometer_km is only reported when the battery is on a vehicle")
         if self.station_id is not None and self.vehicle_id is not None:
             raise ValueError("a battery can't be at a station and on a vehicle at once")
         return self

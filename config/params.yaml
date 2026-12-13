@@ -232,6 +232,10 @@ charging:
     value: 98
     unit: "%"
     source: "assumption: a pack at or above this SoC counts as full for handout"
+  baseline_rest_min:
+    value: 10
+    unit: min
+    source: "assumption: staff rack a returned pack for a few minutes before plugging it in; to be field-measured"
   baseline_target_soc_pct:
     value: 100
     unit: "%"
@@ -250,6 +254,14 @@ weather:
     value: 15
     unit: h (IST)
     source: "assumption: daily max around mid-afternoon, min ~12 h earlier"
+  daily_anomaly_sd_c:
+    value: 2.5
+    unit: degC
+    source: "assumption: day-to-day deviation from the monthly normal (heat spells, cooler days); replace with observed IMD station data"
+  anomaly_seed:
+    value: 2026
+    unit: "-"
+    source: "assumption: fixes the simulated weather history so the simulator and the weather feed agree"
 
 aging:
   gas_constant:
@@ -302,3 +314,150 @@ aging:
       value: 1.5
       unit: extra factor at 0 % SoC
       source: "assumption: deep-discharge stress, linear from threshold to 0 %"
+
+# ---------------------------------------------------------------------------------------
+# Ledger (Day 2). The estimator has its OWN parameters: it must never read `aging` above
+# (that is the simulator's hidden truth). Forms are simpler and values are deliberately
+# off by 15-25 %, the way a model fitted on lab cells differs from real packs (ADR 004).
+ledger:
+  estimator:
+    cal_k_pct_per_sqrt_day:
+      value: 0.11
+      unit: "% SoH / sqrt(day)"
+      source: "assumption: estimator fit at 25 degC, 100 % SoC; deliberately ~15 % below the simulator's truth (ADR 004)"
+    cal_temp_coeff_per_c:
+      value: 0.058
+      unit: 1/degC
+      source: "assumption: exponential temperature factor exp(a (T-25)); ~15 % below the truth's Arrhenius slope at 25-40 degC (ADR 004)"
+    cal_soc_factor_at_0:
+      value: 0.5
+      unit: x rate at 100 % SoC
+      source: "assumption: linear SoC factor; endpoint ~25 % above the truth's (ADR 004)"
+    cyc_k_pct_per_fec:
+      value: 0.006
+      unit: "% SoH / full equivalent cycle"
+      source: "assumption: ~20 % above the truth's cycle rate (ADR 004)"
+    cyc_temp_coeff_per_c:
+      value: 0.034
+      unit: 1/degC
+      source: "assumption: exponential temperature factor; ~16 % below the truth's Arrhenius slope (ADR 004)"
+    cyc_ref_c_rate:
+      value: 0.5
+      unit: 1/h
+      source: "assumption: C-rate with no extra stress"
+    cyc_c_rate_slope:
+      value: 0.5
+      unit: extra factor per 1/h above ref
+      source: "assumption: ~17 % below the truth's slope (ADR 004)"
+    cyc_low_soc_pct:
+      value: 20
+      unit: "%"
+      source: "assumption: below this SoC a pack is being deep-discharged"
+    cyc_low_soc_extra:
+      value: 1.8
+      unit: extra factor at 0 % SoC
+      source: "assumption: ~20 % above the truth's deep-discharge factor (ADR 004)"
+    min_age_days:
+      value: 1
+      unit: days
+      source: "assumption: floor for pack age in the sqrt(t) calendar derivative"
+    hist_temp_c:
+      value: 28
+      unit: degC
+      source: "assumption: estimator's guess of a pack's average past temperature (the simulator's own history assumption is hidden from it)"
+    hist_soc_pct:
+      value: 65
+      unit: "%"
+      source: "assumption: estimator's guess of a pack's average past SoC"
+    max_gap_s:
+      value: 1800
+      unit: s
+      source: "assumption: intervals longer than this between two samples are a data gap and are skipped (counted)"
+  reference:
+    min_soc_pct:
+      value: 20
+      unit: "%"
+      source: "assumption (project brief): reference driving never takes a pack below 20 % SoC"
+    wh_per_km_E_RICKSHAW:
+      value: 60
+      unit: Wh/km
+      source: "assumption: company-rated consumption of a normally loaded e-rickshaw; anything above is overload"
+    wh_per_km_DELIVERY_2W:
+      value: 30
+      unit: Wh/km
+      source: "assumption: company-rated consumption of a normally loaded delivery 2W; anything above is overload"
+    cooldown_threshold_c:
+      value: 35
+      unit: degC
+      source: "assumption (project brief): a pack should only go on charge once at or below this temperature (or ambient, if hotter)"
+    charge_self_heat_c:
+      value: 12
+      unit: degC
+      source: "assumption: temperature rise of a pack charged at the standard C-rate in a normally ventilated shop"
+    standard_c_rate:
+      value: 0.5
+      unit: 1/h
+      source: "assumption: standard shop charging rate (matches charging.default_c_rate)"
+    cooling_tau_h:
+      value: 1.25
+      unit: h
+      source: "assumption: pack cooling time constant (estimator's own value; used for the normal post-charge heat allowance on the shelf)"
+    residual_heat_window_h:
+      value: 2
+      unit: h
+      source: "assumption: after this long off the charger, residual charge heat is ignored (keeps window replays exact; the worker looks back further)"
+    full_soc_pct:
+      value: 90
+      unit: "%"
+      source: "assumption: at or above this SoC a shelved pack counts as 'sitting full'"
+    full_dwell_grace_h:
+      value: 1
+      unit: h
+      source: "assumption: a full pack may wait this long for a driver before the wait counts as avoidable"
+    storage_soc_pct:
+      value: 30
+      unit: "%"
+      source: "assumption: SoC a pack would wait at if charged just in time (typical returned SoC plus margin)"
+    pack_nominal_v:
+      value: 51.2
+      unit: V
+      source: "assumption: pack spec (matches battery.nominal_voltage_v)"
+    charge_efficiency:
+      value: 0.95
+      unit: fraction
+      source: "assumption: charger-to-cell efficiency used to turn SoC gained into Ah through the cells"
+  money:
+    pack_cost_rupees:
+      value: 45000
+      unit: INR
+      source: "approx 2.56 kWh swappable LFP pack incl. BMS and casing at ~15-20k INR/kWh; replace with Battery Smart's purchase price"
+    eol_soh_pct:
+      value: 80
+      unit: "%"
+      source: "assumption (project brief): end of life at 80 % SoH, so the fade budget is 20 points"
+
+scores:
+  coins_per_gentle_km:
+    value: 0.02
+    unit: coins/km
+    source: "assumption: ~2 coins for a fully gentle 100 km day; set before any results, from the model's order of magnitude of avoidable road wear"
+  rupees_per_coin:
+    value: 1.0
+    unit: INR/coin
+    source: "assumption: 1 coin = 1 INR of swap credit"
+  shop_bonus_rupees_per_swap:
+    value: 0.5
+    unit: INR/swap at care 1.0
+    source: "assumption: small per-swap bonus scaled by care score"
+  min_peer_group:
+    value: 20
+    unit: members
+    source: "assumption: smaller peer groups are merged into a coarser group (drop SoH band, then ambient band)"
+  ambient_band_c:
+    value: 3
+    unit: degC
+    source: "assumption: width of an ambient-temperature band for driver peer groups"
+  soh_band_pct:
+    value: 2
+    unit: "%"
+    source: "assumption: width of a pack-SoH band for driver peer groups"
