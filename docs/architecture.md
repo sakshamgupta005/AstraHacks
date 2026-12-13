@@ -1,0 +1,174 @@
+# Architecture (deep dive)
+
+The one-page version is in the [README](../README.md#3-architecture). This document explains
+each component, how data flows, and the design limits we know about.
+
+## 1. Components
+
+### 1.1 Simulator (`src/bg/sim`)
+
+A synthetic Delhi: ~300 stations, ~18.5k drivers, 50k batteries (ratios from Battery
+Smart's public figures: ~270k batteries : ~100k drivers : ~1,600 stations).
+
+- **State is arrays, not objects.** Every battery property (SoC, temperature, state,
+  station, ageing) is one numpy array of length N. One physics step is a handful of
+  vectorised operations over all 50k batteries (~milliseconds).
+- **Discrete events are rare and handled in Python.** Swaps (~0.5/s at 50k) and
+  charge starts/ends are looped over individually; they touch a few batteries each.
+- **Modules:**
+  - `weather.py` — Delhi monthly mean max/min (approx IMD normals) with a daily sine curve.
+  - `battery_physics.py` — pure, vectorised step functions: open-circuit voltage, terminal
+    voltage, SoC change on the road and on the charger, temperature relaxation.
+  - `aging_truth.py` — the hidden ground-truth degradation model (calendar + cycle ageing),
+    also split by bucket (road / charger / shelf) so Day 2 can score the ledger.
+  - `stations.py`, `drivers.py` — generate static entities and hold per-station inventory.
+  - `world.py` — owns the arrays and advances time.
+  - `policies/` — the station charging policy interface plus the `baseline` policy
+    ("how shops work today"). Day 3's scheduler implements the same interface.
+  - `runner.py` — CLI that runs the world in `realtime` or `fast-forward` mode and publishes
+    to Redpanda.
+- **Determinism.** One seed (`config/sim.yaml`) drives a single `numpy.random.Generator`.
+  Same seed + same config ⇒ same world and same event IDs, so re-running a fast-forward is
+  idempotent in the DB.
+
+**Modes**
+
+| Mode | Tick | Telemetry cadence | Clock | Use |
+|---|---|---|---|---|
+| `realtime` | 1 s | 30 s per battery, phases spread evenly so load is flat | wall clock (UTC now) | throughput demo, load check |
+| `fast-forward` | 30 s | 300 s per battery (configurable) | starts at `fast_forward.start` in sim.yaml | build days/weeks of history |
+
+Fast-forward uses a coarser telemetry cadence on purpose: 50k batteries × 30 s for a week is
+~1 billion rows, far beyond a laptop. Swaps and charge sessions are always emitted in full.
+
+### 1.2 Battery physics (simple, documented)
+
+All constants are in `config/params.yaml`.
+
+- **On the vehicle:** energy used = km × Wh/km(segment) × driver load factor.
+  ΔSoC = −energy / pack energy. Current = power / terminal voltage (positive = discharge).
+- **Temperature (everywhere):** a lumped thermal model. Joule heat I²R (plus charger losses
+  while charging) warms the pack; it relaxes exponentially toward its surroundings with time
+  constant τ. We use the exact exponential solution, so it is stable for any tick length:
+  `T_eq = T_env + P_heat·τ / C_th`, `T ← T_eq + (T − T_eq)·exp(−dt/τ)`.
+- **On the shelf:** current 0, so T relaxes toward shelf temperature
+  (ambient + station offset).
+- **Charging:** constant-current at the policy's C-rate, tapering linearly above a
+  configurable SoC (a crude CC-CV), with a charge efficiency.
+- **Voltage:** a piecewise-linear LFP open-circuit-voltage curve minus I·R.
+
+### 1.3 Ageing truth
+
+Capacity loss (percentage points of SoH) has two parts:
+
+- **Calendar:** `Q_cal = k(T, SoC)·√t`, with
+  `k = k_ref · exp(−Ea/R · (1/T − 1/T_ref)) · f(SoC)`. Because k changes over time we
+  integrate with the standard *equivalent-time* trick: `t_eq = (Q/k)²`,
+  `ΔQ = k·(√(t_eq + dt) − √t_eq)`.
+- **Cycle:** `ΔQ_cyc = k_cyc · ΔFEC · f_DoD(SoC) · f_C(|C-rate|) · f_T(T)`, where ΔFEC is the
+  full-equivalent cycles of charge throughput in the step. f_DoD grows when the pack is
+  worked below a low-SoC threshold (deep drains), f_C grows above a reference C-rate.
+
+Every increment is also added to a bucket by battery state at that moment: ON_VEHICLE →
+road, CHARGING → charger, ON_SHELF/COOLING → shelf. Snapshots go to `data/truth/*.npz`, never
+to the DB tables the ledger reads, so the ledger can't "peek".
+
+The BMS SoH in telemetry is `initial SoH − true loss + noise`, like a real BMS estimate.
+
+### 1.4 Queue (Redpanda)
+
+| Topic | Partitions | Key | Retention |
+|---|---|---|---|
+| `telemetry.v1` | 12 | `battery_id` | 24 h (it is in Timescale after ingest) |
+| `swaps.v1` | 3 | `station_id` | 7 d |
+| `charge_sessions.v1` | 3 | `battery_id` | 7 d |
+
+The version is in the topic name: a breaking schema change gets a new topic (`telemetry.v2`)
+and both run side by side during migration.
+
+### 1.5 Ingest workers (`src/bg/ingest`)
+
+One generic batching consumer (`consumer.py`) is reused for each stream:
+
+1. `getmany()` from Kafka until **5,000 messages or 500 ms** (env-configurable).
+2. Decode with orjson, validate with pydantic (bad messages are counted and skipped, never
+   crash the worker).
+3. Drop in-batch duplicates on `(battery_id, ts)`.
+4. **Telemetry:** `COPY` into a temp staging table, then
+   `INSERT INTO telemetry SELECT … ON CONFLICT (battery_id, ts) DO NOTHING`. One round trip
+   per batch, idempotent.
+5. **Redis:** pipelined `HSET battery:{id}` plus shelf sorted-set updates (below).
+6. **Commit offsets only after both writes succeed** → at-least-once delivery, made
+   effectively-once by the dedupe.
+
+Live stats (`ingest:stats:{worker}` hashes, 10 s TTL) carry msgs/s, totals, batch latency
+p50/p95, offset lag (messages) and time lag (now − newest message timestamp). Batch
+latencies are also pushed to a capped Redis list for the load check.
+
+**Redis layout**
+
+| Key | Type | Content |
+|---|---|---|
+| `battery:{id}` | hash | latest telemetry fields |
+| `station:{id}:shelf` | sorted set | battery IDs at the station (ON_SHELF / CHARGING / COOLING), score = SoC |
+| `ingest:stats:{worker}` | hash | live worker counters |
+| `ingest:batch_latency_ms` | list | recent batch latencies (capped) |
+
+When a battery leaves a station (state becomes ON_VEHICLE or its station changes) it is
+removed from the old station's set. The worker remembers each battery's last station in
+memory; after a restart it reads it back from the `battery:{id}` hash.
+
+### 1.6 TimescaleDB
+
+- `telemetry`: hypertable on `ts`, 1-day chunks, primary key `(battery_id, ts)` (the dedupe
+  key), compression after 7 days segmented by `battery_id`, retention policy from
+  `TELEMETRY_RETENTION_DAYS` (default 90).
+- `telemetry_5m`: continuous aggregate per battery per 5 min (avg temp, min/max SoC, avg
+  current, sample count), refreshed every 5 minutes. Kept after raw rows expire.
+- `swaps`, `charge_sessions`: plain tables with time and entity indexes.
+- `stations`, `drivers`, `batteries`: static entities.
+- No foreign keys from `telemetry` to `batteries`: FK checks on a high-rate hypertable cost
+  throughput, and telemetry may legitimately arrive before seeding. Integrity is checked in
+  analytics instead.
+
+Migrations are plain SQL in `src/bg/db/migrations/`, applied in order by a one-shot
+`migrate` container on `make up` and recorded in `schema_migrations`.
+
+### 1.7 API
+
+FastAPI with an asyncpg pool and an async Redis client created in the app lifespan.
+Day 1 routes: `/health`, `/stats/ingest`, `/batteries/{id}`, `/stations/{id}/shelf`.
+
+## 2. Data flow for one reading
+
+```mermaid
+sequenceDiagram
+    participant B as Battery (sim)
+    participant K as Redpanda telemetry.v1
+    participant W as Ingest worker
+    participant T as TimescaleDB
+    participant R as Redis
+    B->>K: produce(key=battery_id, JSON v1)
+    W->>K: getmany (≤5k msgs or 500 ms)
+    W->>W: validate + in-batch dedupe
+    W->>T: COPY → staging; INSERT … ON CONFLICT DO NOTHING
+    W->>R: pipeline HSET battery:{id}, ZADD/ZREM station shelf
+    W->>K: commit offsets
+```
+
+## 3. Failure modes
+
+| Failure | Effect | Recovery |
+|---|---|---|
+| Worker crash mid-batch | Batch not committed | Re-delivered; DB dedupe drops repeats |
+| DB down | Worker retries the batch with backoff; lag grows in Redpanda | Catches up when DB returns |
+| Redis down | Live state stale | Batch retried; history is unaffected once both succeed |
+| Bad message | Counted in `invalid_total`, skipped | Visible in `/stats/ingest` |
+| Rebalance | Partitions move between workers | Last-station cache is rebuilt from Redis |
+
+## 4. Known limits (Day 1)
+
+- Drivers' positions are a random walk inside the Delhi bounding box; no road network.
+- Swaps are instant (no travel time to the station, no queue at the counter).
+- One pack size for both segments.
+- Weather is one city-wide value per tick.
