@@ -1,0 +1,40 @@
+# Field profile for `make demo-replay STATION=<id> PROFILE=<file>`.
+# Copy this file, fill in what you measure at the station, and set each field's source to
+# "field-measured" (with a note: date, how measured). Everything still marked
+# "assumption" is a placeholder from the simulator, not data.
+
+station_label: {value: "Gurugram station (fill in)", source: assumption}
+date: {value: "2026-12-20", source: assumption, note: "day the measurements were taken"}
+
+chargers: {value: 12, source: assumption, note: "count the charging docks"}
+packs: {value: 36, source: assumption, note: "all packs on site at opening (shelf + charging)"}
+
+opening_hours: {value: [8, 22], source: assumption, note: "local hours, [open, close); [0, 24] = 24 h"}
+
+# Mean shelf air temperature per local hour (index 0 = 00:00-01:00), degC.
+# Measure with a logger on the shelf, not the street.
+shelf_temp_c_by_hour:
+  value: [27, 26, 26, 25, 25, 25, 26, 28, 30, 32, 34, 35, 36, 37, 37, 36, 35, 34, 32, 31, 30, 29, 28, 28]
+  source: assumption
+
+# Swaps per local hour (mean over the days observed). Count hand-overs.
+swaps_by_hour:
+  value: [0, 0, 0, 0, 0, 0, 0, 2, 8, 9, 6, 5, 5, 6, 5, 5, 6, 7, 6, 4, 3, 2, 0, 0]
+  source: assumption
+
+returned_soc_pct:
+  value: {mean: 20, sd: 6}
+  source: assumption
+  note: "SoC of packs drivers bring back (read it off the pack display or the app)"
+
+dwell_min_before_plug:
+  value: 10
+  source: assumption
+  note: "today's practice: minutes a returned pack rests before staff plug it in"
+
+pack_age_days:
+  value: 365
+  source: assumption
+  note: "typical age of the packs here (calendar ageing slows with age, sqrt(t))"
+
+days: {value: 1, source: assumption, note: "days to replay (the profile repeats)"}

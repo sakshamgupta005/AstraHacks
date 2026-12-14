@@ -184,7 +184,102 @@ async def test_sim_ledger_api_end_to_end():
             assert r.status_code == 200 and r.json()["experiment_id"] == pre, r.text
             assert (await cli.get("/scores/drivers/NOPE", params={"days": 1})).status_code == 404
             assert (await cli.get("/ledger/batteries/NOPE")).status_code == 404
+
+            # Day 4: /v1 views with role keys
+            from bg.loyalty import service as loy
+
+            H = {
+                "company": {"X-API-Key": "demo-company"},
+                "shop": {"X-API-Key": "demo-shop"},
+                "driver": {"X-API-Key": "demo-driver"},
+            }
+            assert (await cli.get(f"/v1/shop/stations/{s0}")).status_code == 401
+            r = await cli.get(f"/v1/shop/stations/{s0}", headers=H["driver"])
+            assert r.status_code == 403
+            r = await cli.get(f"/v1/shop/stations/{s0}", headers=H["shop"])
+            assert r.status_code == 200, r.text
+            sv = r.json()
+            assert sv["slots"] and all(x["colour"] and x["next"]["reason"] for x in sv["slots"])
+            assert len({x["slot"] for x in sv["slots"]}) == len(sv["slots"])
+            assert len(sv["arrivals_next_4h"]) == 4 and sv["hand_over"]["text"]
+            r2 = await cli.get(f"/v1/shop/stations/{s0}", headers=H["shop"])
+            same = {x["battery_id"]: x["slot"] for x in r2.json()["slots"]}
+            assert same == {x["battery_id"]: x["slot"] for x in sv["slots"]}  # stable slots
+
+            drv = w.driver_ids[0]
+            r = await cli.get(f"/v1/driver/{drv}", headers=H["driver"])
+            assert r.status_code == 200, r.text
+            assert r.json()["nearby_stations"]
+            now = await loy.clock(pool)
+            t_exp = now + timedelta(minutes=30)
+            r = await cli.post(
+                f"/v1/driver/{drv}/intents",
+                headers=H["driver"],
+                json={"station_id": s0, "expected_at": t_exp.isoformat()},
+            )
+            assert r.status_code == 201 and r.json()["coins_eligible"], r.text
+            iid = r.json()["intent_id"]
+            await pool.execute(  # the driver turns up at s0 five minutes late
+                "INSERT INTO swaps VALUES ($1, $2, $3, $4, 'x', 20, 30, 'y', 100, 1)",
+                f"{pre}SW-intent",
+                t_exp + timedelta(minutes=5),
+                s0,
+                drv,
+            )
+            got = await loy.settle_intents(pool, t_exp + timedelta(minutes=30))
+            assert got["kept"] >= 1
+            assert (
+                await pool.fetchval("SELECT status FROM intents WHERE intent_id=$1", iid) == "kept"
+            )
+            assert await loy.settle_intents(pool, t_exp + timedelta(minutes=31)) == {
+                "kept": 0,
+                "missed": 0,
+                "coins": 0,
+            }  # settled once
+            async with pool.acquire() as c, c.transaction():
+                capped = await loy.credit(c, f"{pre}b1", drv, t_exp, 20, "offpeak", "test")
+                nxt = await loy.credit(
+                    c, f"{pre}b2", drv, t_exp + timedelta(days=1), 15, "offpeak", "test"
+                )
+                dup = await loy.credit(
+                    c, f"{pre}b2", drv, t_exp + timedelta(days=2), 15, "offpeak", "test"
+                )
+            assert (capped, nxt, dup) == (10, 15, 0)  # daily cap 15; idempotent key
+            r = await cli.get(f"/v1/driver/{drv}/coins", headers=H["driver"], params={"limit": 1})
+            cj = r.json()
+            assert cj["balance"] == 30 and cj["total"] == 3 and len(cj["items"]) == 1
+            assert cj["next_offset"] == 1
+            r = await cli.get(f"/v1/driver/{drv}/offers", headers=H["driver"])
+            off = [o for o in r.json()["offers"] if o["affordable"]]
+            assert off, r.text
+            hk = {**H["driver"], "Idempotency-Key": f"{pre}k1"}
+            body = {"offer_id": off[0]["offer_id"]}
+            r1 = await cli.post(f"/v1/driver/{drv}/redeem", headers=hk, json=body)
+            r2 = await cli.post(f"/v1/driver/{drv}/redeem", headers=hk, json=body)
+            assert r1.status_code == 200 and r2.json()["duplicate"], (r1.text, r2.text)
+            assert await loy.balance(pool, drv) == 30 - off[0]["coins"]
+
+            r = await cli.get(
+                "/v1/company/stations", headers=H["company"], params={"days": 1, "limit": 2}
+            )
+            assert r.status_code == 200 and len(r.json()["items"]) <= 2, r.text
+            for path in (
+                "/v1/company/wear-split",
+                "/v1/company/rm-visit-list",
+                "/v1/company/savings",
+                "/v1/company/loyalty",
+            ):
+                r = await cli.get(
+                    path,
+                    headers=H["company"],
+                    params={"days": 1} if "wear" in path or "rm" in path else None,
+                )
+                assert r.status_code == 200, (path, r.text)
+            assert r.json()["redemptions"] >= 1
+            r = await cli.get(f"/v1/stations/{s0}/plan", headers=H["company"])
+            assert r.status_code == 200 and r.json()["mode"] in ("jit", "fallback", "idle")
         keys = [f"station:{x}:shelf" for x in w.station_ids]
+        keys += [f"station:{x}:slots" for x in w.station_ids]
         keys += [f"battery:{b}" for b in w.battery_ids]
         await app.state.redis.delete(*keys)
         await app.state.redis.aclose()
@@ -197,6 +292,10 @@ async def test_sim_ledger_api_end_to_end():
             await c.execute("DELETE FROM ledger_watermark WHERE ns = $1", ns)
             await c.execute("DELETE FROM telemetry WHERE battery_id LIKE $1", like)
             await c.execute("DELETE FROM swaps WHERE station_id LIKE $1", like)
+            await c.execute("DELETE FROM intents WHERE driver_id LIKE $1", like)
+            await c.execute("DELETE FROM coin_txns WHERE driver_id LIKE $1", like)
+            await c.execute("DELETE FROM redemptions WHERE driver_id LIKE $1", like)
+            await c.execute("DELETE FROM offers WHERE station_id LIKE $1", like)
             await c.execute("DELETE FROM batteries WHERE battery_id LIKE $1", like)
             await c.execute("DELETE FROM drivers WHERE driver_id LIKE $1", like)
             await c.execute("DELETE FROM experiments WHERE experiment_id = $1", pre)

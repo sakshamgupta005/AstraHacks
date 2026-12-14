@@ -1,0 +1,416 @@
+{
+ "type": "FeatureCollection",
+ "properties": {
+  "source": "simulation zones: a 4 x 3 grid over the simulator bbox, not real district boundaries"
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ01",
+    "label": "Simulation zone 1"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.84,
+       28.4
+      ],
+      [
+       76.9675,
+       28.4
+      ],
+      [
+       76.9675,
+       28.56
+      ],
+      [
+       76.84,
+       28.56
+      ],
+      [
+       76.84,
+       28.4
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ02",
+    "label": "Simulation zone 2"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.9675,
+       28.4
+      ],
+      [
+       77.095,
+       28.4
+      ],
+      [
+       77.095,
+       28.56
+      ],
+      [
+       76.9675,
+       28.56
+      ],
+      [
+       76.9675,
+       28.4
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ03",
+    "label": "Simulation zone 3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.095,
+       28.4
+      ],
+      [
+       77.2225,
+       28.4
+      ],
+      [
+       77.2225,
+       28.56
+      ],
+      [
+       77.095,
+       28.56
+      ],
+      [
+       77.095,
+       28.4
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ04",
+    "label": "Simulation zone 4"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.2225,
+       28.4
+      ],
+      [
+       77.35,
+       28.4
+      ],
+      [
+       77.35,
+       28.56
+      ],
+      [
+       77.2225,
+       28.56
+      ],
+      [
+       77.2225,
+       28.4
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ05",
+    "label": "Simulation zone 5"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.84,
+       28.56
+      ],
+      [
+       76.9675,
+       28.56
+      ],
+      [
+       76.9675,
+       28.72
+      ],
+      [
+       76.84,
+       28.72
+      ],
+      [
+       76.84,
+       28.56
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ06",
+    "label": "Simulation zone 6"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.9675,
+       28.56
+      ],
+      [
+       77.095,
+       28.56
+      ],
+      [
+       77.095,
+       28.72
+      ],
+      [
+       76.9675,
+       28.72
+      ],
+      [
+       76.9675,
+       28.56
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ07",
+    "label": "Simulation zone 7"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.095,
+       28.56
+      ],
+      [
+       77.2225,
+       28.56
+      ],
+      [
+       77.2225,
+       28.72
+      ],
+      [
+       77.095,
+       28.72
+      ],
+      [
+       77.095,
+       28.56
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ08",
+    "label": "Simulation zone 8"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.2225,
+       28.56
+      ],
+      [
+       77.35,
+       28.56
+      ],
+      [
+       77.35,
+       28.72
+      ],
+      [
+       77.2225,
+       28.72
+      ],
+      [
+       77.2225,
+       28.56
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ09",
+    "label": "Simulation zone 9"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.84,
+       28.72
+      ],
+      [
+       76.9675,
+       28.72
+      ],
+      [
+       76.9675,
+       28.88
+      ],
+      [
+       76.84,
+       28.88
+      ],
+      [
+       76.84,
+       28.72
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ10",
+    "label": "Simulation zone 10"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       76.9675,
+       28.72
+      ],
+      [
+       77.095,
+       28.72
+      ],
+      [
+       77.095,
+       28.88
+      ],
+      [
+       76.9675,
+       28.88
+      ],
+      [
+       76.9675,
+       28.72
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ11",
+    "label": "Simulation zone 11"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.095,
+       28.72
+      ],
+      [
+       77.2225,
+       28.72
+      ],
+      [
+       77.2225,
+       28.88
+      ],
+      [
+       77.095,
+       28.88
+      ],
+      [
+       77.095,
+       28.72
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SZ12",
+    "label": "Simulation zone 12"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       77.2225,
+       28.72
+      ],
+      [
+       77.35,
+       28.72
+      ],
+      [
+       77.35,
+       28.88
+      ],
+      [
+       77.2225,
+       28.88
+      ],
+      [
+       77.2225,
+       28.72
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

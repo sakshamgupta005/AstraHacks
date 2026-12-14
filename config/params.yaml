@@ -615,3 +615,139 @@ scores:
     value: 2
     unit: "%"
     source: "assumption: width of a pack-SoH band for driver peer groups"
+
+# Day 4: loyalty loop. Coins are an engagement loop that produces better forecast inputs,
+# NOT a battery-savings lever (drivers cause ~0.4 % of wear). Every value is an assumption.
+loyalty:
+  intent_coins:
+    value: 5
+    unit: coins per honoured intent
+    source: "assumption: paid only if the driver swaps at the declared station within the window"
+  intent_window_min:
+    value: 20
+    unit: "+/- min"
+    source: "assumption (brief): an intent is honoured if the swap is at station X within +/-20 min of T"
+  intent_min_lead_min:
+    value: 10
+    unit: min
+    source: "assumption (brief, anti-gaming): no coins for intents made less than 10 min ahead"
+  intent_max_lead_min:
+    value: 60
+    unit: min
+    source: "assumption: drivers ping when their pack has <= ~1 h left"
+  intent_honour_rate:
+    value: 0.7
+    unit: fraction of intents
+    source: "assumption (brief): share of intents a driver means to keep; the simulated honour rate is reported separately"
+  reliability_prior:
+    value: [1.0, 1.0]
+    unit: Beta(a, b) pseudo-counts (kept, missed)
+    source: "assumption: uninformative prior; reliability = (kept + a) / (made + a + b)"
+  offpeak_coins:
+    value: 2
+    unit: coins per off-peak swap
+    source: "assumption: small bonus for a swap in an hour the forecast marks low-demand at that station"
+  offpeak_quantile:
+    value: 0.33
+    unit: quantile of open-hour demand
+    source: "assumption: an hour is low-demand if its habit rate is at or below this quantile of the station's open hours"
+  offpeak_shift_max_h:
+    value: 1.0
+    unit: h
+    source: "assumption (brief): willing drivers shift a swap by at most 1 h"
+  offpeak_min_soc_pct:
+    value: 8
+    unit: "%"
+    source: "assumption: a driver only waits if the pack keeps at least this much after the wait"
+  gentle_coins:
+    value: 1
+    unit: coins per gentle day
+    source: "assumption: cosmetic badge plus a token amount; never presented as saving wear"
+  gentle_quantile:
+    value: 0.25
+    unit: quantile of fleet energy per km (same segment)
+    source: "assumption: the gentlest quarter of each segment earns the badge that day"
+  daily_cap_coins:
+    value: 15
+    unit: coins per driver per day
+    source: "assumption: cap on everything a driver can earn in a day"
+  redeem_prob_per_swap:
+    value: 0.2
+    unit: probability
+    source: "assumption: chance a driver with enough coins redeems an offer at a swap"
+  offers:
+    value:
+      - {name: "chai + snack", coins: 20, discount_rupees: 20, basket_rupees: 60}
+      - {name: "phone recharge", coins: 50, discount_rupees: 50, basket_rupees: 249}
+      - {name: "tyre puncture repair", coins: 40, discount_rupees: 40, basket_rupees: 120}
+    unit: per-station partner offer catalogue
+    source: "assumption: shop-funded discounts at the partner shop hosting the station; Battery Smart cost ~0; basket values invented for the model"
+
+# Day 4: rush-hour partial-pack offer.
+partial_offer:
+  enabled:
+    value: 0
+    unit: 0/1
+    source: "assumption: off by default; simulated on vs off"
+  min_soc_pct:
+    value: 70
+    unit: "%"
+    source: "assumption (brief): offer a charging pack at or above this SoC when no full pack exists"
+  coins:
+    value: 3
+    unit: coins
+    source: "assumption: small sweetener for taking a partial pack"
+  pricing:
+    value: pro_rata_energy
+    unit: rule
+    source: "assumption — Battery Smart's real pricing model is unconfirmed; a partial pack is billed pro-rata by energy (SoC out - SoC in)"
+  accept_base:
+    value: 0.5
+    unit: probability
+    source: "assumption: acceptance when the pack covers the driver's remaining shift exactly"
+  accept_rickshaw_bonus:
+    value: 0.2
+    unit: probability
+    source: "assumption: e-rickshaw drivers (short urban routes) accept more often"
+  accept_slope:
+    value: 1.0
+    unit: per unit of range surplus ratio
+    source: "assumption: acceptance rises with (range of offered pack / remaining shift need) - 1"
+  wait_max_min:
+    value: 30
+    unit: min
+    source: "assumption: drivers who decline wait at most this long for a full pack, then take the best available"
+  calibration_every_cycles:
+    value: 10
+    unit: cycles
+    source: "assumption — LFP SoC estimation drifts without periodic full charge; a pack must reach 100 % at least once every K cycles"
+
+# Day 4: staged charging experiment (ADR 007).
+staging:
+  enabled:
+    value: 0
+    unit: 0/1
+    source: "assumption: 0 = park returned packs at their returned SoC (Day 3); 1 = charge idle packs to a mid level and hold"
+  level_pct:
+    value: 50
+    unit: "%"
+    source: "assumption (brief): staging SoC"
+
+# Day 4: thresholds for the shop / driver views.
+views:
+  service_soh_pct:
+    value: 70
+    unit: "% SoH"
+    source: "assumption: below this BMS SoH a pack is pulled for service (end-of-first-life range 70-80 %)"
+  service_temp_c:
+    value: 55
+    unit: degC
+    source: "assumption: a pack this hot on the shelf is pulled and checked"
+  shelf_alert_c:
+    value: 40
+    unit: degC
+    source: "assumption (brief): alert when a pack on the shelf is above 40 degC"
+  health_bands:
+    value: [90, 80]
+    unit: "% SoH: A >= first, B >= second, else C"
+    source: "assumption: plain-language health bands for drivers"

@@ -101,3 +101,19 @@ almost nothing). They are earned for behaviour that helps the *scheduler*:
 - gentle driving (a small badge, not a savings claim).
 
 The existing coin code stays until Day 4 replaces it.
+
+## Inputs for the company view (machine-readable)
+
+`GET /v1/company/savings` reads this block. Update it when a headline run replaces these
+numbers. All of it is the simulation model, not field data.
+
+```yaml
+model_packs: 20000            # packs in the run these numbers come from
+model_days: 14
+ledger_rupees_baseline: 8550000   # ledger value of all wear, baseline (Day 3 headline, seed 1042)
+ledger_rupees_scheduler: 6910000  # same, with the just-in-time scheduler
+truth_wear_reduction: 0.221       # truth (simulator) all-wear reduction, same runs
+fleet_packs: 270000           # Battery Smart fleet size (brief); scaling is linear, an assumption
+pack_cost_rupees: 45000       # placeholder (params: ledger.money.pack_cost_rupees)
+source: "Day 3 headline runs (20k x 14 d, seed 1042); not yet refreshed from the Day 3 finish chain"
+```

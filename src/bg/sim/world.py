@@ -61,6 +61,15 @@ class Counters:
     blocked_by_closure: int = 0  # wanted to swap, no open station reachable -> shift ended
     after_hours_24h_swaps: int = 0  # swapped at a 24-hour station because theirs was closed
     sessions: int = 0
+    peak_by_day: dict = field(default_factory=dict)  # local day -> [packs, kW] charging
+    # partial-pack offer (Day 4)
+    offers_made: int = 0
+    offers_accepted: int = 0
+    offers_declined_waited: int = 0
+    offers_declined_took_best: int = 0
+    offer_wait_min: float = 0.0
+    offer_prorata_sum: float = 0.0
+    calibration_blocked: int = 0  # offers withheld: pack due its calibration full charge
 
 
 class World:
@@ -102,6 +111,7 @@ class World:
         self.answer_key = self._plant_bad_actors(bad_actors)
         self._init_hours(seed)
         self.rng_choice = np.random.default_rng((self.seed, 9004))
+        self.loyalty = None  # bg.loyalty.sim.LoyaltySim, attached by the caller if used
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -252,6 +262,25 @@ class World:
         self.extra_heat = float(p("charging.extra_heat_fraction"))
         self.bms_noise = float(p("battery.bms_soh_noise_sd_pct"))
 
+        # Day 4: partial-pack offer and LFP calibration (cycles since the last full charge)
+        from bg.scheduler.core import hours_to_full_table
+        from bg.scheduler.offer import OfferParams
+
+        self.offer = OfferParams.from_params(p)
+        self._htf = hours_to_full_table(
+            p, float(p("charging.default_c_rate")), float(p("charging.baseline_target_soc_pct"))
+        )
+        self.cycles_since_full = np.zeros(n, dtype=np.int32)
+        # capacity-advisor evidence: every swap attempt and charger time per station
+        self.attempts: list[
+            tuple[float, int, float, int]
+        ] = []  # (elapsed s, station, soc_in, 0 full/1 partial/2 stranded)
+        self.chg_seconds = np.zeros(n_stn)
+        self.offer_waiting = np.full(n_drv, -1, dtype=np.int32)  # station a driver waits at
+        self._rng_offer = np.random.default_rng((self.seed, 9005))
+        pack_wh = float(p("battery.nominal_kwh")) * 1000.0
+        self._drain_pct_h = self.drivers.avg_speed_kmh * self.drivers.wh_per_km / pack_wh * 100
+
     # ------------------------------------------------------------------ time
 
     def local_hour(self, ts: datetime) -> float:
@@ -283,6 +312,8 @@ class World:
         ev = TickEvents()
         amb = self.weather.ambient_c(self.now)
         self._drive(dt_s)
+        if self.loyalty is not None:
+            self.loyalty.tick(self, self.now)
         self._thermal(amb, dt_s)
         self._charge(dt_s, ev)
         d_cal, d_cyc = self.truth.step(
@@ -356,13 +387,22 @@ class World:
         )
         self.soc[idx] = new_soc
         self.current[idx] = cur
+        np.add.at(self.chg_seconds, self.station[idx], dt_s)
         self.chg_energy[idx] += energy
         self.chg_max_temp[idx] = np.maximum(self.chg_max_temp[idx], self.temp[idx])
+        day = int((self.now + self.tz).timestamp() // 86400)
+        kw = float(np.abs(cur * phys.ocv(new_soc, self.spec)).sum()) / 1000.0
+        pk = self.counters.peak_by_day.setdefault(day, [0, 0.0])
+        pk[0], pk[1] = max(pk[0], int(idx.size)), max(pk[1], kw)
         done = idx[new_soc >= self.chg_target[idx] - 1e-9]
         for b in done:
             s = int(self.station[b])
+            staged = self.chg_target[b] < self.full_soc - 1e-9  # charged to a staging level
             ev.sessions.append(self._end_charging(int(b)))
-            self.inventory.ready[s][int(b)] = None
+            if staged:
+                self.inventory.waiting[s][int(b)] = None
+            else:
+                self.inventory.ready[s][int(b)] = None
 
     # ------------------------------------------------------------------ charging
 
@@ -433,6 +473,11 @@ class World:
             & (self.next_swap_ok <= elapsed)
         )[0]
         for drv in need:
+            if self.loyalty is not None:
+                wait = self.loyalty.defer(self, int(drv), self.now)
+                if wait > 0:  # waits for a low-demand hour (off-peak loyalty bonus)
+                    self.next_swap_ok[drv] = elapsed + wait
+                    continue
             self.next_swap_ok[drv] = elapsed + self.swap_cooldown_s
             self._swap_one(int(drv), ev)
 
@@ -442,6 +487,11 @@ class World:
         # own stream: the number of swap attempts differs by policy, and must not shift
         # the driving noise (both policies then see the same drivers: common random numbers)
         first, second = (home, other) if self.rng_choice.random() < self.p_home else (other, home)
+        if self.loyalty is not None:
+            first, second = self.loyalty.route(drv, first, second)
+        waited_at = int(self.offer_waiting[drv])
+        if waited_at >= 0:  # back for the full pack they waited for
+            first, second = waited_at, (other if waited_at == home else home)
         b_in = int(self.driver_batt[drv])
         is_open = self.open_mask()
         tries = [x for x in (first, second) if is_open[x]]
@@ -461,7 +511,15 @@ class World:
                 break
         else:
             self.counters.stranded += 1  # no useful pack at either station
+            self.attempts.append((elapsed_s(self), tries[0], float(self.soc[b_in]), 2))
+            self.offer_waiting[drv] = -1
             return
+        if self.offer.enabled and self.soc[out] < self.full_soc:
+            got = self._partial_offer(drv, s, out, waited_at >= 0)
+            if got is None:
+                return  # the driver waits for a full pack
+            out = got
+        self.offer_waiting[drv] = -1
         if not is_open[first] and not is_open[second]:
             self.counters.after_hours_24h_swaps += 1  # swapped at a 24-hour station
 
@@ -470,6 +528,9 @@ class World:
             ev.sessions.append(self._end_charging(out))
         inv.remove(s, out)
         soc_out = float(self.soc[out])
+        self.cycles_since_full[out] = (
+            0 if soc_out >= self.full_soc else self.cycles_since_full[out] + 1
+        )
 
         # Returned pack -> station queue
         self.state[b_in] = S_SHELF
@@ -489,6 +550,11 @@ class World:
         self.drv_lon[drv] = self.stations.lon[s]
 
         self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
+        if self.loyalty is not None:
+            self.loyalty.on_swap(self, drv, s, self.now)
+        self.attempts.append(
+            (elapsed_s(self), s, float(self.soc[b_in]), int(soc_out < self.full_soc))
+        )
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
         ev.swaps.append(
@@ -506,6 +572,70 @@ class World:
             }
         )
         self.counters.swaps += 1
+
+    def _partial_offer(self, drv: int, s: int, best: int, waited: bool) -> int | None:
+        """No full pack at s: offer a >= min-SoC pack now (+ coins) or a wait for a full one.
+        Returns the pack handed over, or None if the driver waits."""
+        from bg.scheduler.offer import accept_prob, partial_offer, prorata_fraction
+
+        if waited:
+            return best  # already waited once: takes the best pack available
+        inv = self.inventory
+        packs = [
+            {
+                "key": b,
+                "soc": float(self.soc[b]),
+                "state": "CHARGING" if b in inv.charging[s] else "SHELF",
+                "cycles_since_full": int(self.cycles_since_full[b]),
+            }
+            for b in (*inv.ready[s], *inv.charging[s], *inv.waiting[s])
+        ]
+        htf = self._htf
+
+        def hours(soc: float) -> float:
+            return float(htf[int(np.clip(round(soc * 10), 0, 1000))])
+
+        off = partial_offer(packs, self.offer, hours)
+        if off is None:
+            if any(
+                p["soc"] >= self.offer.min_soc and p["cycles_since_full"] >= self.offer.calib_k
+                for p in packs
+            ):
+                self.counters.calibration_blocked += 1
+            return best
+        self.counters.offers_made += 1
+        d = self.drivers
+        left_h = (d.shift_start_h[drv] + d.shift_len_h[drv] - self.local_hour(self.now)) % 24
+        need = float(left_h * self._drain_pct_h[drv])
+        rick = SEGMENTS[int(d.segment[drv])] == SEGMENTS[0]  # E_RICKSHAW
+        p_acc = accept_prob(off["soc"], float(d.threshold_soc[drv]), need, rick, self.offer)
+        b_in = int(self.driver_batt[drv])
+        if self._rng_offer.random() < p_acc:
+            self.counters.offers_accepted += 1
+            self.counters.offer_prorata_sum += prorata_fraction(
+                off["soc"], float(self.soc[b_in]), self.full_soc
+            )
+            if self.loyalty is not None:
+                t = self.now.timestamp()
+                self.loyalty.ledger.earn(
+                    f"partial:{drv}:{t:.0f}",
+                    drv,
+                    t,
+                    int((self.now + self.tz).timestamp() // 86400),
+                    self.offer.coins,
+                    "partial_pack",
+                    "took a partial pack in the rush",
+                )
+            return int(off["key"])
+        wait = off["wait_min"]
+        if wait is not None and wait <= self.offer.wait_max_min:
+            self.counters.offers_declined_waited += 1
+            self.counters.offer_wait_min += wait
+            self.offer_waiting[drv] = s
+            self.next_swap_ok[drv] = elapsed_s(self) + wait * 60.0 + 1.0
+            return None
+        self.counters.offers_declined_took_best += 1
+        return best
 
     # ------------------------------------------------------------------ telemetry
 

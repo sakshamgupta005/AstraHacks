@@ -47,6 +47,12 @@ log = logging.getLogger("bg.proof")
 WEEK_S = 7 * 86400.0
 
 
+def _cast(old, v: str):
+    """Keep ints as ints only for integral values: int(0.3) silently became 0 before."""
+    f = float(v)
+    return int(f) if isinstance(old, int) and f.is_integer() else f
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--batteries", type=int, default=20000)
@@ -59,6 +65,9 @@ def main() -> None:
     ap.add_argument("--no-ledger", action="store_true", help="truth + counters only (sweeps)")
     ap.add_argument("--set", action="append", default=[], help="param=value; sim:world.x=v")
     ap.add_argument("--tag", default=None, help="output dir suffix")
+    ap.add_argument("--intent-adoption", type=float, default=0.0, help="loyalty: share of drivers")
+    ap.add_argument("--intent-honour", type=float, default=None, help="loyalty: share kept")
+    ap.add_argument("--offpeak-share", type=float, default=0.0, help="loyalty: willing to shift")
     a = ap.parse_args()
     setup_logging("INFO")
 
@@ -71,10 +80,10 @@ def main() -> None:
             *parents, last = k[4:].split(".")
             for part in parents:
                 node = node[part]
-            node[last] = type(node[last])(float(v))
+            node[last] = _cast(node[last], v)
         else:
             leaf = params.leaf(k)
-            leaf["value"] = type(leaf["value"])(float(v))
+            leaf["value"] = _cast(leaf["value"], v)
         overrides[k] = float(v)
     bad = dict(cfg["bad_actors"], enabled=True)
     start = sim_start(cfg, "fast-forward")
@@ -85,6 +94,17 @@ def main() -> None:
     else:
         policy = OvernightScheduler(params, compliance=a.compliance)
     world = World(cfg, params, policy, start, a.batteries, a.seed, bad)
+    inv0 = world.inventory  # each station's shelf at t0 (capacity advisor replays from it)
+    station_init = [
+        [float(world.soc[b]) for b in (*inv0.ready[s], *inv0.charging[s], *inv0.waiting[s])]
+        for s in range(world.stations.n)
+    ]
+    if a.intent_adoption > 0 or a.offpeak_share > 0:
+        from bg.loyalty.sim import LoyaltySim
+
+        world.loyalty = LoyaltySim(
+            world, params, a.intent_adoption, a.offpeak_share, a.intent_honour
+        )
     ff = cfg["modes"]["fast_forward"]
     tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
     suffix = a.tag if a.tag else ("" if a.policy == "baseline" else policy.name)
@@ -327,6 +347,28 @@ def main() -> None:
         "stranded": world.counters.stranded,
         "blocked_by_closure": world.counters.blocked_by_closure,
         "after_hours_24h_swaps": world.counters.after_hours_24h_swaps,
+        # peak fleet charging load, days after the first (day 1 starts from the initial state)
+        "peak_charging_packs": max(
+            [v[0] for v in list(world.counters.peak_by_day.values())[1:]] or [0]
+        ),
+        "peak_charging_kw": round(
+            max([v[1] for v in list(world.counters.peak_by_day.values())[1:]] or [0.0]), 1
+        ),
+        "partial_offer": {
+            k: getattr(world.counters, k)
+            for k in (
+                "offers_made",
+                "offers_accepted",
+                "offers_declined_waited",
+                "offers_declined_took_best",
+                "offer_wait_min",
+                "offer_prorata_sum",
+                "calibration_blocked",
+            )
+        }
+        | {"max_cycles_since_full": int(world.cycles_since_full.max())},
+        "policy_stats": policy.stats() if hasattr(policy, "stats") else {},
+        "loyalty": world.loyalty.stats(world, a.days) if world.loyalty is not None else {},
         "partial_by_local_hour": partial_by_hour.astype(int).tolist(),
         "swaps_by_local_hour": swaps_by_hour.astype(int).tolist(),
         "truth_total": round(float(truth.sum()), 3),
@@ -339,6 +381,20 @@ def main() -> None:
         "ledger_rows_per_s": round(n_tel / max(t_ledger, 1e-9)),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    att = np.array(world.attempts, dtype=float).reshape(-1, 4)
+    np.savez_compressed(
+        out / "capacity.npz",
+        attempts=att,
+        chg_seconds=world.chg_seconds,
+        n_chargers=world.stations.n_chargers,
+        open_h=world.open_h,
+        close_h=world.close_h,
+        station_ids=np.array(world.station_ids),
+        duration_s=duration,
+        start_ts=start.timestamp(),
+        tz_s=tz_s,
+    )
+    (out / "station_init.json").write_text(json.dumps(station_init))
     log.info("done %s", kv(**meta))
 
 

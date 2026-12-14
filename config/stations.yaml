@@ -1,0 +1,8 @@
+# Optional real station positions. Stations not listed keep their simulated position.
+# Every entry needs a source. No scraping: positions are typed in by hand.
+# Example:
+#   - station_id: STN0012
+#     lat: 28.6315
+#     lon: 77.2167
+#     source: "noted manually from Battery Smart app map"
+stations: []

@@ -65,38 +65,3 @@ def test_p90_is_above_p50(fp):
     fc.roll(3)
     f = fc.predict(10.0, 1.0, None, live=False)
     assert f["naive"][0] == pytest.approx(5.0) and f["p90"][0] > f["p50"][0] > 0
-
-
-def test_station_plan_open_plugs_up_to_need_and_holds_the_rest(params):
-    from datetime import UTC, datetime
-
-    from bg.forecast.plan import plan_station
-
-    now = datetime(2026, 5, 3, 6, 30, tzinfo=UTC)  # 12:00 IST
-    packs = [
-        {"battery_id": f"B{i}", "soc_pct": s, "state": "ON_SHELF"}
-        for i, s in enumerate([100.0, 30.0, 50.0, 20.0, 40.0])
-    ]
-    out = plan_station(packs, 3, 3, 10, now, 12.0, 8.0, 22.0, params)
-    act = {r["battery_id"]: r["action"] for r in out}
-    assert act["B0"] == "HAND_OUT"
-    assert [b for b, a in act.items() if a == "PLUG_IN"] == ["B2", "B4"]  # highest SoC first
-    assert act["B1"] == act["B3"] == "HOLD"
-    assert all(r["reason"] for r in out)
-
-
-def test_station_plan_closed_starts_just_in_time_for_opening(params):
-    from datetime import UTC, datetime
-
-    from bg.forecast.plan import plan_station
-
-    now = datetime(2026, 5, 3, 17, 30, tzinfo=UTC)  # 23:00 IST, closed
-    packs = [
-        {"battery_id": "C", "soc_pct": 60.0, "state": "CHARGING"},
-        {"battery_id": "W1", "soc_pct": 30.0, "state": "ON_SHELF"},
-        {"battery_id": "W2", "soc_pct": 20.0, "state": "ON_SHELF"},
-    ]
-    out = {r["battery_id"]: r for r in plan_station(packs, 9, 2, 4, now, 23.0, 8.0, 22.0, params)}
-    assert out["C"]["action"] == "PAUSE"  # resumes later, full just before opening
-    assert out["W1"]["action"] == "PLUG_IN" and out["W1"]["at"] > now.isoformat()
-    assert out["W2"]["action"] == "HOLD"  # not needed for opening

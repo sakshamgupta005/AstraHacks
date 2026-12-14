@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+import numpy as np
+
 from bg.common.schemas import AT_STATION_STATES, BatteryTelemetry, ChargeSession, SwapEvent
 
 TELEMETRY_COLUMNS = (
@@ -138,7 +140,8 @@ def live_fields(r: BatteryTelemetry) -> dict[str, str]:
 
 
 class RedisLiveWriter:
-    """Maintains `battery:{id}` hashes and `station:{id}:shelf` sorted sets (score = SoC).
+    """Maintains `battery:{id}` hashes, `station:{id}:shelf` sorted sets (score = SoC) and
+    `district:{name}:batteries` sets (point-in-polygon on the reading's lat/lon; Day 4 map).
 
     Caches each battery's last station and timestamp in memory so a pack that leaves a
     station is removed from that station's set, and stale (older) readings are ignored.
@@ -149,6 +152,10 @@ class RedisLiveWriter:
         self.redis = redis
         self.last_station: dict[str, str | None] = {}
         self.last_ts: dict[str, datetime] = {}
+        self.last_district: dict[str, str] = {}
+        from bg.geo.districts import load
+
+        self.districts = load()
 
     async def _warm(self, battery_ids: set[str]) -> None:
         missing = [b for b in battery_ids if b not in self.last_station]
@@ -156,8 +163,10 @@ class RedisLiveWriter:
             return
         pipe = self.redis.pipeline(transaction=False)
         for b in missing:
-            pipe.hmget(f"battery:{b}", "station_id", "state", "ts")
-        for b, (stn, state, ts) in zip(missing, await pipe.execute(), strict=True):
+            pipe.hmget(f"battery:{b}", "station_id", "state", "ts", "district")
+        for b, (stn, state, ts, dist) in zip(missing, await pipe.execute(), strict=True):
+            if dist:
+                self.last_district[b] = _s(dist)
             stn = _s(stn)
             at_station = _s(state) in AT_STATION_STATES
             self.last_station[b] = stn if (stn and at_station) else None
@@ -168,7 +177,11 @@ class RedisLiveWriter:
         await self._warm({r.battery_id for r in records})
         pipe = self.redis.pipeline(transaction=False)
         applied = 0
-        for r in records:
+        has = [r.lat is not None and r.lon is not None for r in records]
+        lat = np.array([r.lat if h else np.nan for r, h in zip(records, has, strict=True)])
+        lon = np.array([r.lon if h else np.nan for r, h in zip(records, has, strict=True)])
+        d_idx = self.districts.lookup(lat, lon) if records else []
+        for r, di in zip(records, d_idx, strict=True):
             b = r.battery_id
             prev_ts = self.last_ts.get(b)
             if prev_ts is not None and r.ts <= prev_ts:
@@ -180,6 +193,18 @@ class RedisLiveWriter:
                 pipe.zrem(f"station:{old_stn}:shelf", b)
             if new_stn:
                 pipe.zadd(f"station:{new_stn}:shelf", {b: r.soc_pct})
+            if di >= 0:
+                dist = self.districts.names[di]
+                old = self.last_district.get(b)
+                if old != dist:
+                    if old:
+                        pipe.srem(f"district:{old}:batteries", b)
+                    pipe.sadd(f"district:{dist}:batteries", b)
+                    pipe.hset(f"battery:{b}", mapping={"district": dist})
+                    self.last_district[b] = dist
+            elif new_stn and self.last_district.get(b):  # docked: off the district map
+                pipe.srem(f"district:{self.last_district.pop(b)}:batteries", b)
+                pipe.hdel(f"battery:{b}", "district")
             self.last_station[b] = new_stn
             self.last_ts[b] = r.ts
             applied += 1
