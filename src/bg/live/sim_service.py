@@ -78,6 +78,8 @@ async def amain(a: argparse.Namespace) -> None:
             "history done %s",
             kv(hours=a.history_hours, sent=sink.sent, wall_s=round(time.monotonic() - t0, 1)),
         )
+        if a.history_only:
+            return
         # 2. live
         el_live, wall_anchor, sim_anchor = 0.0, time.monotonic(), 0.0
         last_stat, sent0, el0 = time.monotonic(), sink.sent, 0.0
@@ -129,6 +131,7 @@ def main() -> None:
     ap.add_argument("--history-hours", type=float, default=26.0)
     ap.add_argument("--history-report-s", type=float, default=1800.0)
     ap.add_argument("--minutes", type=float, default=0.0, help="stop after (0 = never)")
+    ap.add_argument("--history-only", action="store_true", help="seed history, then exit")
     a = ap.parse_args()
     setup_logging(settings().log_level)
     asyncio.run(amain(a))

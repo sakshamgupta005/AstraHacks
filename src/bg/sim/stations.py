@@ -6,8 +6,9 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+import yaml
 
-from bg.common.config import Params
+from bg.common.config import Params, project_root
 
 
 @dataclass
@@ -35,6 +36,23 @@ def _zone(lat: float, lon: float, clat: float, clon: float, r_central: float) ->
     return "EAST" if dx > 0 else "WEST"
 
 
+def manual_coordinates(n: int) -> dict[int, tuple[float, float]]:
+    """Optional real positions from config/stations.yaml: `stations: [{station_id: STN0012,
+    lat: .., lon: .., source: "noted manually from Battery Smart app map"}]`. Each entry
+    needs a source; stations not listed keep their simulated position."""
+    path = project_root() / "config" / "stations.yaml"
+    if not path.exists():
+        return {}
+    out = {}
+    for e in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("stations") or []:
+        if not e.get("source"):
+            raise ValueError(f"config/stations.yaml: {e.get('station_id')} has no source")
+        i = int(str(e["station_id"]).removeprefix("STN"))
+        if i < n:
+            out[i] = (float(e["lat"]), float(e["lon"]))
+    return out
+
+
 def build_stations(n: int, bbox: dict, rng: np.random.Generator, p: Params) -> StationsStatic:
     """Place `n` stations on a jittered grid inside the bounding box."""
     lat0, lat1 = bbox["lat_min"], bbox["lat_max"]
@@ -47,6 +65,8 @@ def build_stations(n: int, bbox: dict, rng: np.random.Generator, p: Params) -> S
     jitter = 0.35  # fraction of a cell; layout detail, not a physical parameter
     lat = lat0 + (r + 0.5 + rng.uniform(-jitter, jitter, n)) * cell_lat
     lon = lon0 + (c + 0.5 + rng.uniform(-jitter, jitter, n)) * cell_lon
+    for i, (a, b) in manual_coordinates(n).items():  # after the draws: RNG stream unchanged
+        lat[i], lon[i] = a, b
 
     clat, clon = (lat0 + lat1) / 2, (lon0 + lon1) / 2
     r_central = 0.2 * min(lat1 - lat0, lon1 - lon0)

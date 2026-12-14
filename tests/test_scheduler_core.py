@@ -97,3 +97,21 @@ def test_partial_offer_rules(params):
     due = [dict(chg[0], cycles_since_full=op.calib_k), chg[1]]
     assert partial_offer(due, op, h) is None  # due its calibration full charge
     assert accept_prob(72, 20, 20, True, op) > accept_prob(72, 20, 80, False, op)
+
+
+def test_manual_station_coordinates(tmp_path, monkeypatch):
+    from bg.sim import stations as S
+
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "stations.yaml").write_text(
+        "stations:\n  - {station_id: STN0002, lat: 28.5, lon: 77.1, source: manual}\n"
+    )
+    monkeypatch.setattr(S, "project_root", lambda: tmp_path)
+    assert S.manual_coordinates(5) == {2: (28.5, 77.1)}
+    (tmp_path / "config" / "stations.yaml").write_text(
+        "stations:\n  - {station_id: STN0002, lat: 28.5, lon: 77.1}\n"
+    )
+    import pytest
+
+    with pytest.raises(ValueError):
+        S.manual_coordinates(5)
