@@ -59,6 +59,9 @@ def main() -> None:
     ap.add_argument("--no-ledger", action="store_true", help="truth + counters only (sweeps)")
     ap.add_argument("--set", action="append", default=[], help="param=value; sim:world.x=v")
     ap.add_argument("--tag", default=None, help="output dir suffix")
+    ap.add_argument("--intent-adoption", type=float, default=0.0, help="loyalty: share of drivers")
+    ap.add_argument("--intent-honour", type=float, default=None, help="loyalty: share kept")
+    ap.add_argument("--offpeak-share", type=float, default=0.0, help="loyalty: willing to shift")
     a = ap.parse_args()
     setup_logging("INFO")
 
@@ -85,6 +88,12 @@ def main() -> None:
     else:
         policy = OvernightScheduler(params, compliance=a.compliance)
     world = World(cfg, params, policy, start, a.batteries, a.seed, bad)
+    if a.intent_adoption > 0 or a.offpeak_share > 0:
+        from bg.loyalty.sim import LoyaltySim
+
+        world.loyalty = LoyaltySim(
+            world, params, a.intent_adoption, a.offpeak_share, a.intent_honour
+        )
     ff = cfg["modes"]["fast_forward"]
     tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
     suffix = a.tag if a.tag else ("" if a.policy == "baseline" else policy.name)
@@ -328,6 +337,7 @@ def main() -> None:
         "blocked_by_closure": world.counters.blocked_by_closure,
         "after_hours_24h_swaps": world.counters.after_hours_24h_swaps,
         "policy_stats": policy.stats() if hasattr(policy, "stats") else {},
+        "loyalty": world.loyalty.stats(world, a.days) if world.loyalty is not None else {},
         "partial_by_local_hour": partial_by_hour.astype(int).tolist(),
         "swaps_by_local_hour": swaps_by_hour.astype(int).tolist(),
         "truth_total": round(float(truth.sum()), 3),

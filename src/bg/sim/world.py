@@ -102,6 +102,7 @@ class World:
         self.answer_key = self._plant_bad_actors(bad_actors)
         self._init_hours(seed)
         self.rng_choice = np.random.default_rng((self.seed, 9004))
+        self.loyalty = None  # bg.loyalty.sim.LoyaltySim, attached by the caller if used
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -283,6 +284,8 @@ class World:
         ev = TickEvents()
         amb = self.weather.ambient_c(self.now)
         self._drive(dt_s)
+        if self.loyalty is not None:
+            self.loyalty.tick(self, self.now)
         self._thermal(amb, dt_s)
         self._charge(dt_s, ev)
         d_cal, d_cyc = self.truth.step(
@@ -433,6 +436,11 @@ class World:
             & (self.next_swap_ok <= elapsed)
         )[0]
         for drv in need:
+            if self.loyalty is not None:
+                wait = self.loyalty.defer(self, int(drv), self.now)
+                if wait > 0:  # waits for a low-demand hour (off-peak loyalty bonus)
+                    self.next_swap_ok[drv] = elapsed + wait
+                    continue
             self.next_swap_ok[drv] = elapsed + self.swap_cooldown_s
             self._swap_one(int(drv), ev)
 
@@ -442,6 +450,8 @@ class World:
         # own stream: the number of swap attempts differs by policy, and must not shift
         # the driving noise (both policies then see the same drivers: common random numbers)
         first, second = (home, other) if self.rng_choice.random() < self.p_home else (other, home)
+        if self.loyalty is not None:
+            first, second = self.loyalty.route(drv, first, second)
         b_in = int(self.driver_batt[drv])
         is_open = self.open_mask()
         tries = [x for x in (first, second) if is_open[x]]
@@ -489,6 +499,8 @@ class World:
         self.drv_lon[drv] = self.stations.lon[s]
 
         self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
+        if self.loyalty is not None:
+            self.loyalty.on_swap(self, drv, s, self.now)
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
         ev.swaps.append(

@@ -36,6 +36,7 @@ import numpy as np
 from bg.common.config import Params
 from bg.forecast.model import FleetForecaster, ForecastParams
 from bg.scheduler.core import (  # noqa: F401  (re-exported for older imports)
+    Z90,
     SchedulerConfig,
     StationState,
     hours_to_full_table,
@@ -75,6 +76,8 @@ class OvernightScheduler(BaselinePolicy):
         self.fallback_hours: set[tuple[int, int, int]] = set()
         self.planned_hours: set[tuple[int, int, int]] = set()
         self.fallback_now_hours: set[tuple[int, int, int]] = set()  # bound in the first hour
+        self._fc_log: list[tuple[float, np.ndarray]] = []  # (elapsed s, P50 next hour)
+        self._swap_log: list[tuple[float, int]] = []  # (elapsed s, station)
 
     # ---------------------------------------------------------------- helpers
 
@@ -106,6 +109,7 @@ class OvernightScheduler(BaselinePolicy):
     def on_swap(self, world, station, now, driver=None, soc_in=None, b_in=None) -> None:
         self._setup(world)
         if driver is not None:
+            self._swap_log.append(((now - world.start_ts).total_seconds(), station))
             day = self._local_day(world, now)
             self.fc.on_swap(station, driver, soc_in, world.local_hour(now), day)
         if b_in is not None and self.compliance < 1.0:
@@ -127,7 +131,10 @@ class OvernightScheduler(BaselinePolicy):
         self._active = bool(self.fc.days)
         if not self._active:
             return
-        prof = self._noisy(self.fc.hourly(world.local_hour(now), self.lookahead, vsoc))
+        intents = world.loyalty.forecast_intents(now) if world.loyalty is not None else None
+        clean = self.fc.hourly(world.local_hour(now), self.lookahead, vsoc, intents)
+        self._fc_log.append((el, clean[:, 0].copy()))
+        prof = self._noisy(clean)
         self._queue = {
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
@@ -154,12 +161,40 @@ class OvernightScheduler(BaselinePolicy):
                 self.fallback_now_hours.add(key)
         return plan.starts
 
+    def forecast_score(self) -> dict:
+        """Next-hour forecast vs actual swaps, per station, over every refresh whose hour
+        has fully elapsed (and that had history): MAE of P50, share of station-hours where
+        actual <= P90."""
+        if not self._fc_log or not self._swap_log:
+            return {}
+        fp = self.fc.fp
+        t = np.array([x[0] for x in self._swap_log])
+        st = np.array([x[1] for x in self._swap_log])
+        order = np.argsort(t)
+        t, st = t[order], st[order]
+        end = t[-1]
+        err, cov, n = 0.0, 0, 0
+        for el, p50 in self._fc_log:
+            if el + 3600.0 > end:
+                break
+            m = (t >= el) & (t < el + 3600.0)
+            act = np.bincount(st[m], minlength=p50.size)
+            p90 = p50 + Z90 * np.sqrt(fp.phi * p50 + fp.phi0)
+            err += float(np.abs(act - p50).sum())
+            cov += int((act <= p90).sum())
+            n += p50.size
+        return {
+            "forecast_station_hours": n,
+            "forecast_mae": round(err / max(n, 1), 4),
+            "forecast_p90_coverage": round(cov / max(n, 1), 4),
+        }
+
     def stats(self) -> dict:
         """Station-hours (planned at least once) that fell into the fallback."""
         by_station: dict[int, int] = {}
         for s, _, _ in self.fallback_hours:
             by_station[s] = by_station.get(s, 0) + 1
-        return {
+        return self.forecast_score() | {
             "planned_station_hours": len(self.planned_hours),
             "fallback_station_hours": len(self.fallback_hours),
             "fallback_station_hours_bound_now": len(self.fallback_now_hours),

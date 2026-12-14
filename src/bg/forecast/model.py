@@ -38,6 +38,7 @@ class DriverIntent:
     station: int  # station index
     expected_h: float  # hours from now
     driver: int | None = None  # driver index, if known (de-duplicates the live signal)
+    weight: float | None = None  # swaps per intent (driver reliability); None: intent_prob
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,7 @@ def apply_intents(
             continue
         if it.driver is not None and 0 <= it.driver < live_by_driver.size:
             live[driver_station[it.driver]] -= live_by_driver[it.driver]
-        add[it.station] += fp.intent_prob
+        add[it.station] += fp.intent_prob if it.weight is None else it.weight
     return np.maximum(live, 0.0), add
 
 
