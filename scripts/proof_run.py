@@ -47,6 +47,12 @@ log = logging.getLogger("bg.proof")
 WEEK_S = 7 * 86400.0
 
 
+def _cast(old, v: str):
+    """Keep ints as ints only for integral values: int(0.3) silently became 0 before."""
+    f = float(v)
+    return int(f) if isinstance(old, int) and f.is_integer() else f
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--batteries", type=int, default=20000)
@@ -74,10 +80,10 @@ def main() -> None:
             *parents, last = k[4:].split(".")
             for part in parents:
                 node = node[part]
-            node[last] = type(node[last])(float(v))
+            node[last] = _cast(node[last], v)
         else:
             leaf = params.leaf(k)
-            leaf["value"] = type(leaf["value"])(float(v))
+            leaf["value"] = _cast(leaf["value"], v)
         overrides[k] = float(v)
     bad = dict(cfg["bad_actors"], enabled=True)
     start = sim_start(cfg, "fast-forward")
