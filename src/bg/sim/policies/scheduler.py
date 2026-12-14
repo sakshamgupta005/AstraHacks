@@ -1,22 +1,26 @@
 """Just-in-time scheduler (ADR 006).
 
-Same hand-out rule as the baseline (oldest full pack first). Charging differs:
+Same hand-out rule as the baseline (oldest full pack first). Charging differs: every
+`forecast.refresh_min` it plans each station, open or closed, from the hourly P90
+demand profile of the next `scheduler.lookahead_h` hours (zero while the station is closed;
+demand that moves to open stations while neighbours are closed is in the forecast).
 
-- **While a station is open**, it keeps full + charging packs at the P90 forecast of swaps
-  in the next `scheduler.horizon_h` hours (cut at its closing time) plus
-  `scheduler.spare_packs`. Other returned packs wait at their returned SoC.
-- **At closing**, packs still charging are taken off their chargers.
-- **Overnight**, only the packs the first `horizon_h` after opening need are charged,
-  planned backwards from opening so they reach full `jit_margin_min` before it. A pack
-  that cannot make it starts at once; with no free charger it retries every 10 minutes.
+- Pack j beyond the full + charging ones is due when the cumulative P90 demand plus
+  `scheduler.spare_packs` first reaches full + charging + j; due `jit_margin_min` early.
+- Start times are filled backwards from those deadlines on the station's chargers, so a
+  long chain of charges (a morning rush at a 24-hour station) starts early enough.
+- Scarcity: if the P90 need by some slot exceeds the station's whole stock plus the
+  returns it can recharge by then, or the packs that must be charged by then exceed
+  `charger_saturation` of what its chargers can turn round, every pack is charged now
+  (as the baseline would): stranding and partial swaps are never traded for wear.
+- Packs whose start time has come are plugged in, highest SoC first. A pack due now always
+  starts now: the spare buffer is a hard floor whenever a charger and a pack are free.
+- At a closed station, sessions the plan did not start are paused.
 - Until the forecast has one full day of swap history, it behaves like the baseline.
 
-The forecast (`bg.forecast.model.FleetForecaster`) sees only what an operator sees: the
-swap log and the live SoC of every vehicle's pack.
-
-**Advisory mode** (`compliance` < 1): the plan is advice. Each returned pack's handling
-follows it with probability `compliance`; otherwise staff do what they do today (plug it
-in at once, to 100 %). Packs on the "ignored" side are also not paused at closing.
+**Advisory mode** (`compliance` < 1): each returned pack follows the plan with
+probability `compliance`; otherwise staff do what they do today (plug in at once, to
+100 %), and such packs are not paused at closing.
 
 Why: calendar ageing at 100 % SoC is 2.3-3.3x that at a 20-30 % returned SoC
 (Schimpe et al. 2018, Eq. 9; docs/savings.md).
@@ -25,13 +29,13 @@ Why: calendar ageing at 100 % SoC is 2.3-3.3x that at a 20-30 % returned SoC
 from __future__ import annotations
 
 import heapq
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from bg.common.config import Params
-from bg.forecast.model import FleetForecaster, ForecastParams
+from bg.forecast.model import Z90, FleetForecaster, ForecastParams
 from bg.sim import battery_physics as phys
 from bg.sim.policies.base import ChargeCommand
 from bg.sim.policies.baseline import BaselinePolicy
@@ -68,6 +72,23 @@ def backward_fill(
     return out
 
 
+def latest_starts(durs_s: list[float], deadlines: list[float], n_chargers: int) -> list[float]:
+    """Latest start (epoch s) for each pack so it is full by its deadline, packs sharing
+    `n_chargers` chargers. Filled backwards from the latest deadline (each charger takes the
+    latest pack it still can)."""
+    order = sorted(range(len(durs_s)), key=lambda j: -deadlines[j])
+    free_until = [float("inf")] * max(n_chargers, 1)
+    heap = [-t for t in free_until]  # max-heap of the time each charger is free until
+    heapq.heapify(heap)
+    out = [0.0] * len(durs_s)
+    for j in order:
+        free = -heapq.heappop(heap)
+        start = min(deadlines[j], free) - durs_s[j]
+        heapq.heappush(heap, -start)
+        out[j] = start
+    return out
+
+
 class OvernightScheduler(BaselinePolicy):
     name = "scheduler"
 
@@ -76,6 +97,9 @@ class OvernightScheduler(BaselinePolicy):
         self.params = params
         self.margin_h = float(params("scheduler.jit_margin_min")) / 60.0
         self.horizon_h = float(params("scheduler.horizon_h"))
+        self.lookahead = int(params("scheduler.lookahead_h"))
+        self.typical_return_soc = float(params("drivers.swap_threshold_soc_mean"))
+        self.saturation = float(params("scheduler.charger_saturation"))
         self.spare = int(params("scheduler.spare_packs"))
         self.noise = float(params("scheduler.forecast_noise_frac"))
         self.compliance = float(
@@ -86,10 +110,9 @@ class OvernightScheduler(BaselinePolicy):
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
         self._hours_from = hours_to_full_table(params, self.c_rate, self.target)
         self.fc: FleetForecaster | None = None
-        self._need: np.ndarray | None = None
+        self._active = False  # False until the forecast has history: baseline behaviour
         self._next_refresh = -np.inf
-        self._night: dict[int, datetime] = {}  # station -> opening its plan aims at
-        self._queue: list[tuple[datetime, int]] = []
+        self._queue: dict[int, list[tuple[float, int]]] = {}  # station -> (start, pack)
         self._planned: set[int] = set()
         self._comply: dict[int, bool] = {}
         self._rng: np.random.Generator | None = None
@@ -142,11 +165,63 @@ class OvernightScheduler(BaselinePolicy):
         self.fc.roll(self._local_day(world, now))
         vsoc = world.soc[world.driver_batt]
         self.fc.observe(el, vsoc)
-        if not self.fc.days:
-            self._need = None  # no history yet: baseline behaviour
+        self._active = bool(self.fc.days)
+        if not self._active:
             return
-        f = self.fc.predict(world.local_hour(now), self.horizon_h, vsoc)
-        self._need = np.ceil(self._noisy(f["p90"])) + self.spare
+        prof = self._noisy(self.fc.hourly(world.local_hour(now), self.lookahead, vsoc))
+        self._queue = {
+            s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
+        }
+
+    def _deadline_plan(self, world: World, now: datetime, s: int, prof: np.ndarray):
+        """Start times for waiting packs at station s. Slot k (hour k from now) needs
+        ceil(P90 of cumulative demand through slot k) + spare packs full by its start (minus
+        the JIT margin). Full packs count from now; charging packs from their ETA; waiting
+        packs fill the rest, filled backwards on the station's chargers."""
+        fp = self.fc.fp
+        cum = np.cumsum(prof)
+        need = np.ceil(cum + Z90 * np.sqrt(fp.phi * cum + fp.phi0)) + self.spare
+        inv = world.inventory
+        t0 = now.timestamp() - self.margin_h * 3600.0
+        slot_t = t0 + 3600.0 * np.arange(need.size)
+        eta = np.array(
+            [
+                now.timestamp() + self.hours_to_full(float(world.soc[b])) * 3600.0
+                for b in inv.charging[s]
+            ]
+        )
+        supply = len(inv.ready[s]) + np.array([(eta <= t).sum() for t in slot_t])
+        from_waiting = np.maximum.accumulate(np.maximum(need - supply, 0)).astype(int)
+        waiting = sorted(
+            (b for b in inv.waiting[s] if self.complies(b)), key=lambda b: -world.soc[b]
+        )
+        stock = len(inv.ready[s]) + len(inv.charging[s]) + len(inv.waiting[s])
+        # Returns from swaps at least one charge time before slot k can be full again by k.
+        lag = int(np.ceil(self.hours_to_full(self.typical_return_soc)))
+        recharged = np.r_[np.zeros(lag), cum[:-lag]] if lag else cum
+        short = np.nonzero(need - recharged >= stock)[0]
+        # Charger-bound: packs that must be charged by slot k (from the shelf now or
+        # returned later) vs what the chargers can turn round by then.
+        t_c = max(self.hours_to_full(self.typical_return_soc), 1e-6)
+        n_chg = int(world.stations.n_chargers[s])
+        hours = np.maximum(np.arange(need.size) - self.margin_h, 0.0)
+        bound = np.nonzero(
+            np.maximum(need - supply, 0) >= self.saturation * n_chg * hours / t_c + 1
+        )[0]
+        if (short.size or bound.size) and waiting:
+            # Scarcity (e.g. the morning rush at a 24-hour station while others are closed):
+            # demand outruns everything the station holds plus what it can turn round.
+            # Hard constraint: charge every pack now, as the baseline would. Just-in-time
+            # timing is not attempted here; it stranded more drivers on thin history.
+            return [(t0, b) for b in waiting]
+        n = min(len(waiting), int(from_waiting[-1]))
+        if n == 0:
+            return []
+        deadlines = [float(slot_t[np.searchsorted(from_waiting, j)]) for j in range(1, n + 1)]
+        packs = waiting[:n]
+        durs = [self.hours_to_full(float(world.soc[b])) * 3600.0 for b in packs]
+        starts = latest_starts(durs, deadlines, int(world.stations.n_chargers[s]))
+        return sorted(zip(starts, packs, strict=True))
 
     # ---------------------------------------------------------------- policy
 
@@ -165,72 +240,25 @@ class OvernightScheduler(BaselinePolicy):
         self._refresh(world, now)
         is_open = world.open_mask(now)
         inv = world.inventory
+        t = now.timestamp()
         cmds: list[ChargeCommand] = []
         for s in range(world.stations.n):
-            if not is_open[s]:
-                self._night_plan(world, now, s)
+            if not self._active:
+                if is_open[s]:
+                    cmds += self._plug(world, now, s, len(inv.free_chargers[s]))
                 continue
-            if self._night.pop(s, None) is not None:
-                self._planned -= set(inv.charging[s]) | set(inv.ready[s])
-            waiting = inv.waiting[s]
-            if not waiting:
-                continue
-            if self._need is None:
-                cmds += self._plug(world, now, s, len(inv.free_chargers[s]))
-                continue
-            ignored = [b for b in waiting if not self.complies(b)]
             free = len(inv.free_chargers[s])
-            got = self._plug(world, now, s, free, ignored) if ignored else []
-            have = len(inv.ready[s]) + len(inv.charging[s]) + len(got)
-            limit = min(int(self._need[s]) - have, free - len(got))
-            cmds += got
-            if limit > 0:
-                cmds += self._plug(world, now, s, limit, [b for b in waiting if self.complies(b)])
-        cmds += self._release(world, now)
-        return cmds
-
-    # ---------------------------------------------------------------- overnight
-
-    def _night_plan(self, world: World, now: datetime, s: int) -> None:
-        h = world.local_hour(now)
-        opening = now + timedelta(hours=(float(world.open_h[s]) - h) % 24.0)
-        prev = self._night.get(s)
-        if prev is not None and abs((opening - prev).total_seconds()) < 3600:
-            return
-        self._night[s] = opening
-        inv = world.inventory
-        packs = sorted(
-            (b for b in inv.waiting[s] if self.complies(b)), key=lambda b: -world.soc[b]
-        )  # shortest charge first
-        if self.fc is not None and self.fc.days:
-            f = self.fc.predict(float(world.open_h[s]), self.horizon_h, None, live=False)
-            need = int(np.ceil(self._noisy(f["p90"][s : s + 1])[0])) + self.spare
-            packs = packs[: max(0, need - len(inv.ready[s]))]
-        if not packs:
-            return
-        n_chg = len(inv.free_chargers[s]) + len(inv.charging[s])
-        ready_by = (opening - timedelta(hours=self.margin_h)).timestamp()
-        socs = [float(world.soc[b]) for b in packs]
-        starts = backward_fill(socs, n_chg, ready_by, now.timestamp(), self._hours_from)
-        for b, t in zip(packs, starts, strict=True):
-            heapq.heappush(self._queue, (datetime.fromtimestamp(t, tz=now.tzinfo), int(b)))
-
-    def _release(self, world: World, now: datetime) -> list[ChargeCommand]:
-        cmds: list[ChargeCommand] = []
-        free: dict[int, int] = {}
-        retry = []
-        while self._queue and self._queue[0][0] <= now:
-            _, b = heapq.heappop(self._queue)
-            s = int(world.station[b])
-            if s < 0 or b not in world.inventory.waiting[s]:
-                continue
-            free.setdefault(s, len(world.inventory.free_chargers[s]))
-            if free[s] == 0:
-                retry.append((now + timedelta(minutes=10), b))
-                continue
-            free[s] -= 1
-            cmds.append(ChargeCommand(b, self.c_rate, self.target))
-            self._planned.add(b)
-        for item in retry:
-            heapq.heappush(self._queue, item)
+            if is_open[s]:  # staff plug in packs that ignore the advice at once
+                ignored = [b for b in inv.waiting[s] if not self.complies(b)]
+                got = self._plug(world, now, s, free, ignored) if ignored else []
+                cmds += got
+                free -= len(got)
+            q = self._queue.get(s, [])
+            while q and free > 0 and q[0][0] <= t:
+                _, b = q.pop(0)
+                if world.station[b] != s or b not in inv.waiting[s]:
+                    continue
+                cmds.append(ChargeCommand(b, self.c_rate, self.target))
+                self._planned.add(b)
+                free -= 1
         return cmds

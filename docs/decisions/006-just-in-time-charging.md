@@ -42,3 +42,23 @@ The same rule gives the evening, overnight and morning behaviour. Hand-out is un
 - Packs are handed out cooler-to-full but are charged closer to hand-out, so they can be
   warmer at hand-out. The ledger books that as charger/road wear, and it is in the
   measured totals.
+
+## Update (Day 3 finish): hard constraints, after the scheduler stranded more drivers
+
+The first forecast-driven version stranded 46 drivers vs the baseline's 15 (5k × 7 d,
+seed 1042, 10 % 24-hour stations). All of it at the 24-hour station's morning rush, which
+is larger than its whole stock: charging started when the rush entered the 4 h window,
+too late for 29 chargers to turn round 83 packs. Diagnosis in `docs/progress.md`.
+
+Rules now (`bg/sim/policies/scheduler.py`):
+1. One plan per station, open or closed, from the hourly P90 profile of the next
+   `lookahead_h` (12) hours; demand from closed neighbours is in the forecast.
+2. Pack deadlines from cumulative P90 + spare; full packs count now, charging packs from
+   their ETA; start times backward-filled on the station's chargers.
+3. Packs due now start now: the spare buffer is a hard floor while a charger is free.
+4. A station that is stock-bound (need > stock + returns it can recharge) or charger-bound
+   (> `charger_saturation` of charger throughput) in the lookahead charges every pack at
+   once, as the baseline would. Stranding and partial swaps are never traded for wear.
+
+Acceptance (stranded and blocked ≤ baseline, both hour configurations, seeds 1042 and 42)
+passes; the wear reduction fell to 26–32 % from the unconstrained version's 31–36 %.

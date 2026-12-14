@@ -101,6 +101,7 @@ class World:
         self.plug_rest_s = np.full(n_stn, float(params("charging.baseline_rest_min")) * 60.0)
         self.answer_key = self._plant_bad_actors(bad_actors)
         self._init_hours(seed)
+        self.rng_choice = np.random.default_rng((self.seed, 9004))
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -438,7 +439,9 @@ class World:
     def _swap_one(self, drv: int, ev: TickEvents) -> None:
         home = int(self.drivers.home[drv])
         other = int(self.stations.nearest_other[home])
-        first, second = (home, other) if self.rng.random() < self.p_home else (other, home)
+        # own stream: the number of swap attempts differs by policy, and must not shift
+        # the driving noise (both policies then see the same drivers: common random numbers)
+        first, second = (home, other) if self.rng_choice.random() < self.p_home else (other, home)
         b_in = int(self.driver_batt[drv])
         is_open = self.open_mask()
         tries = [x for x in (first, second) if is_open[x]]
@@ -452,7 +455,6 @@ class World:
                 self.blocked_until[drv] = elapsed_s(self) + float(left) * 3600.0
                 return
             tries = [alt]
-            self.counters.after_hours_24h_swaps += 1
         for s in tries:
             out = self.policy.pick_handout(self, s)
             if out is not None and self.soc[out] >= self.soc[b_in] + self.min_gain:
@@ -460,6 +462,8 @@ class World:
         else:
             self.counters.stranded += 1  # no useful pack at either station
             return
+        if not is_open[first] and not is_open[second]:
+            self.counters.after_hours_24h_swaps += 1  # swapped at a 24-hour station
 
         inv = self.inventory
         if self.state[out] == S_CHARGING:

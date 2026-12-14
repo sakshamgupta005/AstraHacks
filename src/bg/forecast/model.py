@@ -238,6 +238,19 @@ class FleetForecaster:
 
     # ---------------------------------------------------------------- prediction
 
+    def hourly(self, h_from_local: float, n_slots: int, vehicle_soc=None, intents=None):
+        """Expected swaps (P50) per station per one-hour slot, (n_s, n_slots). The first
+        slot uses habit + live (and intents), the rest the habit. Demand that moves to open
+        stations while others are closed is in the habit (learned where swaps happened)
+        and in the live signal (routed to the nearest 24-hour station)."""
+        counts = np.stack(self.days, axis=1) if self.days else np.zeros((self.n_s, 0, 24))
+        prof = hourly_profile(
+            habit_rate(counts, self.fp), h_from_local, n_slots, self.open_h, self.close_h
+        )
+        if vehicle_soc is not None:
+            prof[:, 0] = self.predict(h_from_local, 1.0, vehicle_soc, intents)["p50"]
+        return prof
+
     def predict(
         self,
         h_from_local: float,
@@ -287,3 +300,17 @@ class FleetForecaster:
             habit_near = habit_near / max(fp.b_habit, 1e-9)  # habit only: weight 1
         p50, p90 = combine(lv, habit_near, rest, fp)
         return {"p50": p50 + add, "p90": p90 + add, "live": lv, "habit": habit, "naive": naive}
+
+
+def hourly_profile(
+    rate: np.ndarray, h_from_local: float, n_slots: int, open_h, close_h
+) -> np.ndarray:
+    """Expected swaps per station in each of the next `n_slots` one-hour slots from the
+    habit rate (n_s, 24); zero while a station is closed (hours are whole hours)."""
+    base = int(np.floor(h_from_local))
+    f = h_from_local - base
+    hods = (base + np.arange(n_slots + 1)) % 24
+    o = np.asarray(open_h)[:, None]
+    c = np.asarray(close_h)[:, None]
+    r = rate[:, hods] * ((o <= hods[None, :]) & (hods[None, :] < c))
+    return (1.0 - f) * r[:, :n_slots] + f * r[:, 1:]

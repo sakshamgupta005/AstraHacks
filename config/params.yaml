@@ -326,6 +326,14 @@ scheduler:
     value: 4
     unit: h
     source: "assumption: charge only for the swaps expected this far ahead (longer than a full 0.5C charge, ~2.5 h)"
+  lookahead_h:
+    value: 12
+    unit: h
+    source: "assumption: planning lookahead; must exceed (stock / chargers) x charge time so a morning rush at a 24-hour station is charged in time"
+  charger_saturation:
+    value: 0.9
+    unit: fraction of charger throughput
+    source: "assumption: above this planned load a station charges every pack at once (no just-in-time holding)"
   spare_packs:
     value: 2
     unit: packs per station

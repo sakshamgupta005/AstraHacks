@@ -512,3 +512,56 @@ The ledger agrees on the overnight shelf share without seeing the truth: 40.4 %
 2. Decide the coin rate and shop-care formula.
 3. Confirm opening hours in the app; per-station hours if they differ.
 4. Confirm pack chemistry and cell layout with Battery Smart, or flag them in the pitch.
+
+## Day 3 finish — work log (14 Dec 2026)
+
+### Finding: night demand outruns the night network (not a feature yet)
+With every station closing at 22:00 (`stations.share_24h = 0`), **~3,100 driver shifts end
+early in 7 days because no station is open** (5k packs, report seed 1042: 3,095 under
+both policies; dev seed 42: 3,222). These are drivers whose shift runs past closing and
+whose pack runs down at night. With 10 % of stations open 24 h, the count drops to 0, but
+the demand moves: the one 24-hour station in the 5k world gets ~110 swaps between 06:30
+and 08:30, more than its whole stock (83 packs), and strands drivers under *both*
+policies. Night demand needs more 24-hour capacity, not a smarter charger plan.
+
+### Scheduler stranded more drivers than the baseline: diagnosed and fixed
+Speed-check setup (5k × 7 d, seed 1042, 10 % 24 h): scheduler 46 stranded vs baseline 15.
+- **Where:** all at the 24-hour station, 07:00–08:00 local, both policies.
+- **Why:** not the forecast's size (it predicted 130–141 packs), but timing against
+  charger capacity. It started charging when the rush entered its 4 h window (03:30);
+  83 packs on 29 chargers need ~6 h, so it entered the rush with 39–47 full packs vs the
+  baseline's 74–83. A second station (#21) was charger-bound in the afternoon the same
+  way, causing partial swaps; those left drivers lower at night, adding rush demand.
+- **Also:** policy comparisons drifted because the swap-station choice shared the random
+  stream with driving noise. It now has its own stream (common random numbers): with no
+  24 h stations both policies now give identical swap and blocked counts.
+- **Fix (hard constraints, ADR-006 update):** one deadline plan per station over a 12 h
+  hourly P90 profile (closed neighbours' demand is in it), backward-filled on the real
+  chargers; packs due now start now (spare buffer is a floor); charging packs count only
+  from their ETA; a station that is stock- or charger-bound in the lookahead charges every
+  pack at once, like the baseline.
+- **Acceptance (5k × 7 d, 30 s ticks), baseline → scheduler:**
+
+| seed | 24 h share | stranded | blocked by closure | partial swaps | wear reduction | overnight full-dwell cut |
+|---|---|---|---|---|---|---|
+| 1042 | 10 % | 13 → 4 | 0 → 0 | 336 → 336 | 26.4 % | 64.6 % |
+| 1042 | 0 % | 0 → 0 | 3,095 → 3,095 | 3 → 3 | 31.4 % | 68.8 % |
+| 42 | 10 % | 0 → 0 | 0 → 0 | 90 → 94 | 26.5 % | 65.4 % |
+| 42 | 0 % | 0 → 0 | 3,222 → 3,222 | 9 → 9 | 32.1 % | 70.7 % |
+
+  Before the fix the reduction read 23.7 % (seed 1042, 10 %) with 3× the stranding; the
+  fixed numbers are not comparable to Day 3's −22.1 % (different hours model, forecast).
+
+### Speed check: 5-minute ticks rejected
+5k × 7 d, seed 1042: the wear reduction moved +1.01 pp and stranding halved (15 → 7,
+46 → 21) at 5-min ticks. Stranding depends on tick size, so headline runs stay at 30 s.
+
+### Profile (2k × 2 d, scheduler + ledger, 26 s under cProfile)
+Top 3: ledger re-parsing telemetry dicts (26 %), simulator building them (22 %), ledger
+maths (18 %; the ageing truth is ~10 % of the run). numba alone: ≤ ~1.15×. Passing arrays
+straight to the ledger: ~1.5–1.8× (est.). Not built (decision: not now).
+
+### Known gap
+`/stations/{id}/plan` (`bg/forecast/plan.py`) still applies the earlier need-based rules
+(P90 of the next hours + spare; backward fill to opening), not the scheduler's deadline,
+scarcity and charger-saturation rules. Align before the plan is shown to anyone.
