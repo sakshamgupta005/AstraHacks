@@ -579,6 +579,8 @@ class World:
                 "n_slots": int(s.n_slots[i]),
                 "partner_id": ids.partner_id(i),
                 "shelf_temp_offset_c": round(float(s.shelf_offset_c[i]), 3),
+                "open_hour_local": float(self.open_h[i]),
+                "close_hour_local": float(self.close_h[i]),
             }
             for i in range(s.n)
         ]

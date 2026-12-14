@@ -159,6 +159,23 @@ async def test_sim_ledger_api_end_to_end():
             assert r.status_code == 200 and r.json()["stations"], r.text
             r = await cli.get("/rm/visit-list", params={"zone": zone, "n": 3, "days": 1})
             assert r.status_code == 200 and len(r.json()["zones"][zone]) <= 3
+            # Day 3: forecast, per-pack plan, experiments
+            r = await cli.get(f"/forecast/stations/{s0}")
+            assert r.status_code == 200, r.text
+            fc = r.json()
+            assert fc["swaps_p90"] >= fc["swaps_p50"] >= 0
+            r = await cli.get(f"/stations/{s0}/plan")
+            assert r.status_code == 200, r.text
+            pl = r.json()
+            assert pl["packs"] and all(p["action"] and p["reason"] for p in pl["packs"])
+            assert (await cli.get("/forecast/stations/NOPE")).status_code == 404
+            await pool.execute(
+                "INSERT INTO experiments (experiment_id, name, payload) "
+                "VALUES ($1, 'test', '{\"ok\": 1}'::jsonb)",
+                pre,
+            )
+            r = await cli.get("/experiments/latest")
+            assert r.status_code == 200 and r.json()["experiment_id"] == pre, r.text
             assert (await cli.get("/scores/drivers/NOPE", params={"days": 1})).status_code == 404
             assert (await cli.get("/ledger/batteries/NOPE")).status_code == 404
         await app.state.redis.aclose()
@@ -173,5 +190,6 @@ async def test_sim_ledger_api_end_to_end():
             await c.execute("DELETE FROM swaps WHERE station_id LIKE $1", like)
             await c.execute("DELETE FROM batteries WHERE battery_id LIKE $1", like)
             await c.execute("DELETE FROM drivers WHERE driver_id LIKE $1", like)
+            await c.execute("DELETE FROM experiments WHERE experiment_id = $1", pre)
             await c.execute("DELETE FROM stations WHERE station_id LIKE $1", like)
         await pool.close()

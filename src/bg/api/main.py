@@ -9,7 +9,7 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 
-from bg.api.routes import batteries, health, ledger, stations, stats
+from bg.api.routes import batteries, health, ledger, planning, stations, stats
 from bg.common.config import settings
 
 
@@ -31,3 +31,4 @@ app.include_router(stats.router)
 app.include_router(batteries.router)
 app.include_router(stations.router)
 app.include_router(ledger.router)
+app.include_router(planning.router)
