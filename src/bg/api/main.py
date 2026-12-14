@@ -1,4 +1,5 @@
-"""FastAPI app. Day 1: health, ingest stats, live state. Day 2: damage ledger and scores."""
+"""FastAPI app. Day 1: health, ingest stats, live state. Day 2: damage ledger and scores.
+Day 4: versioned views under /v1 (shop / driver / company, role-based API keys)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,9 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 
+from bg.api.auth import require
 from bg.api.routes import batteries, health, ledger, planning, stations, stats
+from bg.api.v1 import company, driver, shop
 from bg.common.config import settings
 
 
@@ -25,10 +28,43 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.redis.aclose()
 
 
-app = FastAPI(title="Battery Guardian API", version="0.1.0", lifespan=lifespan)
+DESCRIPTION = """
+Battery Guardian: a wear ledger and a just-in-time charging scheduler for a battery-swap
+network. All numbers come from a simulation model unless a field says otherwise.
+
+**Auth:** send `X-API-Key`. Roles: `shop`, `driver`, `company` (company may call every
+view). Demo keys (local only): `demo-shop`, `demo-driver`, `demo-company`.
+
+**Pagination:** list endpoints take `limit` and `offset` and return
+`{items, total, limit, offset, next_offset}`.
+
+**Time:** "now" is the latest swap in the database, so fast-forward data behaves like live.
+"""
+
+TAGS = [
+    {"name": "v1: shop", "description": "One station: shelf slots, next actions, hand-over"},
+    {"name": "v1: driver", "description": "Pack, nearby stations, intents, coins, offers"},
+    {"name": "v1: company", "description": "Wear by station, RM list, savings, loyalty, capacity"},
+    {"name": "v1: data", "description": "Forecast, plan, ledger and scores (company key)"},
+]
+
+app = FastAPI(
+    title="Battery Guardian API",
+    version="0.4.0",
+    description=DESCRIPTION,
+    openapi_tags=TAGS,
+    lifespan=lifespan,
+)
+# Unversioned Day 1-3 routes (kept for scripts and tests).
 app.include_router(health.router)
 app.include_router(stats.router)
 app.include_router(batteries.router)
 app.include_router(stations.router)
 app.include_router(ledger.router)
 app.include_router(planning.router)
+# /v1
+app.include_router(shop.router)
+app.include_router(driver.router)
+app.include_router(company.router)
+for r in (batteries.router, stations.router, ledger.router, planning.router):
+    app.include_router(r, prefix="/v1", tags=["v1: data"], dependencies=[require("company")])

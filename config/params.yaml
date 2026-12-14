@@ -732,3 +732,22 @@ staging:
     value: 50
     unit: "%"
     source: "assumption (brief): staging SoC"
+
+# Day 4: thresholds for the shop / driver views.
+views:
+  service_soh_pct:
+    value: 70
+    unit: "% SoH"
+    source: "assumption: below this BMS SoH a pack is pulled for service (end-of-first-life range 70-80 %)"
+  service_temp_c:
+    value: 55
+    unit: degC
+    source: "assumption: a pack this hot on the shelf is pulled and checked"
+  shelf_alert_c:
+    value: 40
+    unit: degC
+    source: "assumption (brief): alert when a pack on the shelf is above 40 degC"
+  health_bands:
+    value: [90, 80]
+    unit: "% SoH: A >= first, B >= second, else C"
+    source: "assumption: plain-language health bands for drivers"

@@ -146,7 +146,31 @@ async def fleet_forecast(pg, horizon_h: float | None = None, at_local_h: float |
     if at_local_h is None:
         h1 = habit_expected(rate, h0, 1.0, open_h, close_h)
         hourly[:, 0] = np.maximum(fp.b_live * live + fp.b_habit * h1, 0.0) if near_h >= 1.0 else h1
+    # Driver intents (loyalty loop): each open intent adds its driver's reliability to the
+    # declared station in its hour. (The live signal is not de-duplicated against intents
+    # here; the simulator's forecaster does that, the DB path keeps it simple.)
+    n_int = 0
+    if at_local_h is None:
+        from asyncpg.exceptions import UndefinedTableError
+
+        from bg.loyalty.service import forecast_intents
+
+        try:
+            ints = await forecast_intents(pg, now, max(H, float(lookahead)))
+        except UndefinedTableError:  # migration 006 not applied: forecast without intents
+            ints = []
+        for sid, h, w in ints:
+            s = idx.get(sid)
+            if s is None:
+                continue
+            n_int += 1
+            if h < lookahead:
+                hourly[s, int(h)] += w
+            if h < H:
+                p50[s] += w
+                p90[s] += w
     return {
+        "intents_used": n_int,
         "hourly": hourly,
         "p50": p50,
         "p90": p90,
