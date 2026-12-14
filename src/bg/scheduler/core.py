@@ -116,7 +116,7 @@ def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> St
     stock = st.n_ready + len(st.charging_socs) + len(st.waiting) + st.n_other
     # Returns from swaps at least one charge time before slot k can be full again by k.
     lag = int(np.ceil(cfg.hours_to_full(cfg.typical_return_soc)))
-    recharged = np.r_[np.zeros(lag), cum[:-lag]] if lag else cum
+    recharged = np.r_[np.zeros(lag), cum][: cum.size]
     short = np.nonzero(need - recharged >= stock)[0]
     # Charger-bound: packs that must be charged by slot k vs what the chargers turn round.
     t_c = max(cfg.hours_to_full(cfg.typical_return_soc), 1e-6)

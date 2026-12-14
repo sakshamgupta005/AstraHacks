@@ -82,11 +82,11 @@ async def live_stats(app) -> dict[str, Any]:
     }
 
 
-@router.get("/stats/live", summary="On-screen counters")
+@router.get("/stats/live", summary="On-screen counters", dependencies=[require("shop", "driver")])
 async def get_live_stats(request: Request) -> dict[str, Any]:
     """messages/s into ingest, batteries live (on vehicles + on shelves), ledger lag (s of
     telemetry not yet in the wear ledger), scheduler plans per minute, sim clock."""
-    return await live_stats(request.app)
+    return await cached("live_stats", 1.0, lambda: live_stats(request.app))
 
 
 class ClockIn(BaseModel):
@@ -94,7 +94,7 @@ class ClockIn(BaseModel):
     paused: bool | None = None
 
 
-@router.get("/sim/clock", summary="Simulation clock")
+@router.get("/sim/clock", summary="Simulation clock", dependencies=[require("shop", "driver")])
 async def get_clock(request: Request) -> dict[str, Any]:
     return await request.app.state.redis.hgetall("sim:clock")
 
@@ -118,7 +118,9 @@ class SourceIn(BaseModel):
     active: bool
 
 
-@router.get("/sources", summary="Data sources and which are active")
+@router.get(
+    "/sources", summary="Data sources and which are active", dependencies=[require("company")]
+)
 async def get_sources(request: Request) -> dict[str, Any]:
     r = request.app.state.redis
     on = await active(r)
@@ -358,7 +360,8 @@ async def frame(app, sub: dict[str, Any]) -> dict[str, Any]:
 
 @router.websocket("/live/ws")
 async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> None:
-    if keys().get(api_key) is None:
+    role = keys().get(api_key)
+    if role is None:
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -377,9 +380,15 @@ async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> No
         while not task.done():
             t = time.monotonic()
             try:
+                if sub.get("level") == "station" and role == "driver":
+                    raise HTTPException(403, "station level needs a shop or company key")
                 await ws.send_text(json.dumps(await frame(ws.app, sub), default=str))
             except HTTPException as e:
                 await ws.send_text(json.dumps({"type": "error", "detail": e.detail}))
+            except (KeyError, TypeError, ValueError, IndexError) as e:  # malformed subscription
+                await ws.send_text(
+                    json.dumps({"type": "error", "detail": f"bad subscription: {e!r}"})
+                )
             await asyncio.sleep(max(interval - (time.monotonic() - t), 0.05))
     except (WebSocketDisconnect, RuntimeError):
         pass

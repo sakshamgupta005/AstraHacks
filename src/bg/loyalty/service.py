@@ -129,9 +129,10 @@ async def settle_intents(pg, now: datetime | None = None) -> dict[str, int]:
     for r in rows:
         sw = await pg.fetchrow(
             "SELECT swap_id, ts, station_id FROM swaps WHERE driver_id = $1 AND ts > $2 "
-            "AND ts <= $3 ORDER BY ts LIMIT 1",
+            "AND ts >= $3 AND ts <= $4 ORDER BY ts LIMIT 1",
             r["driver_id"],
             r["created_at"],
+            r["expected_at"] - w,
             r["expected_at"] + w,
         )
         if sw is None and now <= r["expected_at"] + w:
@@ -148,25 +149,27 @@ async def settle_intents(pg, now: datetime | None = None) -> dict[str, int]:
                     sw["ts"].timestamp(),
                     lp(),
                 )
-                if kept and r["coins_eligible"] and coins:
-                    out["coins"] += await credit(
-                        c,
-                        f"intent:{r['intent_id']}",
-                        r["driver_id"],
-                        sw["ts"],
-                        coins,
-                        "intent",
-                        why,
-                        r["intent_id"],
-                    )
-            await c.execute(
+            claimed = await c.fetchval(
                 "UPDATE intents SET status = $2, settled_at = $3, swap_id = $4 "
-                "WHERE intent_id = $1 AND status = 'open'",
+                "WHERE intent_id = $1 AND status = 'open' RETURNING intent_id",
                 r["intent_id"],
                 "kept" if kept else "missed",
                 now,
                 sw["swap_id"] if sw else None,
             )
+            if claimed is None:
+                continue  # cancelled or settled by someone else meanwhile
+            if kept and r["coins_eligible"] and coins:
+                out["coins"] += await credit(
+                    c,
+                    f"intent:{r['intent_id']}",
+                    r["driver_id"],
+                    sw["ts"],
+                    coins,
+                    "intent",
+                    why,
+                    r["intent_id"],
+                )
         out["kept" if kept else "missed"] += 1
     return out
 
@@ -232,7 +235,7 @@ async def ensure_offers(pg) -> None:
 async def redeem(pg, driver: str, offer_id: str, key: str | None = None) -> dict[str, Any]:
     """Spend coins on a partner offer. `key` makes a retried request idempotent."""
     now = await clock(pg)
-    key = key or f"redeem:{uuid.uuid4().hex}"
+    key = f"redeem:{driver}:{(key or uuid.uuid4().hex)[:100]}"
     async with pg.acquire() as c, c.transaction():
         await c.execute("SELECT pg_advisory_xact_lock(hashtext($1))", driver)
         prev = await c.fetchrow("SELECT ref FROM coin_txns WHERE idem_key = $1", key)

@@ -85,11 +85,11 @@ class ExternalProducerSource(DataSource):
                     for m in msgs:
                         self.n_in += 1
                         try:
-                            raw = orjson.loads(m.value)
-                        except orjson.JSONDecodeError:
+                            rec = map_record(orjson.loads(m.value), self.spec)
+                        except (orjson.JSONDecodeError, ValueError, TypeError, KeyError):
                             self.n_invalid += 1
                             continue
-                        await self.emit(map_record(raw, self.spec))
+                        await self.emit(rec)
                 await self.producer.flush()
         finally:
             await c.stop()
@@ -144,10 +144,11 @@ async def amain() -> None:
     prod = AIOKafkaProducer(bootstrap_servers=cfg.kafka_bootstrap, linger_ms=20)
     await prod.start()
     running: dict[str, tuple[DataSource, asyncio.Task]] = {}
+    backoff: dict[str, float] = {}
     try:
         while True:
             want = {n for n in await active(r) if registry().get(n, {}).get("kind") in KINDS}
-            for n in want - running.keys():
+            for n in want - running.keys() - {k for k, t in backoff.items() if t > time.time()}:
                 spec = registry()[n]
                 src = KINDS[spec["kind"]](n, spec, prod, r)
                 running[n] = (src, asyncio.create_task(src.run()))
@@ -157,8 +158,9 @@ async def amain() -> None:
                 if n not in want or task.done():
                     if task.done() and not task.cancelled() and task.exception():
                         log.error("source %s failed: %r", n, task.exception())
+                        backoff[n] = time.time() + 10
                     task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
                         await task
                     await src.publish_stats()
                     del running[n]

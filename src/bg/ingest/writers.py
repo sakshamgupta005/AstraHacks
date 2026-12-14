@@ -202,6 +202,9 @@ class RedisLiveWriter:
                     pipe.sadd(f"district:{dist}:batteries", b)
                     pipe.hset(f"battery:{b}", mapping={"district": dist})
                     self.last_district[b] = dist
+            elif new_stn and self.last_district.get(b):  # docked: off the district map
+                pipe.srem(f"district:{self.last_district.pop(b)}:batteries", b)
+                pipe.hdel(f"battery:{b}", "district")
             self.last_station[b] = new_stn
             self.last_ts[b] = r.ts
             applied += 1

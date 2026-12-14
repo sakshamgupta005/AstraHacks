@@ -87,6 +87,9 @@ class FakePipe:
     def srem(self, key, member):
         self.ops.append(("srem", key, member))
 
+    def hdel(self, key, field):
+        self.ops.append(("srem", key, field))  # same effect on the fake store
+
     async def execute(self):
         out = []
         for op, key, arg in self.ops:

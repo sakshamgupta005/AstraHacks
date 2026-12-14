@@ -133,6 +133,7 @@ async def shop_view(app, station_id: str) -> dict[str, Any]:
                 "status": status,
                 "colour": COLOURS[status],
                 "next": nxt,
+                "plugged_in": charging,
             }
         )
     out_slots.sort(key=lambda s: s["slot"])
@@ -152,7 +153,7 @@ async def shop_view(app, station_id: str) -> dict[str, Any]:
                 {
                     "key": s["slot"],
                     "soc": s["soc_pct"],
-                    "state": "CHARGING" if s["status"] == "CHARGING_ON_PLAN" else "SHELF",
+                    "state": "CHARGING" if s["plugged_in"] else "SHELF",
                 }
                 for s in out_slots
                 if s["status"] != "PULL_FOR_SERVICE"
