@@ -129,6 +129,12 @@ async def test_sim_ledger_api_end_to_end():
 
         app.state.pg = pool
         app.state.redis = aioredis.from_url(settings().redis_url, decode_responses=True)
+        # live shelf state, as the ingest consumer writes it (for /stations/{id}/plan)
+        from bg.ingest.writers import RedisLiveWriter
+
+        await RedisLiveWriter(app.state.redis).write(
+            [BatteryTelemetry.model_validate(t) for t in tel]
+        )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as cli:
             r = await cli.get("/ledger/summary", params={"days": 1})
@@ -178,6 +184,9 @@ async def test_sim_ledger_api_end_to_end():
             assert r.status_code == 200 and r.json()["experiment_id"] == pre, r.text
             assert (await cli.get("/scores/drivers/NOPE", params={"days": 1})).status_code == 404
             assert (await cli.get("/ledger/batteries/NOPE")).status_code == 404
+        keys = [f"station:{x}:shelf" for x in w.station_ids]
+        keys += [f"battery:{b}" for b in w.battery_ids]
+        await app.state.redis.delete(*keys)
         await app.state.redis.aclose()
     finally:
         async with pool.acquire() as c:
