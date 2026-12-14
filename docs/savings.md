@@ -48,39 +48,56 @@ The paper found no correlation of cycle ageing with cycle depth. Harm from deep 
 appears only through time and charging at high SoC. So the ledger has no driver
 "deep discharge" blame by default (`ledger.estimator.cyc_dod_enabled: false`).
 
-## 4. Measured in simulation: opening hours and the scheduler
+## 4. Measured in simulation: the scheduler (Day 3 finish headline runs)
 
-Proof runs: 20k packs, 14 days, planted bad actors, same world and seed for both policies.
-Development seed 42, reported seed 1042 (never looked at before the code was frozen).
-Wear is the simulator's **truth** (Schimpe model), in SoH points summed over all packs.
-Stations open 08:00–22:00.
+Headline runs: 20k packs, 14 days, 30 s ticks, planted bad actors, reported seed 1042
+(never used for tuning). 12 of 119 stations (10 %, an assumption) are open 24 h; the rest
+open 08:00–22:00. Wear is the simulator's **truth** (Schimpe model), in SoH points summed
+over all packs. Advisory 60 % = staff follow the scheduler for 60 % of packs and plug the
+rest in at once.
 
-| seed 1042 | baseline | scheduler | change |
-|---|---|---|---|
-| all wear | 4,112 | 3,202 | **−22.1 %** |
-| shelf wear | 2,286 | 1,429 | −37.5 % |
-| … of which overnight (22:00–08:00) | 952 (**41.7 %** of shelf) | 467 | **−50.9 %** |
-| … overnight, sitting at ≥ 98 % SoC | 937 | 292 | **−68.9 %** |
-| partial swaps | 4,899 | 2,901 | −41 % |
-| stranded drivers | 0 | 0 | |
-| swaps | 241,698 | 241,032 | −0.3 % |
+| seed 1042 | May baseline | May automatic | May advisory 60 % | Dec baseline | Dec automatic | Dec advisory 60 % |
+|---|---|---|---|---|---|---|
+| all wear (truth) | 4,129.9 | 2,881.9 | 3,015.7 | 2,725.4 | 1,923.8 | 2,005.9 |
+| **wear cut vs baseline** | | **30.2 %** | **27.0 %** | | **29.4 %** | **26.4 %** |
+| overnight wear at full | 931.6 | 264.8 (−71.6 %) | 348.0 (−62.6 %) | 591.7 | 167.1 (−71.8 %) | 219.9 (−62.8 %) |
+| ledger value of all wear | ₹85.8 lakh | ₹64.5 lakh | ₹66.7 lakh | ₹53.9 lakh | ₹40.9 lakh | ₹42.3 lakh |
+| stranded drivers | 513 | 425 | 442 | 513 | 425 | 442 |
+| blocked by closure | 0 | 0 | 0 | 0 | 0 | 0 |
+| partial swaps | 7,781 | 6,682 | 6,880 | 7,781 | 6,682 | 6,880 |
+| swaps | 246,784 | 246,178 | 246,301 | 246,784 | 246,178 | 246,301 |
 
-Dev seed 42 gives the same picture: all wear −22.0 %; overnight shelf 946 → 465 (−50.9 %);
-overnight at full 931 → 290 (−68.9 %); partial swaps 2,804 → 1,078.
+May and December have identical swap, stranded and partial counts: in this model the
+season changes temperature (so wear), not driving. December wears less in total (cooler),
+and the cut is almost the same.
 
-The ledger (which never sees the truth) values the fleet's wear at ₹85.5 lakh under the
-baseline and ₹69.1 lakh under the scheduler over the 14 days, for 20k packs. Policy-caused
-wear (FULL_DWELL) drops from ₹19.6 lakh to ₹8.4 lakh.
+**Stranding is a hard rule and holds:** the scheduler strands fewer drivers than the
+baseline in every headline run and every sweep row (`docs/figures/sensitivity.json`).
+The baseline itself strands 513 drivers in 14 days at 20k packs. That is a stock problem
+the scheduler does not create, and is not fixed by it either.
 
-**What makes it work:** the overnight plan alone barely helps. Most packs that sit full
-all night became full in the afternoon or evening, because a station holds more packs
-than it hands out before closing. The scheduler therefore charges just in time all day,
-for yesterday's swaps in the next 4 h + 50 %. Overnight it charges only what the morning
-needs, backwards from opening.
+**Forecast (scheduler runs, 1 h windows per station):** P50 MAE 2.04 swaps vs 2.46 for
+"same hour yesterday" (−16.9 %); P90 coverage 0.887 (target 0.90). At 4 h: MAE 3.44 vs
+4.05 (−14.9 %), coverage 0.909. The live signal adds nothing over the habit at 4 h (habit-only
+MAE 3.43).
 
-**Caveats:** the demand forecast is "same hours yesterday". There is no live SoC/location
-forecast yet. The pack price (₹45,000) is a placeholder. All of this is the model, not
-field data.
+**Sensitivity** (5k packs × 7 days, seed 1042, May, no ledger: a smaller world than the
+headline, so its reference cut is 26.4 %, not 30.2 %). `docs/figures/sensitivity.png`:
+
+| knob | cases → wear cut |
+|---|---|
+| stock (packs on the shelf per daily swap) | 1.00 → 32.5 %; 0.72 → 26.4 %; 0.48 → **17.4 %** |
+| hours | all 08–22 → 31.4 %; 10 % 24 h → 26.4 %; all 24 h → 27.7 % |
+| spare packs | 0 → 27.8 %; 1 → 27.3 %; 2 → 26.4 %; 4 → 25.9 % |
+| forecast noise | 0 → 26.4 %; ±30 % → 25.6 %; ±50 % → 25.1 % |
+| compliance | 30 % → 19.0 %; 60 % → 23.5 %; 90 % → 26.0 %; 100 % → 26.4 % |
+
+Partial swaps rise under the scheduler in several sweep rows (e.g. 336 → 387 at ±30 %
+noise, 336 → 416 at 30 % compliance), but never stranding.
+
+**Caveats:** all of this is the model, not field data. The 10 % share of 24 h stations is
+an assumption. Wear is truth; the ledger (which never sees the truth) values it with a
+placeholder pack price.
 
 ## 5. Driver coins are NOT a battery-savings lever
 
@@ -102,6 +119,29 @@ almost nothing). They are earned for behaviour that helps the *scheduler*:
 
 The existing coin code stays until Day 4 replaces it.
 
+## 6. Savings calculator (fleet, per year)
+
+**Formula:** savings per year = pack replacement spend per year × wear reduction.
+
+| input | value | status |
+|---|---|---|
+| fleet size | 270,000 packs | from the brief |
+| replacement cost per pack | ₹20,000 | **assumption** (brief-level figure; the ledger still uses a ₹45,000 placeholder) |
+| pack life | 3–4 years | **assumption** |
+| replacement spend per year | 270,000 × ₹20,000 ÷ 4 = **₹135 crore** to ÷ 3 = **₹180 crore** | derived |
+| wear reduction → spend reduction | 1 : 1 | **assumption**: a pack is replaced at a fixed SoH threshold, so life grows as wear slows; spend falls by the same fraction as wear |
+| wear reduction | from the runs above | **simulation**, not field data |
+
+| case | wear reduction | spend / yr | **savings / yr** |
+|---|---|---|---|
+| **high**: automatic, best season (May), 3-year life | 30.2 % (measured, 20k × 14 d) | ₹180 crore | **₹54.4 crore** |
+| automatic, December, 3.5-year life | 29.4 % (measured) | ₹154 crore | ₹45.4 crore |
+| advisory 60 %, worst season (Dec), 4-year life | 26.4 % (measured) | ₹135 crore | ₹35.6 crore |
+| **low**: advisory 60 %, Dec, low stock, 4-year life | **15.6 %** (estimate: 17.4 % low-stock sweep × 26.4/29.4 advisory ratio; **not a single measured run**) | ₹135 crore | **₹21.1 crore** |
+
+**Range: about ₹21–54 crore per year.** Scaling a 20k-pack simulation linearly to 270k
+packs is an assumption. Nothing here is field data.
+
 ## Inputs for the company view (machine-readable)
 
 `GET /v1/company/savings` reads this block. Update it when a headline run replaces these
@@ -110,10 +150,10 @@ numbers. All of it is the simulation model, not field data.
 ```yaml
 model_packs: 20000            # packs in the run these numbers come from
 model_days: 14
-ledger_rupees_baseline: 8550000   # ledger value of all wear, baseline (Day 3 headline, seed 1042)
-ledger_rupees_scheduler: 6910000  # same, with the just-in-time scheduler
-truth_wear_reduction: 0.221       # truth (simulator) all-wear reduction, same runs
+ledger_rupees_baseline: 8576162   # ledger value of all wear, baseline (Day 3 finish headline, May, seed 1042)
+ledger_rupees_scheduler: 6449136  # same, with the just-in-time scheduler (automatic)
+truth_wear_reduction: 0.302       # truth (simulator) all-wear reduction, same runs
 fleet_packs: 270000           # Battery Smart fleet size (brief); scaling is linear, an assumption
 pack_cost_rupees: 45000       # placeholder (params: ledger.money.pack_cost_rupees)
-source: "Day 3 headline runs (20k x 14 d, seed 1042); not yet refreshed from the Day 3 finish chain"
+source: "Day 3 finish headline runs (20k x 14 d, May, seed 1042, 30 s ticks, 10 % 24 h stations)"
 ```

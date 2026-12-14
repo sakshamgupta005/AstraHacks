@@ -565,3 +565,39 @@ straight to the ledger: ~1.5–1.8× (est.). Not built (decision: not now).
 `/stations/{id}/plan` (`bg/forecast/plan.py`) still applies the earlier need-based rules
 (P90 of the next hours + spare; backward fill to opening), not the scheduler's deadline,
 scarcity and charger-saturation rules. Align before the plan is shown to anyone.
+
+### Headline runs (20k × 14 d, 30 s ticks, report seed 1042, 10 % 24 h) — measured
+
+| | May base | May auto | May adv 60 % | Dec base | Dec auto | Dec adv 60 % |
+|---|---|---|---|---|---|---|
+| wear cut (truth) | | **30.2 %** | **27.0 %** | | **29.4 %** | **26.4 %** |
+| overnight full-dwell cut | | 71.6 % | 62.6 % | | 71.8 % | 62.8 % |
+| stranded | 513 | 425 | 442 | 513 | 425 | 442 |
+| blocked by closure | 0 | 0 | 0 | 0 | 0 | 0 |
+| partial swaps | 7,781 | 6,682 | 6,880 | 7,781 | 6,682 | 6,880 |
+| ledger accuracy (per-pack r) | 0.9996 | 0.9966 | 0.9971 | 0.9996 | 0.9968 | 0.9973 |
+
+Forecast (1 h, per station): P50 MAE 2.04–2.06 vs naive 2.46–2.47 (−16 to −17 %); P90
+coverage 0.885–0.887. 4 h: MAE −14 to −15 % vs naive, coverage 0.90–0.91; no better than
+habit alone at 4 h. Season changes wear only; swap/stranded counts are identical across
+May and December. The baseline strands 513 drivers at this scale: a stock problem,
+not caused by the scheduler. Details, sensitivity table and savings calculator
+(₹21–54 crore/yr, assumptions labelled) are in `docs/savings.md` §4 and §6.
+
+**Bug found in the sweep:** `--set` cast overrides to the YAML type, and
+`scheduler.forecast_noise_frac` was the int `0`, so ±30/50 % noise ran as 0. Fixed (default `0.0`;
+`proof_run` now refuses an override that loses its value). The two noise sweeps were rerun.
+
+### Day 3 status
+Done: per-station hours + blocked-by-closure; partial swaps defined; live forecast
+(P50/P90, `driver_intent`); scheduler with stranding as a hard constraint; advisory mode
+and compliance sweep; May + December; sensitivity table + PNG; savings calculator;
+`/forecast/stations/{id}`, `/stations/{id}/plan`, `/experiments/latest`; shop care with a
+frozen reference; ADR-006.
+Not done: `/stations/{id}/plan` uses the older rules (known gap above); no experiment
+published from these runs yet; no field data anywhere.
+
+### Decisions needed
+1. The ₹20,000 pack cost in the calculator vs the ledger's ₹45,000 placeholder: which one?
+2. The 10 % share of 24 h stations: confirm with Battery Smart or keep it as an assumption.
+3. Baseline stranding of 513 drivers in 14 days at 20k packs: report it as a stock finding?
