@@ -145,13 +145,33 @@ def test_closed_station_no_swaps_no_staff_plugging(sim_cfg, params):
     from datetime import timedelta
 
     w = _night_world(sim_cfg, params, BaselinePolicy(params))
-    w.now += timedelta(hours=2)  # 23:00 IST: closed
-    assert not w.is_open()
+    w.now += timedelta(hours=2)  # 23:00 IST
+    reg = ~w.is24
+    assert w.is24.any() and not w.open_mask()[reg].any() and w.open_mask()[w.is24].all()
     w.soc[w.driver_batt] = 1.0  # everyone wants a swap
-    charging_before = int((w.state == S_CHARGING).sum())
+    waiting_closed = sum(len(w.inventory.waiting[s]) for s in np.nonzero(reg)[0])
     ev = w.step(60.0)
-    assert ev.swaps == []
-    assert int((w.state == S_CHARGING).sum()) == charging_before  # nobody plugs packs in
+    # whoever swapped did it at a 24-hour station
+    assert all(w.is24[w.station_ids.index(x["station_id"])] for x in ev.swaps)
+    assert w.counters.after_hours_24h_swaps > 0
+    # nobody plugs packs in at closed stations
+    assert sum(len(w.inventory.waiting[s]) for s in np.nonzero(reg)[0]) >= waiting_closed
+
+
+def test_no_open_station_ends_the_shift_and_is_counted(sim_cfg, params):
+    from datetime import timedelta
+
+    w = _night_world(sim_cfg, params, BaselinePolicy(params))
+    w.now += timedelta(hours=2)
+    w.is24[:] = False
+    w.nearest_24h[:] = -1
+    w.open_h[:], w.close_h[:] = 8.0, 22.0
+    w.soc[w.driver_batt] = 1.0
+    on_duty = int(w._on_duty().sum())
+    ev = w.step(60.0)
+    assert ev.swaps == [] and w.counters.stranded == 0
+    assert w.counters.blocked_by_closure == on_duty > 0
+    assert not w._on_duty().any()  # they ended their shift
 
 
 def test_scheduler_charges_overnight_just_in_time(sim_cfg, params):
@@ -180,23 +200,30 @@ def test_scheduler_charges_overnight_just_in_time(sim_cfg, params):
     assert ready_s >= ready_b
 
 
-def test_scheduler_holds_back_to_expected_demand(small_world, params):
-    """With history, the scheduler charges only for the next hours' swaps (+buffer)."""
+def test_scheduler_holds_back_to_its_need(small_world, params):
+    """With a forecast need, the scheduler plugs in only up to need - (full + charging)."""
     from bg.sim.policies.scheduler import OvernightScheduler
 
     w, pol = small_world, OvernightScheduler(params)
     w.policy = pol
-    pol._roll_day(w, w.now)
-    pol._yesterday = np.zeros((w.stations.n, 24))
-    pol._yesterday[:, 8:12] = 1.0  # 1 swap/h at every station, 08:00-12:00 (w.now = 08:00)
-    need = pol._need(w, w.local_hour(w.now))
-    expect = max(
-        np.ceil(4 * (1 + params("scheduler.buffer_frac"))), params("scheduler.min_ready_packs")
-    )
-    assert np.all(need == expect)
+    pol._setup(w)
+    pol._next_refresh = np.inf  # keep the need we set
+    pol._need = np.full(w.stations.n, 3.0)
     inv = w.inventory
-    have = [len(inv.ready[st]) + len(inv.charging[st]) for st in range(w.stations.n)]
-    per_station = np.bincount(
-        [int(w.station[c.battery]) for c in pol.plan_charging(w, w.now)], minlength=w.stations.n
-    )
-    assert np.all(per_station <= np.maximum(expect - np.array(have), 0))
+    have = np.array([len(inv.ready[s]) + len(inv.charging[s]) for s in range(w.stations.n)])
+    cmds = pol.plan_charging(w, w.now)
+    per = np.bincount([int(w.station[c.battery]) for c in cmds], minlength=w.stations.n)
+    assert np.all(per <= np.maximum(3 - have, 0))
+
+
+def test_advisory_mode_zero_compliance_is_the_baseline(small_world, params):
+    from bg.sim.policies.scheduler import OvernightScheduler
+
+    w = small_world
+    pol = OvernightScheduler(params, compliance=0.0)
+    assert pol.name == "advisory0"
+    pol._setup(w)
+    pol._next_refresh = np.inf
+    pol._need = np.zeros(w.stations.n)  # the advice: charge nothing
+    base = BaselinePolicy(params).plan_charging(w, w.now)
+    assert sorted(c.battery for c in pol.plan_charging(w, w.now)) == sorted(c.battery for c in base)

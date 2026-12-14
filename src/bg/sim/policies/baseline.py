@@ -14,6 +14,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from bg.common.config import Params
 from bg.sim.policies.base import ChargeCommand, ChargingPolicy
 
@@ -40,16 +42,17 @@ class BaselinePolicy(ChargingPolicy):
         return max(candidates, key=lambda b: world.soc[b])
 
     def plan_charging(self, world: World, now: datetime) -> list[ChargeCommand]:
-        if not world.is_open(now):
-            return []
         cmds: list[ChargeCommand] = []
-        for s in range(world.stations.n):
-            cmds += self._plug(world, now, s, len(world.inventory.free_chargers[s]))
+        for s in np.nonzero(world.open_mask(now))[0]:  # staff plug packs in only while open
+            cmds += self._plug(world, now, int(s), len(world.inventory.free_chargers[s]))
         return cmds
 
-    def _plug(self, world: World, now: datetime, s: int, limit: int) -> list[ChargeCommand]:
-        """Up to `limit` waiting packs at station s, FIFO, once they have rested."""
-        waiting = world.inventory.waiting[s]
+    def _plug(
+        self, world: World, now: datetime, s: int, limit: int, candidates=None
+    ) -> list[ChargeCommand]:
+        """Up to `limit` waiting packs at station s (or of `candidates`, in waiting order),
+        FIFO, once they have rested."""
+        waiting = world.inventory.waiting[s] if candidates is None else candidates
         if not waiting or limit <= 0:
             return []
         elapsed = (now - world.start_ts).total_seconds()

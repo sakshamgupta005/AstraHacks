@@ -41,5 +41,7 @@ class ChargingPolicy(ABC):
         """Packs to take off their chargers now, before they are full (default: none)."""
         return []
 
-    def on_swap(self, world: World, station: int, now: datetime) -> None:  # noqa: B027
+    def on_swap(  # noqa: B027
+        self, world: World, station: int, now: datetime, driver=None, soc_in=None, b_in=None
+    ) -> None:
         """Called after every completed swap (policies may learn demand from it)."""

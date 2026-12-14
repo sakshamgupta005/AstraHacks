@@ -11,6 +11,7 @@ ALLOWED_PREFIXES = (
     "UNVERIFIED",
     "Schimpe et al. 2018",
     "driver reviews",
+    "fitted on simulated data",
 )
 
 

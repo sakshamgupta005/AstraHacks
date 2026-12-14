@@ -58,6 +58,8 @@ class Counters:
     swaps: int = 0
     partial_swaps: int = 0  # handed-over pack below the "full" threshold
     stranded: int = 0  # wanted to swap, no pack at home or nearest station
+    blocked_by_closure: int = 0  # wanted to swap, no open station reachable -> shift ended
+    after_hours_24h_swaps: int = 0  # swapped at a 24-hour station because theirs was closed
     sessions: int = 0
 
 
@@ -98,6 +100,7 @@ class World:
         self.n = n
         self.plug_rest_s = np.full(n_stn, float(params("charging.baseline_rest_min")) * 60.0)
         self.answer_key = self._plant_bad_actors(bad_actors)
+        self._init_hours(seed)
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -119,6 +122,27 @@ class World:
         self.chg_energy = np.zeros(n)
 
     # ------------------------------------------------------------------ setup
+
+    def _init_hours(self, seed: int) -> None:
+        """Per-station opening hours; a share of stations is open 24 h (own RNG stream, so
+        the rest of the world is unchanged)."""
+        p, n_s = self.p, self.stations.n
+        rng = np.random.default_rng((seed, 9002))
+        share = float(p("stations.share_24h"))
+        is24 = np.zeros(n_s, dtype=bool)
+        is24[rng.choice(n_s, size=int(round(share * n_s)), replace=False)] = True
+        self.open_h = np.where(is24, 0.0, float(p("stations.open_hour_local")))
+        self.close_h = np.where(is24, 24.0, float(p("stations.close_hour_local")))
+        self.is24 = is24
+        # Nearest 24-hour station to each station (-1 if there are none).
+        self.nearest_24h = np.full(n_s, -1, dtype=np.int32)
+        if is24.any():
+            c24 = np.nonzero(is24)[0]
+            d = np.hypot(
+                self.stations.lat[:, None] - self.stations.lat[c24][None, :],
+                self.stations.lon[:, None] - self.stations.lon[c24][None, :],
+            )
+            self.nearest_24h = c24[d.argmin(axis=1)].astype(np.int32)
 
     def _plant_bad_actors(self, cfg: dict[str, Any] | None) -> dict[str, list[int]]:
         """Planted bad drivers and shops for the Day 2 detection test.
@@ -219,14 +243,13 @@ class World:
         self.min_gain = float(p("drivers.min_soc_gain_pct"))
         self.swap_cooldown_s = float(p("drivers.min_minutes_between_swaps")) * 60.0
         self.next_swap_ok = np.full(n_drv, -np.inf)  # elapsed sim-seconds
+        self.blocked_until = np.full(n_drv, -np.inf)  # shift ended early (elapsed sim-s)
         self.full_soc = float(full)
         self.eff = float(p("charging.efficiency"))
         self.taper_start = float(p("charging.taper_start_soc"))
         self.taper_min = float(p("charging.taper_min_fraction"))
         self.extra_heat = float(p("charging.extra_heat_fraction"))
         self.bms_noise = float(p("battery.bms_soh_noise_sd_pct"))
-        self.open_h = float(p("stations.open_hour_local"))
-        self.close_h = float(p("stations.close_hour_local"))
 
     # ------------------------------------------------------------------ time
 
@@ -234,10 +257,24 @@ class World:
         loc = ts + self.tz
         return loc.hour + loc.minute / 60 + loc.second / 3600
 
-    def is_open(self, ts: datetime | None = None) -> bool:
-        """Stations open `stations.open_hour_local` to `close_hour_local` (all stations)."""
+    def open_mask(self, ts: datetime | None = None) -> np.ndarray:
+        """Per station: open now? (`stations.*_hour_local`; 24-hour stations always.)"""
         h = self.local_hour(ts or self.now)
-        return self.open_h <= h < self.close_h
+        return (self.open_h <= h) & (h < self.close_h)
+
+    def is_open(self, ts: datetime | None = None, station: int | None = None) -> bool:
+        """One station open? With no station: are the regular (non-24 h) stations open?"""
+        m = self.open_mask(ts)
+        if station is not None:
+            return bool(m[station])
+        reg = ~self.is24
+        return bool(m[reg].any()) if reg.any() else True
+
+    def _on_duty(self) -> np.ndarray:
+        """Drivers on shift who have not ended it early (blocked by closed stations)."""
+        d = self.drivers
+        active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+        return active & (self.blocked_until <= elapsed_s(self))
 
     def step(self, dt_s: float) -> TickEvents:
         """Advance the world by dt seconds. Returns the discrete events of this tick."""
@@ -267,7 +304,7 @@ class World:
 
     def _drive(self, dt_s: float) -> None:
         d = self.drivers
-        active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+        active = self._on_duty()
         b = self.driver_batt
         soc_b = self.soc[b]
         noise = 1.0 + self.speed_noise * self.rng.standard_normal(d.n)
@@ -386,10 +423,8 @@ class World:
     # ------------------------------------------------------------------ swaps
 
     def _swaps(self, ev: TickEvents) -> None:
-        if not self.is_open():
-            return  # closed: drivers wait for opening (packs may run to 0 %)
         d = self.drivers
-        active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+        active = self._on_duty()
         elapsed = (self.now - self.start_ts).total_seconds()
         need = np.nonzero(
             active
@@ -405,7 +440,20 @@ class World:
         other = int(self.stations.nearest_other[home])
         first, second = (home, other) if self.rng.random() < self.p_home else (other, home)
         b_in = int(self.driver_batt[drv])
-        for s in (first, second):
+        is_open = self.open_mask()
+        tries = [x for x in (first, second) if is_open[x]]
+        if not tries:
+            alt = int(self.nearest_24h[home])
+            if alt < 0:
+                # No open station: the driver ends the shift (counted, never "stranded").
+                self.counters.blocked_by_closure += 1
+                d = self.drivers
+                left = (d.shift_start_h[drv] + d.shift_len_h[drv] - self.local_hour(self.now)) % 24
+                self.blocked_until[drv] = elapsed_s(self) + float(left) * 3600.0
+                return
+            tries = [alt]
+            self.counters.after_hours_24h_swaps += 1
+        for s in tries:
             out = self.policy.pick_handout(self, s)
             if out is not None and self.soc[out] >= self.soc[b_in] + self.min_gain:
                 break
@@ -436,7 +484,7 @@ class World:
         self.drv_lat[drv] = self.stations.lat[s]
         self.drv_lon[drv] = self.stations.lon[s]
 
-        self.policy.on_swap(self, s, self.now)
+        self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
         ev.swaps.append(

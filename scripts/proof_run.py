@@ -1,6 +1,13 @@
 """Day 2 proof run: simulate with planted bad actors, run the ledger on what it can observe.
 
     python scripts/proof_run.py --batteries 20000 --days 14 --seed 1042
+    python scripts/proof_run.py --seed 1042 --policy scheduler --compliance 0.6 \
+        --start 2026-12-01 --tag dec_advisory60
+    python scripts/proof_run.py --batteries 5000 --days 7 --seed 1042 --policy scheduler \
+        --no-ledger --set scheduler.spare_packs=4 --tag sens_spare4     (sensitivity sweeps)
+
+Every run also logs a passive demand forecast (the same model the scheduler uses, fed only
+with the swap log and vehicle SoC) against the swaps that happened: forecast.npz.
 
 The simulator runs in-process. Each tick, the same BatteryTelemetry dicts the simulator
 would publish to Kafka, plus the swap log, go through `LedgerEngine` (the code the DB
@@ -20,7 +27,7 @@ import argparse
 import json
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +35,7 @@ import numpy as np
 from bg.common.config import load_params, load_sim_config, project_root
 from bg.common.logging import kv, setup_logging
 from bg.common.weather import Weather
+from bg.forecast.model import FleetForecaster, ForecastParams
 from bg.ledger.attribution import BUCKET_ROAD, R_DEEP, R_OVER, REASONS
 from bg.ledger.engine import LedgerEngine, telemetry_columns
 from bg.sim.drivers import SEGMENTS
@@ -46,18 +54,43 @@ def main() -> None:
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", default=None)
     ap.add_argument("--policy", choices=["baseline", "scheduler"], default="baseline")
+    ap.add_argument("--compliance", type=float, default=None, help="scheduler: <1 = advisory")
+    ap.add_argument("--start", default=None, help="UTC date, e.g. 2026-12-01 (season)")
+    ap.add_argument("--no-ledger", action="store_true", help="truth + counters only (sweeps)")
+    ap.add_argument("--set", action="append", default=[], help="param=value; sim:world.x=v")
+    ap.add_argument("--tag", default=None, help="output dir suffix")
     a = ap.parse_args()
     setup_logging("INFO")
 
     cfg, params = load_sim_config(), load_params()
+    overrides = {}
+    for kv_ in a.set:
+        k, v = kv_.split("=", 1)
+        if k.startswith("sim:"):
+            node = cfg
+            *parents, last = k[4:].split(".")
+            for part in parents:
+                node = node[part]
+            node[last] = type(node[last])(float(v))
+        else:
+            leaf = params.leaf(k)
+            leaf["value"] = type(leaf["value"])(float(v))
+        overrides[k] = float(v)
     bad = dict(cfg["bad_actors"], enabled=True)
     start = sim_start(cfg, "fast-forward")
-    policy = BaselinePolicy(params) if a.policy == "baseline" else OvernightScheduler(params)
+    if a.start:
+        start = datetime.fromisoformat(a.start).replace(tzinfo=start.tzinfo)
+    if a.policy == "baseline":
+        policy = BaselinePolicy(params)
+    else:
+        policy = OvernightScheduler(params, compliance=a.compliance)
     world = World(cfg, params, policy, start, a.batteries, a.seed, bad)
     ff = cfg["modes"]["fast_forward"]
     tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
-    suffix = "" if a.policy == "baseline" else f"_{a.policy}"
-    out = Path(a.out or project_root() / "data" / "proof" / f"seed{a.seed}{suffix}")
+    suffix = a.tag if a.tag else ("" if a.policy == "baseline" else policy.name)
+    out = Path(
+        a.out or project_root() / "data" / "proof" / f"seed{a.seed}{'_' * bool(suffix)}{suffix}"
+    )
     tz_s = float(cfg["world"]["timezone_offset_hours"]) * 3600.0
     out.mkdir(parents=True, exist_ok=True)
 
@@ -112,6 +145,31 @@ def main() -> None:
         "truth_hour_shelf_full": np.zeros(24),  # shelf wear while SoC >= full_soc_pct
     }
     full_soc = float(params("charging.full_soc_pct"))
+    partial_by_hour, swaps_by_hour = np.zeros(24), np.zeros(24)
+
+    # Passive forecast, logged for evaluation (sees the swap log and vehicle SoC only).
+    fc = FleetForecaster(
+        n_s,
+        world.drivers.home,
+        world.open_h,
+        world.close_h,
+        ForecastParams.from_params(params),
+        world.nearest_24h,
+    )
+    horizon = float(params("scheduler.horizon_h"))
+    drv_idx = {d: i for i, d in enumerate(world.driver_ids)}
+    stn_idx = {x: i for i, x in enumerate(world.station_ids)}
+    n_hours = int(np.ceil(a.days * 24))
+    fc_log = {
+        k: np.full((n_hours, n_s), np.nan)
+        for k in [f"{x}_{h}" for x in ("p50", "p90", "naive", "habit", "live") for h in "1H"]
+    }
+    fc_open = np.zeros((n_hours, n_s), dtype=bool)
+    actual = np.zeros((n_hours + int(horizon) + 1, n_s))
+    next_obs = 0.0
+
+    def local_day() -> int:
+        return int((world.now.timestamp() + tz_s) // 86400)
 
     def add(ib) -> None:
         if ib.n == 0:
@@ -147,13 +205,36 @@ def main() -> None:
     t_ledger = 0.0
     while elapsed < duration:
         prev = elapsed
+        if elapsed >= next_obs:
+            fc.observe(elapsed, world.soc[world.driver_batt])
+            next_obs += 600.0
+        hi = int(elapsed // 3600)
+        if elapsed % 3600 < tick and hi < n_hours:  # top of the hour: forecast ahead
+            fc.roll(local_day())
+            hl = world.local_hour(world.now)
+            vsoc = world.soc[world.driver_batt]
+            fc_open[hi] = world.open_mask()
+            for H, tag in ((1.0, "1"), (horizon, "H")):
+                f = fc.predict(hl, H, vsoc)
+                for k in ("p50", "p90", "naive", "habit", "live"):
+                    fc_log[f"{k}_{tag}"][hi] = f[k]
         ev = world.step(tick)
         elapsed += tick
+        for sw in ev.swaps:
+            si_, di_ = stn_idx[sw["station_id"]], drv_idx[sw["driver_id"]]
+            hl = world.local_hour(world.now)
+            fc.on_swap(si_, di_, sw["soc_in"], hl, local_day())
+            actual[int(prev // 3600), si_] += 1
+            swaps_by_hour[int(hl) % 24] += 1
+            partial_by_hour[int(hl) % 24] += sw["soc_out"] < full_soc
         h = int(world.local_hour(world.now)) % 24
         tb = STATE_TO_BUCKET[world.state]
         acc["truth_hour_bucket"][h] += np.bincount(tb, weights=world.last_wear, minlength=3)
         shelf_full = (tb == 2) & (world.soc >= full_soc)
         acc["truth_hour_shelf_full"][h] += world.last_wear[shelf_full].sum()
+        if a.no_ledger:
+            n_swaps += len(ev.swaps)
+            continue
         due = world.due_for_report(prev, elapsed, interval)
         recs = world.telemetry(due)
         t0 = time.monotonic()
@@ -185,6 +266,9 @@ def main() -> None:
                 ),
             )
     wall = time.monotonic() - wall0
+    np.savez_compressed(
+        out / "forecast.npz", **fc_log, open=fc_open, actual=actual, horizon_h=horizon
+    )
 
     # Truth (evaluation only): wear accrued during the run, by bucket.
     truth = world.truth.cal_by_bucket + world.truth.cyc_by_bucket  # (3, n)
@@ -214,9 +298,19 @@ def main() -> None:
             indent=1,
         )
     )
+    night = [
+        h
+        for h in range(24)
+        if h >= int(params("stations.close_hour_local"))
+        or h < int(params("stations.open_hour_local"))
+    ]
     meta = {
         "seed": a.seed,
-        "policy": a.policy,
+        "policy": a.policy if a.policy == "baseline" else policy.name,
+        "compliance": getattr(policy, "compliance", None),
+        "overrides": overrides,
+        "no_ledger": a.no_ledger,
+        "share_24h_stations": int(world.is24.sum()),
         "batteries": n_b,
         "drivers": n_d,
         "stations": n_s,
@@ -231,6 +325,14 @@ def main() -> None:
         "partial_swaps": world.counters.partial_swaps,
         "drivers_at_zero_soc_end": int((world.soc[world.driver_batt] <= 0).sum()),
         "stranded": world.counters.stranded,
+        "blocked_by_closure": world.counters.blocked_by_closure,
+        "after_hours_24h_swaps": world.counters.after_hours_24h_swaps,
+        "partial_by_local_hour": partial_by_hour.astype(int).tolist(),
+        "swaps_by_local_hour": swaps_by_hour.astype(int).tolist(),
+        "truth_total": round(float(truth.sum()), 3),
+        "truth_by_bucket": [round(float(x), 3) for x in truth.sum(1)],
+        "truth_overnight_shelf": round(float(acc["truth_hour_bucket"][night, 2].sum()), 3),
+        "truth_overnight_shelf_full": round(float(acc["truth_hour_shelf_full"][night].sum()), 3),
         "gaps_skipped": engine.gaps_skipped,
         "wall_s": round(wall, 1),
         "ledger_s": round(t_ledger, 1),

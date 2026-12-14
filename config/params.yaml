@@ -190,6 +190,10 @@ stations:
     value: 22
     unit: h (local time)
     source: "driver reviews on Play Store — verify in app"
+  share_24h:
+    value: 0.10
+    unit: fraction of stations
+    source: "assumption: some stations run 24 h; drivers whose own station is closed use the nearest one (travel not modelled)"
   shelf_temp_offset_c_mean:
     value: 3.0
     unit: degC
@@ -267,6 +271,52 @@ weather:
     unit: "-"
     source: "assumption: fixes the simulated weather history so the simulator and the weather feed agree"
 
+forecast:
+  habit_days:
+    value: 7
+    unit: days
+    source: "assumption: swap-log history used for the habit signal"
+  habit_half_life_days:
+    value: 2
+    unit: days
+    source: "assumption: recent days count more"
+  b_live:
+    value: 0.40
+    unit: "-"
+    source: "fitted on simulated data (not field data): dev seed 42, 5k packs x 7 days, May, 1 h windows (scripts/forecast_eval.py --fit)"
+  b_habit:
+    value: 0.50
+    unit: "-"
+    source: "fitted on simulated data (not field data): dev seed 42, 5k packs x 7 days, May, 1 h windows (scripts/forecast_eval.py --fit)"
+  dispersion_phi:
+    value: 0.67
+    unit: "-"
+    source: "fitted on simulated data (not field data): dev seed 42, 5k packs x 7 days, May; P90 coverage 90 % at 4 h windows"
+  dispersion_phi0:
+    value: 0.5
+    unit: swaps^2
+    source: "assumption: variance floor so P90 > P50 when P50 ~ 0"
+  timing_cv:
+    value: 0.3
+    unit: "-"
+    source: "assumption: spread of a driver's time-to-swap, relative to the time itself"
+  timing_floor_h:
+    value: 0.25
+    unit: h
+    source: "assumption: minimum spread of a driver's time-to-swap"
+  intent_prob:
+    value: 0.9
+    unit: swaps per declared intent
+    source: "assumption (Day 4 input, not simulated yet): a declared intent is a near-certain swap"
+  live_horizon_h:
+    value: 1
+    unit: h
+    source: "assumption: the live signal (vehicles driving now) is used for the first hour only; dev seed 42 showed no gain from it at 4 h"
+  refresh_min:
+    value: 10
+    unit: min
+    source: "assumption: how often the scheduler refreshes the forecast"
+
 scheduler:
   jit_margin_min:
     value: 30
@@ -276,14 +326,18 @@ scheduler:
     value: 4
     unit: h
     source: "assumption: charge only for the swaps expected this far ahead (longer than a full 0.5C charge, ~2.5 h)"
-  buffer_frac:
-    value: 0.5
-    unit: x expected swaps
-    source: "assumption: safety buffer on top of yesterday's swaps in the same hours"
-  min_ready_packs:
+  spare_packs:
     value: 2
     unit: packs per station
-    source: "assumption: never hold back below this many full or charging packs"
+    source: "assumption: spare full/charging packs on top of the P90 forecast"
+  forecast_noise_frac:
+    value: 0
+    unit: "+/- fraction"
+    source: "assumption: 0 in normal runs; sensitivity runs add uniform noise to the forecast"
+  compliance:
+    value: 1.0
+    unit: fraction of packs
+    source: "assumption: 1 = automatic; < 1 = advisory mode, share of packs where staff follow the plan"
 
 aging:
   # Hidden truth for the simulator: the full Schimpe et al. 2018 model (J. Electrochem. Soc.

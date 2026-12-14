@@ -1,1 +1,1 @@
-"""Per-station demand forecast. Day 3 — not implemented yet."""
+"""Swap-demand forecast (P50/P90 per station)."""
