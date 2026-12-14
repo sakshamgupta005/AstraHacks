@@ -109,7 +109,7 @@ class World:
         self.n = n
         self.plug_rest_s = np.full(n_stn, float(params("charging.baseline_rest_min")) * 60.0)
         self.answer_key = self._plant_bad_actors(bad_actors)
-        self._init_hours(seed)
+        self._init_hours(self.seed)
         self.rng_choice = np.random.default_rng((self.seed, 9004))
         self.loyalty = None  # bg.loyalty.sim.LoyaltySim, attached by the caller if used
 

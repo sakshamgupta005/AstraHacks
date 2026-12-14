@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import statistics as stat
 import subprocess
 import time
@@ -54,6 +55,8 @@ async def viewer(url: str, sub: dict, seconds: float, out: dict) -> None:
 
 
 def cpu(container: str) -> float | None:
+    if shutil.which("docker") is None:  # running inside a container: sample CPU from the host
+        return None
     o = subprocess.run(
         ["docker", "stats", "--no-stream", "--format", "{{.CPUPerc}}", container],
         capture_output=True,

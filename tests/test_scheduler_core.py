@@ -115,3 +115,13 @@ def test_manual_station_coordinates(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError):
         S.manual_coordinates(5)
+
+
+def test_world_without_explicit_seed_uses_config_seed():
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.world import World, sim_start
+
+    cfg, params = load_sim_config(), load_params()
+    w = World(cfg, params, BaselinePolicy(params), sim_start(cfg, "realtime"), n_batteries=500)
+    assert w.seed == cfg["seed"]
