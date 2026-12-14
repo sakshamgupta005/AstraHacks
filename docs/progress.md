@@ -604,3 +604,176 @@ known gap above is closed by the day4 merge (`/stations/{id}/plan` now calls
 1. The ₹20,000 pack cost in the calculator vs the ledger's ₹45,000 placeholder: which one?
 2. The 10 % share of 24 h stations: confirm with Battery Smart or keep it as an assumption.
 3. Baseline stranding of 513 drivers in 14 days at 20k packs: report it as a stock finding?
+
+## Day 4 — one planner, loyalty, /v1 API, capacity advisor, Docker demo (14 Dec 2026)
+
+All work was done on branch `day4` in a separate worktree while the Day 3 chain ran, then
+merged at `517a3d9`. Measurement runs: 5k packs × 7 d, seed 1042, 30 s ticks, no ledger
+(truth + counters). Wear reduction is always against the baseline policy in the same
+configuration. Raw output: `data/proof/seed1042_d4_*/meta.json` (not committed).
+
+### 1. One planner for the simulator and the API
+- `bg.scheduler.core.plan_station` is the only planner. The simulator policy, the API
+  (`/stations/{id}/plan`, the shop view) and the scheduler worker all call it.
+  `test_api_plan_equals_sim_plan` checks that a real simulated world and the API path
+  produce the same plan. Before vs after the refactor (2k × 2 d): identical swaps,
+  sessions, partial swaps and truth wear.
+- Integration tests re-run: 2 passed (v1 checks included).
+- **Fallback frequency** (5k × 7 d, scheduler):
+  - 486 of 4,500 planned station-hours fell back to "charge everything" (10.8 %).
+  - 340 of those (70 %) were triggered at slot 0, the current hour.
+  - By local hour, fallbacks are almost all 08:00–18:00, peaking at 42 at 09:00.
+  - By station, they are concentrated: STN0008 112, STN0021 62, STN0025 48, STN0017 37.
+  - The slot-0 share is a planner-granularity effect. A pack that will be full within the
+    current hour is not counted as supply, so a one-pack shortfall in the current hour
+    triggers a full fallback. Not changed today, because it would change the measured
+    results. Listed as a decision.
+
+### 2. Loyalty (`src/bg/loyalty/`) — measured, and weak as a forecast lever
+The scheduler runs with 70 % of intents honoured. Coins per driver-day are averaged over
+all drivers.
+
+| intent adoption | off-peak share | wear red. | forecast MAE | P90 coverage | stranded | partial | coins / driver-day | intents kept |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 26.4 % | 1.41 | 0.915 | 4 | 336 | – | – |
+| 0 | 10 % | 26.8 % | 1.38 | 0.917 | 5 | 305 | 0.95 | – |
+| 0 | 20 % | 26.9 % | 1.38 | 0.913 | 3 | 289 | 0.98 | – |
+| 10 % | 0 | 26.2 % | 1.43 | 0.927 | 6 | 355 | 1.73 | 62 % |
+| 10 % | 20 % | 27.1 % | 1.45 | 0.925 | 1 | 320 | 1.76 | 62 % |
+| 30 % | 0 | 25.9 % | 1.55 | 0.946 | 7 | 400 | 3.28 | 62 % |
+| 30 % | 20 % | 26.3 % | 1.60 | 0.940 | 1 | 303 | 3.30 | 61 % |
+| 60 % | 0 | 25.6 % | 1.87 | 0.958 | 3 | 396 | 5.55 | 62 % |
+| 60 % | 20 % | 25.6 % | 1.80 | 0.961 | 1 | 372 | 5.52 | 62 % |
+
+Every run had 0 swaps blocked by closures. The full 12-run grid is in the batch output.
+
+- **Intents make the P50 forecast worse, not better.** MAE goes from 1.41 to 1.87 at 60 %
+  adoption. P90 coverage improves (0.915 → 0.958), but only because the P90 gets wider.
+  The habit forecast already predicts these drivers well. The intents add weight to swaps
+  that are already expected, and 30–40 % of them don't happen at the stated station and
+  time.
+- Intents kept: 61–62 %, below the 70 % honour rate, because some honoured trips still
+  miss the ±20-minute window.
+- Wear: intents cost 0.2–0.8 pp of wear reduction. Off-peak shifting adds 0.4–0.9 pp and
+  cuts partial swaps (336 → 289 at 20 %). Neither moves wear much.
+- Coins: 1–5.5 per driver-day, against a daily cap of 15.
+
+### 2b. Partial-pack offer (opt-in, 10 % 24 h config)
+- With the offer switched on:
+  - 380 offers, 60 accepted.
+  - 273 drivers waited for a full pack (mean wait 18.5 min). 47 took the best pack anyway.
+- Stranded 4 → 0. Wear reduction 26.4 → 26.8 %.
+- Partial swaps 336 → 379, because accepted offers count as partial swaps.
+- 0 packs were blocked by the calibration rule (max 1 cycle since full; K = 10). It never
+  triggers in 7 days.
+- Pricing is pro-rata by energy, marked `source: assumption`.
+
+### 2c. Staging: rejected (ADR-007)
+- 10 % 24 h config: staging to 50 % cuts wear reduction from 26.4 to 13.0 %; stranded 4 → 1.
+- No 24 h stations: wear reduction 31.4 → 15.5 %; stranded 0 → 0.
+- The rule was "fewer stranded and ≤ 1 pp less wear reduction", so parking at the
+  returned SoC stays.
+
+### Forecast-noise sensitivity (re-run after the `--set` fix)
+Wear reduction with forecast noise of 0 / ±30 % / ±50 %: 26.4 / 25.6 / 25.1 %. Fallback
+hours: 10.8 / 13.6 / 15.2 %.
+
+The Day 3 `sw_noise*` runs are invalid. `--set` cast 0.3 to int 0, so they ran without noise.
+
+### 3. `/v1` API
+- Role keys (`X-API-Key`: shop / driver / company), pagination envelope, OpenAPI with
+  41 paths.
+- Shop, driver and company views as specified.
+- Code review fixes:
+  - Intents settle only on swaps inside the ±20-minute window, and the intent is claimed
+    before coins are credited.
+  - Redeem idempotency keys are per driver.
+  - Live stats, clock and sources now need a key.
+  - Driver keys cannot open the station-level WebSocket.
+- Not fixed (decision): keys are per role, not per identity. Any driver key can act as any
+  driver.
+
+### 4. Capacity advisor (`scripts/capacity_advisor.py`): runs, but its advice is weak
+- Station #21 (STN0021, 5k world): **"+28 chargers"** (24 → 52).
+- The station had 0 partial and 0 stranded swaps in 7 days. The advice is driven entirely
+  by its 62 fallback hours, because the pass rule demands ≤ 1 fallback hour.
+- Similar advice elsewhere: +18 chargers at STN0002, +27 at STN0007.
+- For two stations it says "capacity does not fix it".
+- This is planner-churn advice, not service advice. Proposed fix: judge on partial and
+  stranded swaps only, and report fallback hours as information. Listed as a decision.
+
+### 5. Docker demo
+- `docker compose -p bg-demo --profile app up -d --build --wait` (`make demo`).
+- Cold start from `down -v`: **155 s** until all services are healthy (layers cached; the
+  26 h history takes 123 s). Ingest then needs about 4 more minutes to drain 2.7M history
+  messages.
+- Bug found and fixed: `World` without an explicit seed crashed. This broke `make seed`,
+  the seed container and the live sim.
+
+### 6. Live numbers inside Docker (12 cores, Docker VM 8 GB)
+- **50k realtime, 10 min** (Day 1 host numbers in brackets):
+  - Ingest median 1,702 msg/s for 1,667 offered (1,665.5).
+  - Offset lag median 0.
+  - Batch p95 median 1,634 ms (281 ms). About 6× worse: TimescaleDB, ingest and the
+    scheduler each reach ~175–185 % CPU in one VM.
+  - Scheduler: 740 plans/min.
+  - Ledger lag median 3,680 s. The ledger closes hourly windows, so up to about an hour
+    of lag is by design.
+- **WebSocket, 3 viewers for 60 s** (city / district SZ09 / station STN0012):
+
+  | viewer | frame size | build p50 / p95 | latency p50 / p95 |
+  |---|---|---|---|
+  | city | 32 KB | 222 / 684 ms | 1.5 / 2.2 ms |
+  | district | **515 KB** (5,000 of 5,069 points, sampled) | 166 / 648 ms | 17 / 22 ms |
+  | station | 26.5 KB | 342 / 1,636 ms | 1.0 / 1.3 ms |
+
+  - The station level was 9.3 s p50 before caching the forecast and care table.
+  - API CPU: median ~30 %, max 66 %.
+- **Foreign feed** (`fleetx`, own field names and units):
+  - Live state 5.0 s, live map 5.1 s, DB telemetry 7.2 s after switch-on.
+  - **Wear ledger: not within 60 s.** Hourly windows; the "ledger within 10 s"
+    requirement is not met.
+- **6a: 270k packs at a 30 s cadence:**
+  - The simulator offered 8,934 msg/s at full speed.
+  - One ingest worker managed ~6,600 msg/s. Offset lag grew without levelling off to
+    1.27M in 6 minutes. Batch p95 2.25 s.
+  - Peak memory: TimescaleDB 2.4 GB, Redpanda 1.0 GB, about 4.4 GB in total.
+  - Retry with 3 ingest replicas (12 partitions), starting with that 1.4M backlog:
+    - First 4 minutes: ingest ran 12.5–13.6k msg/s and drained the backlog to ~0.40M.
+    - Last 2 minutes: throughput fell to 9.1–10.9k msg/s and the lag levelled off at
+      360–430k. The backlog was not cleared.
+    - The simulator itself slipped to 0.9× real time. Batch p95 2.6 s.
+    - Peak memory: TimescaleDB 2.1 GB, Redpanda 1.0 GB, about 200 MB per ingest worker.
+    - Verdict: 270k needs ≥ 3 ingest workers, and even then this laptop has no headroom.
+      TimescaleDB, the simulator and the scheduler all compete for the same 12 cores.
+- `make demo-replay STATION= PROFILE=`: replays one station from a field profile
+  (`profiles/field_template.yaml`; every field is `source: field-measured | assumption`).
+  - On the all-assumption template: shelf wear 15 % lower with the scheduler; 0 partial,
+    0 stranded in both.
+- Districts are "simulation zones" (4 × 3 grid). No real boundary file was downloaded;
+  see `docs/data-sources.md`. `config/stations.yaml` takes manual coordinates and ships
+  empty.
+
+### Day 4 status
+Done: sections 1–4. Section 5 Docker cold start. Section 6: live, WebSocket, clock,
+sources, foreign feed, replay and the scale test.
+
+Not done / not met:
+- Ledger within 10 s for foreign packs.
+- 270k without a backlog. One worker fails; three keep pace but don't clear the backlog.
+- A real district GeoJSON.
+- The demo's live sim starts a fresh world at "now" instead of continuing the seeded history.
+- New Python dependencies (websockets, psutil, pyarrow) are in `uv.lock` and the images,
+  but not in the host venv.
+
+### Decisions needed (Day 4)
+1. Slot-0 fallback: count packs finishing within the hour as supply? This would change
+   the headline numbers, so it needs a re-run.
+2. Capacity advisor: judge on service only (partial + stranded), with fallback hours as
+   information?
+3. Intents hurt the P50 forecast. Keep them as a loyalty feature only, or weight them
+   lower (or only for drivers with a track record)?
+4. Per-identity API keys (any driver key can act as any driver today).
+5. A real Delhi district GeoJSON: which file and licence. I need your OK to download.
+6. Foreign-feed ledger: shorten the ledger window for external sources, or accept about
+   1 h?
