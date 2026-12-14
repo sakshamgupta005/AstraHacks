@@ -336,6 +336,26 @@ def main() -> None:
         "stranded": world.counters.stranded,
         "blocked_by_closure": world.counters.blocked_by_closure,
         "after_hours_24h_swaps": world.counters.after_hours_24h_swaps,
+        # peak fleet charging load, days after the first (day 1 starts from the initial state)
+        "peak_charging_packs": max(
+            [v[0] for v in list(world.counters.peak_by_day.values())[1:]] or [0]
+        ),
+        "peak_charging_kw": round(
+            max([v[1] for v in list(world.counters.peak_by_day.values())[1:]] or [0.0]), 1
+        ),
+        "partial_offer": {
+            k: getattr(world.counters, k)
+            for k in (
+                "offers_made",
+                "offers_accepted",
+                "offers_declined_waited",
+                "offers_declined_took_best",
+                "offer_wait_min",
+                "offer_prorata_sum",
+                "calibration_blocked",
+            )
+        }
+        | {"max_cycles_since_full": int(world.cycles_since_full.max())},
         "policy_stats": policy.stats() if hasattr(policy, "stats") else {},
         "loyalty": world.loyalty.stats(world, a.days) if world.loyalty is not None else {},
         "partial_by_local_hour": partial_by_hour.astype(int).tolist(),

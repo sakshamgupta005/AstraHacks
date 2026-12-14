@@ -65,6 +65,8 @@ class OvernightScheduler(BaselinePolicy):
         if self.compliance < 1.0:
             self.name = f"advisory{round(self.compliance * 100)}"
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
+        self.staging = bool(params("staging.enabled"))
+        self.stage_level = float(params("staging.level_pct"))
         self.fc: FleetForecaster | None = None
         self._active = False  # False until the forecast has history: baseline behaviour
         self._next_refresh = -np.inf
@@ -242,4 +244,22 @@ class OvernightScheduler(BaselinePolicy):
                 cmds.append(ChargeCommand(b, self.c_rate, self.target))
                 self._planned.add(b)
                 free -= 1
+            if self.staging and free > 0:
+                cmds += self._stage(world, s, free, t, q, cmds)
         return cmds
+
+    def _stage(self, world: World, s: int, free: int, t: float, q, taken) -> list[ChargeCommand]:
+        """ADR 007 experiment: charge idle packs to a mid level and hold them there. Only on
+        chargers not needed by packs due within the next hour, so a JIT start never waits."""
+        free -= sum(1 for start, _ in q if start <= t + 3600.0)
+        busy = {c.battery for c in taken}
+        out = []
+        for b in world.inventory.waiting[s]:
+            if free <= 0:
+                break
+            if b in busy or world.soc[b] >= self.stage_level - 0.5 or not self.complies(b):
+                continue
+            out.append(ChargeCommand(b, self.c_rate, self.stage_level))
+            self._planned.add(b)
+            free -= 1
+        return out

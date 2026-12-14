@@ -79,3 +79,21 @@ def test_scarcity_falls_back_to_charge_everything(params):
     st = StationState(now, 2, 0, [], [(f"W{i}", 20.0) for i in range(5)])
     p = plan_station(st, np.full(12, 10.0), cfg)  # 120 swaps vs 5 packs
     assert p.mode == "fallback" and len(p.starts) == 5 and p.scarce
+
+
+def test_partial_offer_rules(params):
+    from bg.scheduler.offer import OfferParams, accept_prob, partial_offer
+
+    op = OfferParams.from_params(params)
+
+    def h(soc):
+        return (100 - soc) / 50
+
+    full = [{"key": 1, "soc": 100.0, "state": "SHELF"}]
+    chg = [{"key": 2, "soc": 72.0, "state": "CHARGING"}, {"key": 3, "soc": 40.0, "state": "SHELF"}]
+    assert partial_offer(full + chg, op, h) is None  # a full pack exists: no offer
+    off = partial_offer(chg, op, h)
+    assert off["key"] == 2 and off["wait_min"] == 33.6
+    due = [dict(chg[0], cycles_since_full=op.calib_k), chg[1]]
+    assert partial_offer(due, op, h) is None  # due its calibration full charge
+    assert accept_prob(72, 20, 20, True, op) > accept_prob(72, 20, 80, False, op)
