@@ -43,7 +43,7 @@ def docker_stats(project: str) -> dict[str, tuple[float, float]]:
 
 async def ingest_sample(r) -> dict:
     rate, p95, lag = 0.0, [], 0
-    async for k in r.scan_iter(match="ingest:stats:*", count=100):
+    async for k in r.scan_iter(match="ingest:stats:*", count=5000):
         h = await r.hgetall(k)
         if h.get("stream") in ("telemetry", "telemetry.v1"):
             rate += float(h.get("msgs_per_s", 0))
@@ -61,7 +61,7 @@ async def main() -> None:
     ap.add_argument("--warmup-s", type=float, default=60)
     ap.add_argument("--key", default="demo-company")
     a = ap.parse_args()
-    r = aioredis.from_url(a.redis, decode_responses=True)
+    r = aioredis.from_url(a.redis, decode_responses=True, socket_timeout=15)
     samples = []
     t0 = time.monotonic()
     async with httpx.AsyncClient(base_url=a.api, headers={"X-API-Key": a.key}, timeout=10) as c:
@@ -71,7 +71,10 @@ async def main() -> None:
                 s |= (await c.get("/v1/stats/live")).json()
             except httpx.HTTPError as e:
                 s["api_error"] = repr(e)
-            s |= await ingest_sample(r)
+            try:
+                s |= await ingest_sample(r)
+            except aioredis.RedisError as e:  # one slow read must not end a 10-minute run
+                s["redis_error"] = repr(e)
             s["docker"] = await asyncio.to_thread(docker_stats, a.project)
             samples.append(s)
             print(

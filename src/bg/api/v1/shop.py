@@ -12,6 +12,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Request
 
 from bg.api.auth import require
+from bg.api.v1.common import cached
 from bg.common.config import load_params
 from bg.common.weather import Weather
 from bg.forecast.model import Z90
@@ -62,7 +63,7 @@ async def shop_view(app, station_id: str) -> dict[str, Any]:
     st = await pg.fetchrow("SELECT * FROM stations WHERE station_id = $1", station_id)
     if st is None:
         raise HTTPException(404, f"station {station_id} not found")
-    f = await fleet_forecast(pg)
+    f = await cached("fleet_forecast", 30.0, lambda: fleet_forecast(pg))  # scheduler cadence
     now = f["now"]
     if now is None:
         raise HTTPException(409, "no swaps in the database yet")
@@ -226,7 +227,7 @@ async def shop_view(app, station_id: str) -> dict[str, Any]:
     try:
         from bg.api.routes.ledger import _card, _station_table
 
-        t = await _station_table(SimpleNamespace(app=app), 1)  # reads request.app only
+        t = await cached("care_table", 300.0, lambda: _station_table(SimpleNamespace(app=app), 1))
         if station_id in t["ids"]:
             c = _card(t, t["ids"].index(station_id))
             care = {

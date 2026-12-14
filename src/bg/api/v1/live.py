@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from pydantic import BaseModel, Field
 
 from bg.api.auth import keys, require
+from bg.api.v1.common import cached
 from bg.common.config import load_params
 from bg.forecast.service import fleet_forecast
 from bg.geo.districts import load as load_districts
@@ -33,16 +34,6 @@ from bg.sources import ACTIVE_KEY, active, data_mode, registry
 
 router = APIRouter(prefix="/v1", tags=["v1: live"])
 CAP = 5000
-_cache: dict[str, tuple[float, Any]] = {}
-
-
-async def cached(key: str, ttl: float, fn):
-    hit = _cache.get(key)
-    if hit and time.monotonic() - hit[0] < ttl:
-        return hit[1]
-    val = await fn()
-    _cache[key] = (time.monotonic(), val)
-    return val
 
 
 # ------------------------------------------------------------------ stats, clock, sources

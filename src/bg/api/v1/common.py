@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Annotated, Any
 
 from fastapi import Depends, Query
@@ -35,3 +36,16 @@ def page(items: list[Any], p: PageParams, total: int | None = None) -> dict[str,
 
 
 Page = Annotated[PageParams, Depends(page_params)]
+
+
+_cache: dict[str, tuple[float, Any]] = {}
+
+
+async def cached(key: str, ttl: float, fn):
+    """Per-process TTL cache for expensive fleet-wide reads shared by every viewer."""
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    val = await fn()
+    _cache[key] = (time.monotonic(), val)
+    return val
