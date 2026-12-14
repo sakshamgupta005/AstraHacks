@@ -28,65 +28,25 @@ Why: calendar ageing at 100 % SoC is 2.3-3.3x that at a 20-30 % returned SoC
 
 from __future__ import annotations
 
-import heapq
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from bg.common.config import Params
-from bg.forecast.model import Z90, FleetForecaster, ForecastParams
-from bg.sim import battery_physics as phys
+from bg.forecast.model import FleetForecaster, ForecastParams
+from bg.scheduler.core import (  # noqa: F401  (re-exported for older imports)
+    SchedulerConfig,
+    StationState,
+    hours_to_full_table,
+    latest_starts,
+    plan_station,
+)
 from bg.sim.policies.base import ChargeCommand
 from bg.sim.policies.baseline import BaselinePolicy
 
 if TYPE_CHECKING:
     from bg.sim.world import World
-
-
-def hours_to_full_table(params: Params, c_rate: float, target: float) -> np.ndarray:
-    """Hours to charge from SoC g (0.1 % grid, 1001 points) to `target` at `c_rate`."""
-    eff = float(params("charging.efficiency"))
-    t_start = float(params("charging.taper_start_soc"))
-    t_min = float(params("charging.taper_min_fraction"))
-    grid = np.linspace(0.0, 100.0, 1001)
-    rate = c_rate * 100.0 * eff * phys.taper_fraction(grid, t_start, t_min)  # %/h
-    step_h = np.where(grid < target, (grid[1] - grid[0]) / rate, 0.0)
-    return np.cumsum(step_h[::-1])[::-1]
-
-
-def backward_fill(
-    socs: list[float], n_chargers: int, ready_by: float, now: float, hours_from: np.ndarray
-) -> list[float]:
-    """Start times (epoch s) so each pack is full by `ready_by` on `n_chargers` chargers;
-    the latest slots go first. Starts earlier than `now` are clamped to `now`."""
-    free_by = [(-ready_by, c) for c in range(max(n_chargers, 1))]
-    heapq.heapify(free_by)
-    out = []
-    for soc in socs:
-        neg_t, c = heapq.heappop(free_by)
-        dur = float(hours_from[int(np.clip(round(soc * 10), 0, 1000))]) * 3600.0
-        start = max(-neg_t - dur, now)
-        heapq.heappush(free_by, (-start, c))
-        out.append(start)
-    return out
-
-
-def latest_starts(durs_s: list[float], deadlines: list[float], n_chargers: int) -> list[float]:
-    """Latest start (epoch s) for each pack so it is full by its deadline, packs sharing
-    `n_chargers` chargers. Filled backwards from the latest deadline (each charger takes the
-    latest pack it still can)."""
-    order = sorted(range(len(durs_s)), key=lambda j: -deadlines[j])
-    free_until = [float("inf")] * max(n_chargers, 1)
-    heap = [-t for t in free_until]  # max-heap of the time each charger is free until
-    heapq.heapify(heap)
-    out = [0.0] * len(durs_s)
-    for j in order:
-        free = -heapq.heappop(heap)
-        start = min(deadlines[j], free) - durs_s[j]
-        heapq.heappush(heap, -start)
-        out[j] = start
-    return out
 
 
 class OvernightScheduler(BaselinePolicy):
@@ -95,12 +55,8 @@ class OvernightScheduler(BaselinePolicy):
     def __init__(self, params: Params, compliance: float | None = None):
         super().__init__(params)
         self.params = params
-        self.margin_h = float(params("scheduler.jit_margin_min")) / 60.0
-        self.horizon_h = float(params("scheduler.horizon_h"))
+        self.cfg = SchedulerConfig.from_params(params)
         self.lookahead = int(params("scheduler.lookahead_h"))
-        self.typical_return_soc = float(params("drivers.swap_threshold_soc_mean"))
-        self.saturation = float(params("scheduler.charger_saturation"))
-        self.spare = int(params("scheduler.spare_packs"))
         self.noise = float(params("scheduler.forecast_noise_frac"))
         self.compliance = float(
             params("scheduler.compliance") if compliance is None else compliance
@@ -108,7 +64,6 @@ class OvernightScheduler(BaselinePolicy):
         if self.compliance < 1.0:
             self.name = f"advisory{round(self.compliance * 100)}"
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
-        self._hours_from = hours_to_full_table(params, self.c_rate, self.target)
         self.fc: FleetForecaster | None = None
         self._active = False  # False until the forecast has history: baseline behaviour
         self._next_refresh = -np.inf
@@ -116,6 +71,10 @@ class OvernightScheduler(BaselinePolicy):
         self._planned: set[int] = set()
         self._comply: dict[int, bool] = {}
         self._rng: np.random.Generator | None = None
+        # fallback ("charge everything now") by (station, local day, local hour)
+        self.fallback_hours: set[tuple[int, int, int]] = set()
+        self.planned_hours: set[tuple[int, int, int]] = set()
+        self.fallback_now_hours: set[tuple[int, int, int]] = set()  # bound in the first hour
 
     # ---------------------------------------------------------------- helpers
 
@@ -132,7 +91,7 @@ class OvernightScheduler(BaselinePolicy):
             self._rng = np.random.default_rng((world.seed, 9003))
 
     def hours_to_full(self, soc: float) -> float:
-        return float(self._hours_from[int(np.clip(round(soc * 10), 0, 1000))])
+        return self.cfg.hours_to_full(soc)
 
     def complies(self, b: int) -> bool:
         if self.compliance >= 1.0:
@@ -173,55 +132,42 @@ class OvernightScheduler(BaselinePolicy):
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
 
-    def _deadline_plan(self, world: World, now: datetime, s: int, prof: np.ndarray):
-        """Start times for waiting packs at station s. Slot k (hour k from now) needs
-        ceil(P90 of cumulative demand through slot k) + spare packs full by its start (minus
-        the JIT margin). Full packs count from now; charging packs from their ETA; waiting
-        packs fill the rest, filled backwards on the station's chargers."""
-        fp = self.fc.fp
-        cum = np.cumsum(prof)
-        need = np.ceil(cum + Z90 * np.sqrt(fp.phi * cum + fp.phi0)) + self.spare
+    def station_state(self, world: World, now: datetime, s: int) -> StationState:
         inv = world.inventory
-        t0 = now.timestamp() - self.margin_h * 3600.0
-        slot_t = t0 + 3600.0 * np.arange(need.size)
-        eta = np.array(
-            [
-                now.timestamp() + self.hours_to_full(float(world.soc[b])) * 3600.0
-                for b in inv.charging[s]
-            ]
+        comply = [b for b in inv.waiting[s] if self.complies(b)]
+        return StationState(
+            now_ts=now.timestamp(),
+            n_chargers=int(world.stations.n_chargers[s]),
+            n_ready=len(inv.ready[s]),
+            charging_socs=[float(world.soc[b]) for b in inv.charging[s]],
+            waiting=[(b, float(world.soc[b])) for b in comply],
+            n_other=len(inv.waiting[s]) - len(comply),
         )
-        supply = len(inv.ready[s]) + np.array([(eta <= t).sum() for t in slot_t])
-        from_waiting = np.maximum.accumulate(np.maximum(need - supply, 0)).astype(int)
-        waiting = sorted(
-            (b for b in inv.waiting[s] if self.complies(b)), key=lambda b: -world.soc[b]
-        )
-        stock = len(inv.ready[s]) + len(inv.charging[s]) + len(inv.waiting[s])
-        # Returns from swaps at least one charge time before slot k can be full again by k.
-        lag = int(np.ceil(self.hours_to_full(self.typical_return_soc)))
-        recharged = np.r_[np.zeros(lag), cum[:-lag]] if lag else cum
-        short = np.nonzero(need - recharged >= stock)[0]
-        # Charger-bound: packs that must be charged by slot k (from the shelf now or
-        # returned later) vs what the chargers can turn round by then.
-        t_c = max(self.hours_to_full(self.typical_return_soc), 1e-6)
-        n_chg = int(world.stations.n_chargers[s])
-        hours = np.maximum(np.arange(need.size) - self.margin_h, 0.0)
-        bound = np.nonzero(
-            np.maximum(need - supply, 0) >= self.saturation * n_chg * hours / t_c + 1
-        )[0]
-        if (short.size or bound.size) and waiting:
-            # Scarcity (e.g. the morning rush at a 24-hour station while others are closed):
-            # demand outruns everything the station holds plus what it can turn round.
-            # Hard constraint: charge every pack now, as the baseline would. Just-in-time
-            # timing is not attempted here; it stranded more drivers on thin history.
-            return [(t0, b) for b in waiting]
-        n = min(len(waiting), int(from_waiting[-1]))
-        if n == 0:
-            return []
-        deadlines = [float(slot_t[np.searchsorted(from_waiting, j)]) for j in range(1, n + 1)]
-        packs = waiting[:n]
-        durs = [self.hours_to_full(float(world.soc[b])) * 3600.0 for b in packs]
-        starts = latest_starts(durs, deadlines, int(world.stations.n_chargers[s]))
-        return sorted(zip(starts, packs, strict=True))
+
+    def _deadline_plan(self, world: World, now: datetime, s: int, prof: np.ndarray):
+        plan = plan_station(self.station_state(world, now, s), prof, self.cfg)
+        key = (s, self._local_day(world, now), int(world.local_hour(now)))
+        self.planned_hours.add(key)
+        if plan.mode == "fallback":
+            self.fallback_hours.add(key)
+            if plan.first_scarce_slot == 0:
+                self.fallback_now_hours.add(key)
+        return plan.starts
+
+    def stats(self) -> dict:
+        """Station-hours (planned at least once) that fell into the fallback."""
+        by_station: dict[int, int] = {}
+        for s, _, _ in self.fallback_hours:
+            by_station[s] = by_station.get(s, 0) + 1
+        return {
+            "planned_station_hours": len(self.planned_hours),
+            "fallback_station_hours": len(self.fallback_hours),
+            "fallback_station_hours_bound_now": len(self.fallback_now_hours),
+            "fallback_by_station": dict(sorted(by_station.items())),
+            "fallback_by_local_hour": [
+                sum(1 for k in self.fallback_hours if k[2] == h) for h in range(24)
+            ],
+        }
 
     # ---------------------------------------------------------------- policy
 

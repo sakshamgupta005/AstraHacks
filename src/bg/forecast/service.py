@@ -10,7 +10,14 @@ from typing import Any
 import numpy as np
 
 from bg.common.config import load_params, load_sim_config
-from bg.forecast.model import ForecastParams, combine, habit_expected, habit_rate, live_expected
+from bg.forecast.model import (
+    ForecastParams,
+    combine,
+    habit_expected,
+    habit_rate,
+    hourly_profile,
+    live_expected,
+)
 
 LIVE_WINDOW_MIN = 15
 
@@ -132,7 +139,15 @@ async def fleet_forecast(pg, horizon_h: float | None = None, at_local_h: float |
         p50, p90 = combine(live, habit_near, habit - habit_near, fp)
     else:  # habit only
         p50, p90 = combine(np.zeros(n), habit_near / max(fp.b_habit, 1e-9), habit - habit_near, fp)
+    # Hourly P50 profile for the planner, built as FleetForecaster.hourly does: habit per
+    # hour, the first hour habit + live.
+    lookahead = int(params("scheduler.lookahead_h"))
+    hourly = hourly_profile(rate, h0, lookahead, open_h, close_h)
+    if at_local_h is None:
+        h1 = habit_expected(rate, h0, 1.0, open_h, close_h)
+        hourly[:, 0] = np.maximum(fp.b_live * live + fp.b_habit * h1, 0.0) if near_h >= 1.0 else h1
     return {
+        "hourly": hourly,
         "p50": p50,
         "p90": p90,
         "habit": habit,

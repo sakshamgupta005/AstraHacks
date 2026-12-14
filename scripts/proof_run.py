@@ -327,6 +327,7 @@ def main() -> None:
         "stranded": world.counters.stranded,
         "blocked_by_closure": world.counters.blocked_by_closure,
         "after_hours_24h_swaps": world.counters.after_hours_24h_swaps,
+        "policy_stats": policy.stats() if hasattr(policy, "stats") else {},
         "partial_by_local_hour": partial_by_hour.astype(int).tolist(),
         "swaps_by_local_hour": swaps_by_hour.astype(int).tolist(),
         "truth_total": round(float(truth.sum()), 3),

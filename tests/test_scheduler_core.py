@@ -1,0 +1,81 @@
+"""One planner: the API's per-pack plan and the simulator's plan are the same code."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import numpy as np
+
+from bg.scheduler.actions import station_actions
+from bg.scheduler.core import SchedulerConfig, StationState, plan_station
+from bg.sim.policies.scheduler import OvernightScheduler
+from bg.sim.world import World
+
+from .conftest import START
+
+
+def _packs(world: World, s: int) -> list[dict]:
+    inv = world.inventory
+    rows = [(b, "ON_SHELF") for b in inv.ready[s]]
+    rows += [(b, "CHARGING") for b in inv.charging[s]]
+    rows += [(b, "ON_SHELF") for b in inv.waiting[s]]
+    return [{"battery_id": int(b), "soc_pct": float(world.soc[b]), "state": st} for b, st in rows]
+
+
+def test_api_plan_equals_sim_plan(sim_cfg, params):
+    pol = OvernightScheduler(params)
+    world = World(sim_cfg, params, pol, START, n_batteries=2000, seed=7)
+    for _ in range(240):  # 2 h: returns waiting, packs charging
+        world.step(30.0)
+    pol._setup(world)
+    rng = np.random.default_rng(1)
+    cfg = SchedulerConfig.from_params(params)
+    full = float(params("charging.full_soc_pct"))
+    compared = 0
+    for s in range(world.stations.n):
+        if not world.inventory.waiting[s]:
+            continue
+        prof = rng.uniform(0, 12, 12)  # any demand profile: both paths get the same one
+        sim = pol._deadline_plan(world, world.now, s, prof)
+        _, rows = station_actions(
+            _packs(world, s), prof, int(world.stations.n_chargers[s]), world.now, cfg, full
+        )
+        api = plan_station(
+            StationState(
+                world.now.timestamp(),
+                int(world.stations.n_chargers[s]),
+                len(world.inventory.ready[s]),
+                [float(world.soc[b]) for b in world.inventory.charging[s]],
+                [(b, float(world.soc[b])) for b in world.inventory.waiting[s]],
+            ),
+            prof,
+            cfg,
+        )
+        assert sim == api.starts
+        plugged = {r["battery_id"] for r in rows if r["action"] == "PLUG_IN"}
+        assert plugged == {int(b) for _, b in sim}
+        compared += 1
+    assert compared >= 3
+
+
+def _cfg(params) -> SchedulerConfig:
+    return SchedulerConfig.from_params(params)
+
+
+def test_jit_starts_late_and_holds_surplus(params):
+    cfg = _cfg(params)
+    now = datetime(2026, 5, 3, 17, 30, tzinfo=UTC).timestamp()
+    prof = np.r_[np.zeros(9), [3.0, 3.0, 3.0]]  # closed for 9 h, then demand
+    st = StationState(now, 10, 3, [], [(f"W{i}", 20.0 + i) for i in range(30)])
+    p = plan_station(st, prof, cfg)
+    assert p.mode == "jit"
+    assert 0 < len(p.starts) < 30  # the rest is held at its returned SoC
+    assert min(t for t, _ in p.starts) > now  # nothing has to start yet
+
+
+def test_scarcity_falls_back_to_charge_everything(params):
+    cfg = _cfg(params)
+    now = 1_800_000_000.0
+    st = StationState(now, 2, 0, [], [(f"W{i}", 20.0) for i in range(5)])
+    p = plan_station(st, np.full(12, 10.0), cfg)  # 120 swaps vs 5 packs
+    assert p.mode == "fallback" and len(p.starts) == 5 and p.scarce

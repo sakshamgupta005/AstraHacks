@@ -1,0 +1,148 @@
+"""The one station planner (ADR 006). The simulator's scheduler and the API's
+`/stations/{id}/plan` both call `plan_station`; there is no other planning code.
+
+Inputs are plain numbers (station state + an hourly P50 demand profile), so the same
+function runs on the simulator's arrays and on live state read from Redis.
+
+- Slot k (hour k from now) needs ceil(P90 of cumulative demand through k) + spare packs
+  full by its start (minus the JIT margin). Full packs count from now, charging packs from
+  their ETA, waiting packs fill the rest, filled backwards on the station's chargers.
+- Scarcity (fallback): if the P90 need by some slot exceeds the whole stock plus the returns
+  it can recharge by then, or the packs that must be charged exceed `charger_saturation`
+  of what the chargers can turn round, every waiting pack starts now, as the baseline would.
+"""
+
+from __future__ import annotations
+
+import heapq
+from collections.abc import Hashable
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from bg.common.config import Params
+from bg.sim import battery_physics as phys
+
+Z90 = 1.2816
+
+
+def hours_to_full_table(params: Params, c_rate: float, target: float) -> np.ndarray:
+    """Hours to charge from SoC g (0.1 % grid, 1001 points) to `target` at `c_rate`."""
+    eff = float(params("charging.efficiency"))
+    t_start = float(params("charging.taper_start_soc"))
+    t_min = float(params("charging.taper_min_fraction"))
+    grid = np.linspace(0.0, 100.0, 1001)
+    rate = c_rate * 100.0 * eff * phys.taper_fraction(grid, t_start, t_min)  # %/h
+    step_h = np.where(grid < target, (grid[1] - grid[0]) / rate, 0.0)
+    return np.cumsum(step_h[::-1])[::-1]
+
+
+def latest_starts(durs_s: list[float], deadlines: list[float], n_chargers: int) -> list[float]:
+    """Latest start (epoch s) for each pack so it is full by its deadline, packs sharing
+    `n_chargers` chargers. Filled backwards from the latest deadline."""
+    order = sorted(range(len(durs_s)), key=lambda j: -deadlines[j])
+    heap = [-float("inf")] * max(n_chargers, 1)  # max-heap: time each charger is free until
+    heapq.heapify(heap)
+    out = [0.0] * len(durs_s)
+    for j in order:
+        free = -heapq.heappop(heap)
+        start = min(deadlines[j], free) - durs_s[j]
+        heapq.heappush(heap, -start)
+        out[j] = start
+    return out
+
+
+@dataclass(frozen=True)
+class SchedulerConfig:
+    spare: int
+    margin_h: float
+    saturation: float
+    typical_return_soc: float
+    phi: float
+    phi0: float
+    hours_from: np.ndarray = field(repr=False)
+
+    @classmethod
+    def from_params(cls, params: Params) -> SchedulerConfig:
+        c_rate = float(params("charging.default_c_rate"))
+        target = float(params("charging.baseline_target_soc_pct"))
+        return cls(
+            spare=int(params("scheduler.spare_packs")),
+            margin_h=float(params("scheduler.jit_margin_min")) / 60.0,
+            saturation=float(params("scheduler.charger_saturation")),
+            typical_return_soc=float(params("drivers.swap_threshold_soc_mean")),
+            phi=float(params("forecast.dispersion_phi")),
+            phi0=float(params("forecast.dispersion_phi0")),
+            hours_from=hours_to_full_table(params, c_rate, target),
+        )
+
+    def hours_to_full(self, soc: float) -> float:
+        return float(self.hours_from[int(np.clip(round(soc * 10), 0, 1000))])
+
+
+@dataclass(frozen=True)
+class StationState:
+    now_ts: float  # epoch s
+    n_chargers: int
+    n_ready: int
+    charging_socs: list[float]
+    waiting: list[tuple[Hashable, float]]  # (pack key, SoC) the plan may schedule
+    n_other: int = 0  # packs on the shelf the plan does not control (count toward stock)
+
+
+@dataclass
+class StationPlan:
+    mode: str  # "jit" | "fallback" | "idle"
+    starts: list[tuple[float, Hashable]]  # (start epoch s, pack key), sorted
+    need: np.ndarray  # packs needed full by each slot (P90 + spare)
+    supply: np.ndarray  # full + charging packs ready by each slot
+    scarce: bool  # stock- or charger-bound in the lookahead
+    reason: str
+    first_scarce_slot: int = -1  # first hour (0 = now) that is stock- or charger-bound
+
+
+def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> StationPlan:
+    """Start times for the waiting packs of one station. `prof`: expected swaps (P50) in
+    each one-hour slot from now (zero while closed)."""
+    prof = np.asarray(prof, dtype=float)
+    cum = np.cumsum(prof)
+    need = np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
+    t0 = st.now_ts - cfg.margin_h * 3600.0
+    slot_t = t0 + 3600.0 * np.arange(need.size)
+    eta = np.array([st.now_ts + cfg.hours_to_full(s) * 3600.0 for s in st.charging_socs])
+    supply = st.n_ready + np.array([(eta <= t).sum() for t in slot_t])
+    from_waiting = np.maximum.accumulate(np.maximum(need - supply, 0)).astype(int)
+    waiting = sorted(st.waiting, key=lambda kv: -kv[1])
+    stock = st.n_ready + len(st.charging_socs) + len(st.waiting) + st.n_other
+    # Returns from swaps at least one charge time before slot k can be full again by k.
+    lag = int(np.ceil(cfg.hours_to_full(cfg.typical_return_soc)))
+    recharged = np.r_[np.zeros(lag), cum[:-lag]] if lag else cum
+    short = np.nonzero(need - recharged >= stock)[0]
+    # Charger-bound: packs that must be charged by slot k vs what the chargers turn round.
+    t_c = max(cfg.hours_to_full(cfg.typical_return_soc), 1e-6)
+    hours = np.maximum(np.arange(need.size) - cfg.margin_h, 0.0)
+    bound = np.nonzero(
+        np.maximum(need - supply, 0) >= cfg.saturation * st.n_chargers * hours / t_c + 1
+    )[0]
+    scarce = bool(short.size or bound.size)
+    first = int(min(np.r_[short, bound])) if scarce else -1
+    if scarce and waiting:
+        why = "stock-bound" if short.size else "charger-bound"
+        return StationPlan(
+            "fallback",
+            [(t0, k) for k, _ in waiting],
+            need,
+            supply,
+            True,
+            f"{why} in {first} h: charge every pack now",
+            first,
+        )
+    n = min(len(waiting), int(from_waiting[-1]))
+    if n == 0:
+        return StationPlan("idle", [], need, supply, scarce, "forecast need covered", first)
+    deadlines = [float(slot_t[np.searchsorted(from_waiting, j)]) for j in range(1, n + 1)]
+    packs = waiting[:n]
+    durs = [cfg.hours_to_full(s) * 3600.0 for _, s in packs]
+    starts = latest_starts(durs, deadlines, st.n_chargers)
+    out = sorted(zip(starts, (k for k, _ in packs), strict=True))
+    return StationPlan("jit", out, need, supply, scarce, "just in time for forecast need", first)

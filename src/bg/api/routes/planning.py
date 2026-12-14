@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from bg.common.config import load_params
-from bg.forecast.plan import plan_station
 from bg.forecast.service import fleet_forecast
+from bg.scheduler.actions import station_actions
+from bg.scheduler.core import SchedulerConfig
 
 router = APIRouter(tags=["planning"])
 
@@ -52,47 +52,58 @@ async def station_forecast(
     }
 
 
-@router.get("/stations/{station_id}/plan")
-async def station_plan(station_id: str, request: Request) -> dict[str, Any]:
-    params = load_params()
-    pg = request.app.state.pg
-    f = await fleet_forecast(pg)
-    i = _station(f, station_id)
-    spare = int(params("scheduler.spare_packs"))
-    open_h, close_h = float(f["open_h"][i]), float(f["close_h"][i])
-    at_open = await fleet_forecast(pg, at_local_h=open_h)
-    need = int(np.ceil(f["p90"][i])) + spare
-    need_open = int(np.ceil(at_open["p90"][i])) + spare
-    r = request.app.state.redis
+async def shelf_packs(r, station_id: str) -> list[dict]:
     members = await r.zrevrange(f"station:{station_id}:shelf", 0, -1, withscores=True)
     pipe = r.pipeline(transaction=False)
     for b, _ in members:
         pipe.hget(f"battery:{b}", "state")
     states = await pipe.execute() if members else []
-    packs = [
+    return [
         {"battery_id": b, "soc_pct": float(soc), "state": s or "ON_SHELF"}
         for (b, soc), s in zip(members, states, strict=True)
     ]
+
+
+async def build_station_plan(request: Request, station_id: str) -> dict[str, Any]:
+    """The simulator's planner (bg.scheduler.core.plan_station) on live shelf state."""
+    params = load_params()
+    f = await fleet_forecast(request.app.state.pg)
+    i = _station(f, station_id)
     now = f["now"]
     if now is None:
         raise HTTPException(409, "no swaps in the database yet: nothing to plan from")
+    packs = await shelf_packs(request.app.state.redis, station_id)
     st = f["stations"][i]
-    actions = plan_station(
-        packs, need, need_open, int(st["n_chargers"]), now, f["local_h"], open_h, close_h, params
+    cfg = SchedulerConfig.from_params(params)
+    plan, actions = station_actions(
+        packs,
+        f["hourly"][i],
+        int(st["n_chargers"]),
+        now,
+        cfg,
+        float(params("charging.full_soc_pct")),
     )
     summary: dict[str, int] = {}
     for a in actions:
         summary[a["action"]] = summary.get(a["action"], 0) + 1
+    open_h, close_h = float(f["open_h"][i]), float(f["close_h"][i])
     return {
         "station_id": station_id,
         "at": now.isoformat(),
-        "open": open_h <= f["local_h"] < close_h,
+        "open": bool(open_h <= f["local_h"] < close_h),
         "hours_local": [open_h, close_h],
-        "need_next_hours": need,
-        "need_at_opening": need_open,
+        "mode": plan.mode,
+        "reason": plan.reason,
+        "need_by_hour": plan.need.astype(int).tolist(),
+        "supply_by_hour": plan.supply.astype(int).tolist(),
         "summary": summary,
         "packs": actions,
     }
+
+
+@router.get("/stations/{station_id}/plan")
+async def station_plan(station_id: str, request: Request) -> dict[str, Any]:
+    return await build_station_plan(request, station_id)
 
 
 @router.get("/experiments/latest")
