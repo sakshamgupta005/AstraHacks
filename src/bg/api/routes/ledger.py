@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from bg.common.config import load_params
 from bg.ledger.attribution import FIXES, REASONS
-from bg.ledger.scores import ScoreParams, score_drivers, score_shops
+from bg.ledger.scores import ScoreParams, score_drivers, score_shops, zone_reference_median
 
 router = APIRouter(tags=["ledger"])
 _SP: ScoreParams | None = None
@@ -257,10 +257,10 @@ async def driver_score(
 # ---------------------------------------------------------------------------- stations
 
 
-async def _station_table(request: Request, days: int) -> dict[str, Any]:
-    pg = request.app.state.pg
-    start, end = await _period(request, days)
-    stations = await pg.fetch("SELECT station_id, zone FROM stations")
+async def _shop_rows(pg, stations, start: datetime, end: datetime):
+    """Reasons (stations x REASONS) and swap counts over [start, end)."""
+    idx = {r["station_id"]: i for i, r in enumerate(stations)}
+    n = len(stations)
     led = await pg.fetch(
         "SELECT station_id, owner_type, reason_code, sum(avoidable_pct) AS a "
         "FROM ledger_daily_station WHERE day >= $1 AND day < $2 AND owner_type <> 'environment' "
@@ -273,11 +273,6 @@ async def _station_table(request: Request, days: int) -> dict[str, Any]:
         start,
         end,
     )
-    ids = [s["station_id"] for s in stations]
-    idx = {s: i for i, s in enumerate(ids)}
-    zones = sorted({s["zone"] for s in stations})
-    zone = np.array([zones.index(s["zone"]) for s in stations])
-    n = len(ids)
     reasons = np.zeros((n, len(REASONS)))
     for row in led:
         i = idx.get(row["station_id"])
@@ -288,8 +283,41 @@ async def _station_table(request: Request, days: int) -> dict[str, Any]:
         if row["station_id"] in idx:
             sw[idx[row["station_id"]]] = row["n"]
     shop = reasons[:, [REASONS.index("HOT_CHARGE"), REASONS.index("HOT_SHELF")]].sum(1)
+    return reasons, sw, shop
+
+
+async def _care_reference(pg, stations, zone, end: datetime) -> tuple[dict, dict]:
+    """Frozen per-zone reference median: the first `care_reference_days` of the current
+    calibration period (anchor + k x care_recalibrate_days), or of the data if it starts
+    later. Returns (reference, window)."""
+    s = sp()
+    anchor = datetime.fromisoformat(str(load_params()("scores.care_calibration_anchor")))
+    anchor = anchor.replace(tzinfo=end.tzinfo)
+    k = int((end - anchor) / timedelta(days=s.care_recalibrate_days))
+    p0 = anchor + k * timedelta(days=s.care_recalibrate_days)
+    first = await pg.fetchval("SELECT min(day) FROM ledger_daily_station WHERE day >= $1", p0)
+    r0 = max(p0, first) if first is not None else p0
+    r1 = r0 + timedelta(days=s.care_reference_days)
+    _, sw, shop = await _shop_rows(pg, stations, r0, r1)
+    m = sw > 0
+    ref = zone_reference_median(shop[m] / sw[m], zone[m]) if m.any() else {}
+    return ref, {"start": r0, "end": r1}
+
+
+async def _station_table(request: Request, days: int) -> dict[str, Any]:
+    pg = request.app.state.pg
+    start, end = await _period(request, days)
+    stations = await pg.fetch("SELECT station_id, zone FROM stations")
+    ids = [s["station_id"] for s in stations]
+    zones = sorted({s["zone"] for s in stations})
+    zone = np.array([zones.index(s["zone"]) for s in stations])
+    n = len(ids)
+    reasons, sw, shop = await _shop_rows(pg, stations, start, end)
+    ref, ref_window = await _care_reference(pg, stations, zone, end)
     active = sw > 0
-    ss = score_shops(shop[active], sw[active], zone[active], np.zeros(int(active.sum())), sp())
+    ss = score_shops(
+        shop[active], sw[active], zone[active], np.zeros(int(active.sum())), sp(), reference=ref
+    )
     care = np.full(n, np.nan)
     bonus = np.zeros(n)
     ratio = np.full(n, np.nan)
@@ -305,6 +333,7 @@ async def _station_table(request: Request, days: int) -> dict[str, Any]:
         "care": care,
         "bonus": bonus,
         "ratio": ratio,
+        "care_reference_window": ref_window,
     }
 
 
@@ -335,8 +364,15 @@ async def station_score(
     out = _card(t, i)
     out["period"] = {"start": t["start"], "end": t["end"], "days": days}
     out["referee"] = {
-        "ratio_to_zone_median": None if np.isnan(t["ratio"][i]) else round(float(t["ratio"][i]), 3),
-        "care_formula": "care = clip(1 - shop-caused avoidable wear per swap / zone median, 0, 1)",
+        "ratio_to_reference_median": (
+            None if np.isnan(t["ratio"][i]) else round(float(t["ratio"][i]), 3)
+        ),
+        "care_formula": (
+            "care = clip(1 - 0.5 x shop-caused avoidable wear per swap / zone reference "
+            "median, 0, 1); the reference median is frozen from a baseline period and "
+            "recalibrated quarterly"
+        ),
+        "reference_window": t["care_reference_window"],
     }
     out["by_reason_pct"] = {rc: float(t["reasons"][i, k]) for k, rc in enumerate(REASONS)}
     return out

@@ -81,3 +81,23 @@ needs, backwards from opening.
 **Caveats:** the demand forecast is "same hours yesterday". There is no live SoC/location
 forecast yet. The pack price (₹45,000) is a placeholder. All of this is the model, not
 field data.
+
+## 5. Driver coins are NOT a battery-savings lever
+
+In the Schimpe model, drivers cause **~0.4 % of all pack wear** (seed 1042: 0.38 %, OVERLOAD
+only; depth of discharge is not an ageing driver). Even perfect driving could save at
+most that. At 0.02 coins/km, coins cost **6.6×** all driver-caused wear (₹2.14 lakh vs ₹0.33
+lakh over 14 days for 20k packs).
+
+**Never pitch coins as saving batteries.** Driver attribution and the fair referee stay
+as analytics (who overloads, who is unfairly judged).
+
+Coins get a new purpose on Day 4: a **loyalty loop**, like a UPI app's reward coins.
+Coins are spent as discounts at partner shops (shop-funded, so they cost Battery Smart
+almost nothing). They are earned for behaviour that helps the *scheduler*:
+- telling the app "I'll swap at station X in ~30 min" (an intent signal that improves the
+  forecast; the forecast already accepts `driver_intent`, see `bg/forecast`);
+- swapping off-peak (flattens demand);
+- gentle driving (a small badge, not a savings claim).
+
+The existing coin code stays until Day 4 replaces it.

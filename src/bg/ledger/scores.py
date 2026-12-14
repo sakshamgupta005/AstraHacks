@@ -11,7 +11,10 @@ Drivers (one row per driver-week):
 Shops (one row per station-week):
   x           = shop-caused avoidable wear per swap
   peer group  = zone x week (same weather)
-  care        = clip(1 - x / peer median, 0, 1)
+  care        = clip(1 - slope x / reference median, 0, 1), slope 0.5: the median shop
+                scores 0.5. The reference median (per zone) is FROZEN from a baseline period and
+                recalibrated every `care_recalibrate_days`, so a shop's score doesn't move
+                just because its neighbours got better or worse this week.
   bonus       = swaps x care x rate
 """
 
@@ -34,6 +37,9 @@ class ScoreParams:
     soh_band: float
     pack_cost: float
     fade_budget: float
+    care_slope: float = 0.5
+    care_reference_days: float = 7.0
+    care_recalibrate_days: float = 91.0
 
     @classmethod
     def from_params(cls, p: Params) -> ScoreParams:
@@ -46,6 +52,9 @@ class ScoreParams:
             soh_band=p("scores.soh_band_pct"),
             pack_cost=p("ledger.money.pack_cost_rupees"),
             fade_budget=100.0 - p("ledger.money.eol_soh_pct"),
+            care_slope=p("scores.care_slope"),
+            care_reference_days=p("scores.care_reference_days"),
+            care_recalibrate_days=p("scores.care_recalibrate_days"),
         )
 
     def rupees(self, fade_pct):
@@ -142,13 +151,32 @@ class ShopScores:
     bonus_rupees: np.ndarray
 
 
-def score_shops(shop_avoidable, swaps, zone, week, sp: ScoreParams) -> ShopScores:
+def zone_reference_median(per_swap, zone) -> dict[int, float]:
+    """Per-zone median of shop-caused avoidable wear per swap (floored like peer_ratio)."""
+    per_swap, zone = np.asarray(per_swap, dtype=float), np.asarray(zone)
+    out = {}
+    for z in np.unique(zone):
+        v = per_swap[zone == z]
+        out[int(z)] = max(float(np.median(v)), 0.1 * float(v.mean()), 1e-12)
+    return out
+
+
+def score_shops(
+    shop_avoidable, swaps, zone, week, sp: ScoreParams, reference: dict[int, float] | None = None
+) -> ShopScores:
+    """`reference`: frozen per-zone median from the baseline period. If None, it is taken
+    from the rows of the earliest week (the run's baseline period)."""
     swaps = np.asarray(swaps, dtype=float)
     per_swap = np.asarray(shop_avoidable, dtype=float) / np.maximum(swaps, 1.0)
-    key = np.asarray(zone, dtype=np.int64) * 1000 + np.asarray(week, dtype=np.int64)
-    gid = peer_groups([key], 1)
-    ratio, med = peer_ratio(per_swap, gid)
-    care = np.clip(1.0 - ratio, 0.0, 1.0)
+    zone = np.asarray(zone, dtype=np.int64)
+    week = np.asarray(week, dtype=np.int64)
+    if reference is None:
+        base = week == week.min()
+        reference = zone_reference_median(per_swap[base], zone[base])
+    fallback = zone_reference_median(per_swap, zone)
+    med = np.array([reference.get(int(z), fallback[int(z)]) for z in zone])
+    ratio = per_swap / med
+    care = np.clip(1.0 - sp.care_slope * ratio, 0.0, 1.0)
     return ShopScores(
         per_swap=per_swap,
         ratio=ratio,

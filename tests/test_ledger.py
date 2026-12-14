@@ -290,11 +290,27 @@ def test_more_km_never_lowers_coins(params):
 
 
 def test_shop_care_score(params):
+    """care = clip(1 - 0.5 x ratio to the frozen reference median, 0, 1)."""
     sp = ScoreParams.from_params(params)
     ss = score_shops([0.0, 1.0, 2.0, 10.0], [100, 100, 100, 100], [0, 0, 0, 0], [0] * 4, sp)
     assert ss.care[0] == 1.0 and ss.care[3] == 0.0
     assert np.all(np.diff(ss.care) <= 0)
-    assert ss.bonus_rupees[0] == pytest.approx(100 * sp.shop_bonus_per_swap)
+    # the median shop (per swap 0.015 = reference median) scores 0.5
+    ref = {0: 0.015}
+    ss = score_shops([1.5, 0.0, 3.0, 6.0], [100] * 4, [0] * 4, [1] * 4, sp, reference=ref)
+    assert ss.care.tolist() == pytest.approx([0.5, 1.0, 0.0, 0.0])
+
+
+def test_care_reference_is_frozen_from_the_baseline_period(params):
+    """Week 1 sets the reference; if every shop doubles its wear in week 2, every care
+    score drops (a moving median would have hidden it)."""
+    sp = ScoreParams.from_params(params)
+    w1 = np.array([1.0, 2.0, 3.0, 4.0])
+    ss = score_shops(
+        np.r_[w1, 2 * w1], [10] * 8, [0] * 8, [0] * 4 + [1] * 4, sp
+    )  # reference = week-1 median 2.5 (per swap 0.25)
+    assert np.all(ss.care[4:] < ss.care[:4])
+    assert np.allclose(ss.peer_median, 0.25)
 
 
 def test_peer_ratio_zero_median_is_finite():

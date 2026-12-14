@@ -525,6 +525,22 @@ scores:
     value: 0.5
     unit: INR/swap at care 1.0
     source: "assumption: small per-swap bonus scaled by care score"
+  care_slope:
+    value: 0.5
+    unit: "-"
+    source: "assumption (product decision, Day 3): care = clip(1 - 0.5 x ratio to the reference median, 0, 1); the median shop scores 0.5"
+  care_reference_days:
+    value: 7
+    unit: days
+    source: "assumption (product decision, Day 3): the reference median is frozen from the first this-many days of each calibration period"
+  care_recalibrate_days:
+    value: 91
+    unit: days
+    source: "assumption (product decision, Day 3): recalibrate the reference median quarterly"
+  care_calibration_anchor:
+    value: "2026-01-01"
+    unit: date (UTC)
+    source: "assumption: calibration periods start at this date + k x care_recalibrate_days"
   min_peer_group:
     value: 20
     unit: members
