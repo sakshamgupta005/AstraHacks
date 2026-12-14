@@ -138,7 +138,10 @@ async def test_end_to_end_10k_messages():
         assert shelf == N_BATTERIES // 2
         print(f"\n10k e2e: {elapsed:.1f}s, batches={consumer.stats.batches_total}")
     finally:
-        await pool.execute("DELETE FROM telemetry WHERE battery_id LIKE $1", prefix + "%")
+        async with pool.acquire() as c:
+            # The LIKE scans every chunk; older ones are compressed by now (test-only lift).
+            await c.execute("SET timescaledb.max_tuples_decompressed_per_dml_transaction = 0")
+            await c.execute("DELETE FROM telemetry WHERE battery_id LIKE $1", prefix + "%")
         keys = [k async for k in redis.scan_iter(match=f"*{prefix}*")]
         keys += [k async for k in redis.scan_iter(match=f"ingest:stats:it-{run}:*")]
         if keys:

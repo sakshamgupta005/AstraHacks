@@ -23,8 +23,12 @@ Smart's public figures: ~270k batteries : ~100k drivers : ~1,600 stations).
     also split by bucket (road / charger / shelf) so Day 2 can score the ledger.
   - `stations.py`, `drivers.py` — generate static entities and hold per-station inventory.
   - `world.py` — owns the arrays and advances time.
-  - `policies/` — the station charging policy interface plus the `baseline` policy
-    ("how shops work today"). Day 3's scheduler implements the same interface.
+  - `policies/` — the station charging policy interface, the `baseline` policy ("how
+    shops work today") and the `scheduler` (just-in-time charging from yesterday's demand
+    per station and hour; overnight it charges backwards from opening).
+  - Stations are open 08:00–22:00 (`stations.open_hour_local` / `close_hour_local`).
+    Closed means no swaps. Baseline staff plug packs in only while open; a session that
+    is running at closing finishes unattended.
   - `runner.py` — CLI that runs the world in `realtime` or `fast-forward` mode and publishes
     to Redpanda.
 - **Determinism.** One seed (`config/sim.yaml`) drives a single `numpy.random.Generator`.
@@ -59,15 +63,21 @@ All constants are in `config/params.yaml`.
 
 ### 1.3 Ageing truth
 
-Capacity loss (percentage points of SoH) has two parts:
+The full model of **Schimpe et al. 2018** (J. Electrochem. Soc. 165 A181; LFP/graphite
+3 Ah cells; parameters in `params.yaml`, each with its table/equation number). Capacity
+loss is a fraction of capacity, reported ×100 as SoH points. Eq. 23 is integrated in the
+rate-based form of Eq. 24, per cell (pack current and Ah ÷ `pack.cells_parallel`, ADR 005):
 
-- **Calendar:** `Q_cal = k(T, SoC)·√t`, with
-  `k = k_ref · exp(−Ea/R · (1/T − 1/T_ref)) · f(SoC)`. Because k changes over time we
-  integrate with the standard *equivalent-time* trick: `t_eq = (Q/k)²`,
-  `ΔQ = k·(√(t_eq + dt) − √t_eq)`.
-- **Cycle:** `ΔQ_cyc = k_cyc · ΔFEC · f_DoD(SoC) · f_C(|C-rate|) · f_T(T)`, where ΔFEC is the
-  full-equivalent cycles of charge throughput in the step. f_DoD grows when the pack is
-  worked below a low-SoC threshold (deep drains), f_C grows above a reference C-rate.
+- **Calendar** `ΔQ = k_Cal(T,SoC) · (√(τ+dt) − √τ)`, τ = pack age in hours, with
+  `k_Cal = k_ref · e^{−Ea/R (1/T − 1/T_ref)} · [e^{αF/(R T_ref)(Ua,ref − Ua(SoC))} + k0]`
+  (Eq. 9). Ua is the graphite anode potential (Eq. A1) at x_a linear in SoC (Eq. A2).
+  At equal temperature, 100 % SoC ages 2.3–3.3× faster than a 20–30 % returned SoC.
+- **Cycle, high temperature** `k_HT(T) · Δ√φ_Tot`, φ_Tot = |Ah| throughput (Eq. 15).
+- **Cycle, low temperature** `k_LT(T, I_Ch) · Δ√φ_Ch`, charge Ah only; grows when colder
+  and with charge current (Eqs. 16–18).
+- **Cycle, low temperature at high SoC** `k_LTHS(T, I_Ch, SoC) · Δφ_Ch`, only above 82 %
+  SoC (Eq. 21). Both low-temperature terms are tiny at Delhi temperatures.
+- Depth of discharge is **not** an input: the paper found no correlation with it.
 
 Every increment is also added to a bucket by battery state at that moment: ON_VEHICLE →
 road, CHARGING → charger, ON_SHELF/COOLING → shelf. Snapshots go to `data/truth/*.npz`, never
@@ -152,7 +162,8 @@ The ledger turns telemetry into "who caused which wear", in SoH points, ₹ and 
    ON_SHELF/COOLING → shelf.
 2. **Estimator** (`estimator.py`, ADR-004). Fade comes from observables only: SoC, pack
    temperature, Ah from the SoC change, C-rate, time and pack age. Calendar fade is
-   `k(T,SoC)² dt / (2 k_hist √age)`; cycle fade is `k · FEC · e^{b(T−25)} · f(C) · f(DoD)`.
+   `k(T,SoC) dt / (2 √age)`; cycle fade is `k · FEC · e^{b(T−25)} · f(C) · √(365 d/age)`
+   (a DoD factor exists behind a flag, off).
    It has its own parameters, deliberately different from the simulator's truth.
 3. **Attribution** (`attribution.py`). Each interval is priced twice: as it happened, and
    under a reference behaviour. Avoidable = actual − reference. It is split into reason
@@ -160,7 +171,7 @@ The ledger turns telemetry into "who caused which wear", in SoH points, ₹ and 
 
    | bucket | reference | reasons → owner |
    |---|---|---|
-   | road | same km, SoC ≥ 20 %, rated Wh/km for the segment | DEEP_DISCHARGE, OVERLOAD → driver |
+   | road | same km, rated Wh/km for the segment (SoC ≥ 20 % only if the DoD flag is on) | OVERLOAD (DEEP_DISCHARGE, off) → driver |
    | charger | T ≤ max(35 °C, ambient + 12 °C), C ≤ 0.5 | HOT_CHARGE → shop, FAST_CHARGE → policy |
    | shelf | T ≤ ambient + normal post-charge heat; after 1 h full, wait at 30 % SoC | HOT_SHELF → shop, FULL_DWELL → policy |
 

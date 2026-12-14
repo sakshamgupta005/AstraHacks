@@ -18,10 +18,6 @@ battery:
     value: 51.2
     unit: V
     source: "assumption: 16S LFP (16 x 3.2 V), a common e-rickshaw/2W pack voltage; replace with pack spec"
-  series_cells:
-    value: 16
-    unit: cells
-    source: "assumption: follows from 51.2 V nominal LFP"
   nominal_kwh:
     value: 2.56
     unit: kWh
@@ -186,6 +182,14 @@ drivers:
     source: "physical constant: ~1/111 degree of latitude per km"
 
 stations:
+  open_hour_local:
+    value: 8
+    unit: h (local time)
+    source: "driver reviews on Play Store — verify in app"
+  close_hour_local:
+    value: 22
+    unit: h (local time)
+    source: "driver reviews on Play Store — verify in app"
   shelf_temp_offset_c_mean:
     value: 3.0
     unit: degC
@@ -263,57 +267,129 @@ weather:
     unit: "-"
     source: "assumption: fixes the simulated weather history so the simulator and the weather feed agree"
 
+scheduler:
+  jit_margin_min:
+    value: 30
+    unit: min
+    source: "assumption: overnight charging aims to finish this long before opening, as a buffer"
+  horizon_h:
+    value: 4
+    unit: h
+    source: "assumption: charge only for the swaps expected this far ahead (longer than a full 0.5C charge, ~2.5 h)"
+  buffer_frac:
+    value: 0.5
+    unit: x expected swaps
+    source: "assumption: safety buffer on top of yesterday's swaps in the same hours"
+  min_ready_packs:
+    value: 2
+    unit: packs per station
+    source: "assumption: never hold back below this many full or charging packs"
+
 aging:
+  # Hidden truth for the simulator: the full Schimpe et al. 2018 model (J. Electrochem. Soc.
+  # 165(2) A181-A193, open access CC BY 4.0), fitted on Sony US26650FTC1 LFP/graphite 3 Ah cells.
+  # Values checked against the paper (docs/papers/). All Ah/A terms are PER CELL (ADR 005).
   gas_constant:
     value: 8.314
-    unit: J/(mol K)
-    source: "physical constant: molar gas constant"
+    unit: "J/(mol K)"
+    source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 4 (R_g)"
+  faraday_constant:
+    value: 96485
+    unit: "C/mol"
+    source: "Schimpe et al. 2018 JES 165 A181, Eq. 9 (F)"
+  t_ref_k:
+    value: 298.15
+    unit: "K"
+    source: "Schimpe et al. 2018 JES 165 A181, Table IV (T_Ref)"
+  i_ch_ref_a:
+    value: 3
+    unit: "A per cell"
+    source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 17 (I_Ch,Ref)"
+  c0_ah:
+    value: 3
+    unit: "Ah per cell"
+    source: "Schimpe et al. 2018 JES 165 A181, Eq. 17 (C0, nominal cell capacity)"
   calendar:
-    k_ref_pct_per_sqrt_day:
-      value: 0.13
-      unit: "% SoH / sqrt(day)"
-      source: "UNVERIFIED — from memory: order of magnitude for LFP/graphite at 25 degC, 100 % SoC (~2.5 % in year 1), cf. Naumann et al. 2018, J. Energy Storage 17:153-169; check against the paper's fitted k(T, SoC)"
-    t_ref_c:
-      value: 25
-      unit: degC
-      source: "UNVERIFIED — from memory: reference temperature of the Arrhenius fit in Naumann et al. 2018; check"
+    k_ref_per_sqrt_h:
+      value: 0.0003694
+      unit: "1/sqrt(h), fraction of capacity, 25 degC & SOC 50 %"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 9 (k_Cal,Ref; text value 3.694e-4)"
     ea_j_per_mol:
-      value: 50000
-      unit: J/mol
-      source: "UNVERIFIED — from memory: LFP calendar-ageing activation energies ~30-60 kJ/mol (e.g. Naumann et al. 2018); mid value; check the paper's fitted Ea"
-    soc_factor_at_0:
-      value: 0.4
-      unit: x rate at 100 % SoC
-      source: "UNVERIFIED — from memory: calendar ageing rises with SoC for LFP (Naumann et al. 2018); linear shape and endpoint are our simplification; check the paper's SoC dependence"
-  cycle:
-    k_pct_per_fec:
-      value: 0.005
-      unit: "% SoH / full equivalent cycle"
-      source: "UNVERIFIED — from memory: LFP cells commonly reach ~80 % SoH after ~3,000-5,000 FEC at moderate C-rate, 25 degC (cf. Naumann et al. 2020, J. Power Sources 451:227666); check the paper's fitted cycle model"
-    t_ref_c:
-      value: 25
-      unit: degC
-      source: "UNVERIFIED — from memory: reference temperature (Naumann et al. 2020 test temperature); check"
+      value: 20592
+      unit: "J/mol"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 9 (E_a,Cal; text value 20592, table rounds to 2.06e4)"
+    alpha:
+      value: 0.384
+      unit: "-"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 9 (alpha)"
+    k0:
+      value: 0.142
+      unit: "-"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 9 (k0, constant offset added to the Tafel term)"
+    ua_ref_v:
+      value: 0.123
+      unit: "V"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 9 (U_a,Ref = U_a(SOC 50 %))"
+  anode:
+    x_at_soc0:
+      value: 0.0085
+      unit: "-"
+      source: "Schimpe et al. 2018 JES 165 A181, Table AI / Eq. A2 (x_a at SOC 0 %)"
+    x_at_soc100:
+      value: 0.78
+      unit: "-"
+      source: "Schimpe et al. 2018 JES 165 A181, Table AI / Eq. A2 (x_a at SOC 100 %)"
+  cycle_high_t:
+    k_ref_per_sqrt_ah:
+      value: 0.0001456
+      unit: "1/sqrt(Ah), 25 degC, 1C"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 15 (k_Cyc,HighT,Ref; text value 1.456e-4)"
     ea_j_per_mol:
-      value: 30000
-      unit: J/mol
-      source: "assumption: cycle ageing accelerates with temperature, magnitude assumed"
-    ref_c_rate:
-      value: 0.5
-      unit: 1/h
-      source: "assumption: reference C-rate with no extra stress"
-    c_rate_slope:
-      value: 0.6
-      unit: extra factor per 1/h above ref
-      source: "assumption: higher C-rate accelerates ageing (direction from literature, magnitude assumed)"
-    low_soc_threshold_pct:
-      value: 20
+      value: 32699
+      unit: "J/mol"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 15 (E_a,Cyc,HighT; text value 32699)"
+  cycle_low_t:
+    k_ref_per_sqrt_ah:
+      value: 0.0004009
+      unit: "1/sqrt(Ah), 25 degC, 1C charge"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 18 (k_Cyc,LowT,Ref; text value 4.009e-4)"
+    ea_j_per_mol:
+      value: 55546
+      unit: "J/mol"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 16, 18 (E_a,Cyc,LowT; text value 55546; sign flipped: grows when colder)"
+    beta_h:
+      value: 2.64
+      unit: "h"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 17 (beta_LowT)"
+  cycle_low_t_high_soc:
+    k_ref_per_ah:
+      value: 2.031e-06
+      unit: "1/Ah, 25 degC, 1C charge"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 21 (k_Cyc,LowT,HighSOC,Ref; text value 2.031e-6)"
+    ea_j_per_mol:
+      value: 233000.0
+      unit: "J/mol"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 21 (E_a,Cyc,LowT,HighSOC; sign as in Eq. 21: grows when colder)"
+    beta_h:
+      value: 7.84
+      unit: "h"
+      source: "Schimpe et al. 2018 JES 165 A181, Table IV / Eq. 21 (beta_LowT,HighSOC; text rounds to 7.8)"
+    soc_ref_pct:
+      value: 82
       unit: "%"
-      source: "assumption: working the pack below this SoC is a deep drain"
-    low_soc_extra_factor:
-      value: 1.5
-      unit: extra factor at 0 % SoC
-      source: "assumption: deep-discharge stress, linear from threshold to 0 %"
+      source: "Schimpe et al. 2018 JES 165 A181, Eq. 21 (SOC_Ref, step threshold of the high-SOC term)"
+
+pack:
+  # Cell -> pack scaling (ADR 005): pack current and Ah are divided by cells_parallel
+  # before the cell-level ageing model sees them.
+  cells_parallel:
+    value: 17
+    unit: "cells"
+    source: "assumption — Battery Smart pack design unknown: 17P x 3 Ah ~ the 50 Ah pack"
+  cells_series:
+    value: 16
+    unit: "cells"
+    source: "assumption — Battery Smart pack design unknown: 16S x 3.2 V = 51.2 V LFP"
 
 # ---------------------------------------------------------------------------------------
 # Ledger (Day 2). The estimator has its OWN parameters: it must never read `aging` above
@@ -322,33 +398,33 @@ aging:
 ledger:
   estimator:
     cal_k_pct_per_sqrt_day:
-      value: 0.11
+      value: 0.28
       unit: "% SoH / sqrt(day)"
-      source: "assumption: estimator fit at 25 degC, 100 % SoC; deliberately ~15 % below the simulator's truth (ADR 004)"
+      source: "assumption: estimator fit at 25 degC, 100 % SoC; ~17 % below the truth's 0.339 (Schimpe Eq. 9 at SOC 100 %, x100 x sqrt(24)) (ADR 004)"
     cal_temp_coeff_per_c:
-      value: 0.058
+      value: 0.032
       unit: 1/degC
-      source: "assumption: exponential temperature factor exp(a (T-25)); ~15 % below the truth's Arrhenius slope at 25-40 degC (ADR 004)"
+      source: "assumption: exponential temperature factor exp(a (T-25)); ~19 % above the truth's Arrhenius slope 0.027/degC at 25-35 degC (ADR 004)"
     cal_soc_factor_at_0:
-      value: 0.5
+      value: 0.21
       unit: x rate at 100 % SoC
-      source: "assumption: linear SoC factor; endpoint ~25 % above the truth's (ADR 004)"
+      source: "assumption: linear SoC factor (truth: Tafel/anode-potential curve); endpoint ~21 % above the truth's least-squares linear fit 0.173 over SOC 10-100 % (ADR 004)"
     cyc_k_pct_per_fec:
-      value: 0.006
+      value: 0.002
       unit: "% SoH / full equivalent cycle"
-      source: "assumption: ~20 % above the truth's cycle rate (ADR 004)"
+      source: "assumption: rate at 25 degC, 0.5C, a 365-day-old pack; ~20 % above the truth's 0.00166 (Schimpe Eqs. 15, 18, per-cell, ADR 004/005)"
     cyc_temp_coeff_per_c:
-      value: 0.034
+      value: 0.021
       unit: 1/degC
-      source: "assumption: exponential temperature factor; ~16 % below the truth's Arrhenius slope (ADR 004)"
+      source: "assumption: exponential temperature factor; ~17 % below the truth's effective 0.025/degC at 30-40 degC (ADR 004)"
     cyc_ref_c_rate:
       value: 0.5
       unit: 1/h
       source: "assumption: C-rate with no extra stress"
     cyc_c_rate_slope:
-      value: 0.5
+      value: 0.6
       unit: extra factor per 1/h above ref
-      source: "assumption: ~17 % below the truth's slope (ADR 004)"
+      source: "assumption: ~18 % below the truth's effective 0.73 per 1/h for charge current at 35 degC; the truth has no discharge-rate term, the estimator applies it to both (ADR 004)"
     cyc_low_soc_pct:
       value: 20
       unit: "%"
@@ -356,19 +432,19 @@ ledger:
     cyc_low_soc_extra:
       value: 1.8
       unit: extra factor at 0 % SoC
-      source: "assumption: ~20 % above the truth's deep-discharge factor (ADR 004)"
+      source: "assumption: deep-discharge factor, used only if cyc_dod_enabled (off)"
+    cyc_dod_enabled:
+      value: false
+      unit: flag
+      source: "Schimpe et al. 2018 JES 165 A181, 'Cycle aging model' section: no direct correlation with cycle depth was found, so depth of discharge is not an ageing driver; DEEP_DISCHARGE stays off"
+    cyc_ref_age_days:
+      value: 365
+      unit: days
+      source: "assumption: pack age at which cyc_k_pct_per_fec is quoted; cycle fade per FEC scales with sqrt(ref_age / age)"
     min_age_days:
       value: 1
       unit: days
       source: "assumption: floor for pack age in the sqrt(t) calendar derivative"
-    hist_temp_c:
-      value: 28
-      unit: degC
-      source: "assumption: estimator's guess of a pack's average past temperature (the simulator's own history assumption is hidden from it)"
-    hist_soc_pct:
-      value: 65
-      unit: "%"
-      source: "assumption: estimator's guess of a pack's average past SoC"
     max_gap_s:
       value: 1800
       unit: s

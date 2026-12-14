@@ -6,7 +6,9 @@ Avoidable = actual - reference, split into reason codes by changing one thing at
 so the parts always add up exactly: unavoidable + sum(reasons) = total.
 
 Bucket    Reference behaviour                               Reasons (owner)
-road      same km, SoC never below 20 %, rated Wh/km        DEEP_DISCHARGE, OVERLOAD (driver)
+road      same km, rated Wh/km                              OVERLOAD (driver)
+          (SoC never below 20 %: DEEP_DISCHARGE, only if    DEEP_DISCHARGE (driver)
+          `ledger.estimator.cyc_dod_enabled`; off, so 0)
 charger   pack no hotter than max(cool-down, ambient +      HOT_CHARGE (shop),
           normal self-heating), standard C-rate             FAST_CHARGE (policy)
 shelf     same dwell at plain ambient (no shop heat; a     HOT_SHELF (shop),
@@ -122,9 +124,10 @@ def attribute(iv: Intervals, ep: EstimatorParams, rp: ReferenceParams, cap_ah: f
         f_act = fd(iv.soc0[m], iv.soc1[m])
         f_ref = fd(np.maximum(iv.soc0[m], rp.min_soc), np.maximum(iv.soc1[m], rp.min_soc))
         load = np.maximum(iv.load_ratio[m], 1.0)
-        cyc_act = cycle_fade(ep, t, f_act, ah, c, cap_ah)
-        cyc_shallow = cycle_fade(ep, t, f_ref, ah, c, cap_ah)
-        cyc_ref = cycle_fade(ep, t, f_ref, ah / load, c / load, cap_ah)
+        age = iv.age_days[m]
+        cyc_act = cycle_fade(ep, t, f_act, ah, c, cap_ah, age)
+        cyc_shallow = cycle_fade(ep, t, f_ref, ah, c, cap_ah, age)
+        cyc_ref = cycle_fade(ep, t, f_ref, ah / load, c / load, cap_ah, age)
         c_all = cal(iv.temp_c, s_mid)[m]
         parts[m, R_DEEP] = cyc_act - cyc_shallow
         parts[m, R_OVER] = cyc_shallow - cyc_ref
@@ -142,7 +145,7 @@ def attribute(iv: Intervals, ep: EstimatorParams, rp: ReferenceParams, cap_ah: f
         d = dt_days[m]
 
         def w(tt, cc):
-            return calendar_fade(ep, tt, s, d, age) + cycle_fade(ep, tt, f, ah, cc, cap_ah)
+            return calendar_fade(ep, tt, s, d, age) + cycle_fade(ep, tt, f, ah, cc, cap_ah, age)
 
         w_act, w_cref, w_ref = w(t, c), w(t, c_ref), w(t_ref, c_ref)
         parts[m, R_FAST] = w_act - w_cref

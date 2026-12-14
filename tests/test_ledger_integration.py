@@ -38,8 +38,11 @@ async def test_sim_ledger_api_end_to_end():
     cfg, params = load_sim_config(), load_params()
     run = uuid.uuid4().hex[:6].upper()
     pre = f"T{run}"
-    start = (datetime.now(UTC) - timedelta(hours=HOURS + 2)).replace(
-        minute=0, second=0, microsecond=0
+    # Yesterday 07:30-13:30 IST (hour-aligned like the worker windows): stations open at
+    # 08:00, so swaps happen whatever time the test runs
+    # (recent enough to stay in uncompressed chunks).
+    start = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=2, minute=0, second=0, microsecond=0
     )
     bad = dict(cfg["bad_actors"], enabled=True)
     w = World(cfg, params, BaselinePolicy(params), start, N_BATTERIES, 11, bad)
@@ -96,8 +99,10 @@ async def test_sim_ledger_api_end_to_end():
         cap = 2.56 * 1000 / 51.2
         expect = 0.0
         by_ts: dict[str, list] = {}
-        for t in tel:
-            by_ts.setdefault(t["ts"], []).append(t)
+        end_iso = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        for t in tel:  # the worker's windows are half-open: [start, end)
+            if t["ts"] < end_iso:
+                by_ts.setdefault(t["ts"], []).append(t)
         for ts in sorted(by_ts):
             expect += eng.process(**telemetry_columns(eng, by_ts[ts]), cap_ah=cap).total.sum()
         assert total == pytest.approx(expect, rel=2e-3)  # DB stores SoC/temp as float32
@@ -160,6 +165,8 @@ async def test_sim_ledger_api_end_to_end():
     finally:
         async with pool.acquire() as c:
             like = pre + "%"
+            # LIKE scans every chunk; older ones are compressed by now (test-only lift)
+            await c.execute("SET timescaledb.max_tuples_decompressed_per_dml_transaction = 0")
             await c.execute("DELETE FROM wear_ledger WHERE battery_id LIKE $1", like)
             await c.execute("DELETE FROM ledger_watermark WHERE ns = $1", ns)
             await c.execute("DELETE FROM telemetry WHERE battery_id LIKE $1", like)

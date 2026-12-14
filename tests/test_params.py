@@ -9,6 +9,8 @@ ALLOWED_PREFIXES = (
     "physical constant",
     "field-measured",
     "UNVERIFIED",
+    "Schimpe et al. 2018",
+    "driver reviews",
 )
 
 
@@ -46,9 +48,11 @@ def test_weather_has_twelve_months(params):
     )
 
 
-def test_paper_citations_are_not_dressed_as_verified(params):
-    """A value citing a paper we haven't checked must say UNVERIFIED, never 'lab paper:'."""
+def test_ageing_truth_is_sourced_from_the_verified_paper(params):
+    """Day 3: the truth model is Schimpe et al. 2018 (checked against the PDF); the
+    unverified from-memory Naumann citations are gone."""
     for path, leaf in params.leaves():
         src = str(leaf["source"])
-        if "Naumann" in src:
-            assert src.startswith("UNVERIFIED"), f"{path} cites a paper we haven't verified"
+        assert "Naumann" not in src and not src.startswith("UNVERIFIED"), path
+        if path.startswith("aging."):
+            assert src.startswith("Schimpe et al. 2018 JES 165 A181"), path

@@ -11,7 +11,9 @@ from bg.sim.aging_truth import (
     BUCKET_SHELF,
     AgingParams,
     AgingTruth,
+    anode_ocp_at_soc,
     calendar_rate,
+    cycle_rates,
 )
 
 
@@ -82,12 +84,34 @@ def test_calendar_ageing_hotter_and_fuller_is_faster(params):
     ap = AgingParams.from_params(params)
     k = calendar_rate(np.array([25.0, 40.0, 25.0]), np.array([100.0, 100.0, 20.0]), ap)
     assert k[1] > k[0] > k[2]
-    assert np.isclose(k[0], ap.cal_k_ref)
+
+
+def test_schimpe_reference_points(params):
+    """Checks against numbers printed in Schimpe et al. 2018 (JES 165 A181)."""
+    ap = AgingParams.from_params(params)
+    # Ua(SOC 50 %) = 0.123 V (Table IV); with it, k_Cal(25 degC, 50 %) = k_ref (1 + k0)
+    assert anode_ocp_at_soc(50.0, ap) == pytest.approx(0.123, abs=5e-4)
+    assert calendar_rate(25.0, 50.0, ap) == pytest.approx(ap.cal_k_ref * (1 + ap.k0), rel=5e-3)
+    # Arrhenius: 45 vs 25 degC at equal SOC is ~1.69x, not "doubles every 10 degC"
+    assert calendar_rate(45.0, 50.0, ap) / calendar_rate(25.0, 50.0, ap) == pytest.approx(
+        1.686, abs=0.005
+    )
+    # Low-temperature terms grow when colder (sign flip in Eq. 16 and 21)
+    _, lt_cold, hs_cold = cycle_rates(5.0, 95.0, 3.0, ap)
+    _, lt_warm, hs_warm = cycle_rates(35.0, 95.0, 3.0, ap)
+    assert lt_cold > lt_warm and hs_cold > hs_warm
+    # High-SOC term only above SOC_Ref = 82 %
+    assert cycle_rates(5.0, 80.0, 3.0, ap)[2] == 0.0
+
+
+def _truth(ap, n, age_h=0.0, phi=0.0):
+    z = np.zeros(n)
+    return AgingTruth(ap, z, z, np.full(n, age_h), np.full(n, phi), np.full(n, phi / 2))
 
 
 def test_truth_books_wear_to_buckets(params):
     ap = AgingParams.from_params(params)
-    truth = AgingTruth(ap, np.zeros(3), np.zeros(3))
+    truth = _truth(ap, 3)
     bucket = np.array([BUCKET_ROAD, BUCKET_CHARGER, BUCKET_SHELF])
     for _ in range(100):
         truth.step(
@@ -96,7 +120,6 @@ def test_truth_books_wear_to_buckets(params):
             np.array([30.0, -25.0, 0.0]),
             bucket,
             600.0,
-            50.0,
         )
     cal, cyc = truth.cal_by_bucket, truth.cyc_by_bucket
     assert cyc[BUCKET_ROAD, 0] > 0 and cyc[BUCKET_CHARGER, 1] > 0
@@ -105,20 +128,37 @@ def test_truth_books_wear_to_buckets(params):
     assert np.allclose(truth.total_loss, cal.sum(0) + cyc.sum(0))
 
 
-def test_sqrt_time_calendar_law(params):
-    """Equivalent-time integration reproduces Q = k * sqrt(t) at constant conditions."""
+def test_rate_based_integration_matches_closed_form(params):
+    """Eq. 24 at constant conditions reproduces Eq. 23: Q = k sqrt(t) + k_HT sqrt(Q_tot)."""
     ap = AgingParams.from_params(params)
-    truth = AgingTruth(ap, np.zeros(1), np.zeros(1))
+    truth = _truth(ap, 2)
+    i_pack = 0.5 * 3.0 * ap.cells_parallel  # 0.5C discharge, per cell 1.5 A
     for _ in range(365):
         truth.step(
-            np.array([25.0]),
-            np.array([100.0]),
-            np.array([0.0]),
-            np.array([BUCKET_SHELF]),
+            np.array([25.0, 25.0]),
+            np.array([100.0, 50.0]),
+            np.array([0.0, i_pack]),
+            np.array([BUCKET_SHELF, BUCKET_ROAD]),
             86400.0,
-            50.0,
         )
-    assert np.isclose(truth.total_loss[0], ap.cal_k_ref * np.sqrt(365), rtol=1e-6)
+    t_h = 365 * 24.0
+    assert truth.total_loss[0] == pytest.approx(100 * calendar_rate(25.0, 100.0, ap) * np.sqrt(t_h))
+    q_tot = 1.5 * t_h  # Ah per cell
+    kht = cycle_rates(25.0, 50.0, 0.0, ap)[0]
+    expect = 100 * (calendar_rate(25.0, 50.0, ap) * np.sqrt(t_h) + kht * np.sqrt(q_tot))
+    assert truth.total_loss[1] == pytest.approx(expect)
+
+
+def test_pack_current_is_split_over_parallel_cells(params):
+    """Same per-cell current -> same wear, whatever the pack's parallel count (ADR 005)."""
+    from dataclasses import replace
+
+    ap = AgingParams.from_params(params)
+    ap2 = replace(ap, cells_parallel=2 * ap.cells_parallel)
+    a, b = _truth(ap, 1, 1000.0, 500.0), _truth(ap2, 1, 1000.0, 500.0)
+    for t, i in ((a, 20.0), (b, 40.0)):
+        t.step(np.array([30.0]), np.array([60.0]), np.array([-i]), np.array([1]), 3600.0)
+    assert a.total_loss[0] == pytest.approx(b.total_loss[0])
 
 
 def test_weather_daily_cycle(params):

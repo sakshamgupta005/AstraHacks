@@ -6,14 +6,18 @@ its own parameters (`ledger.estimator.*`): simpler forms, values perturbed from 
 (see docs/decisions/004-independent-wear-estimator.md).
 
 Calendar:  k = k_cal * e^{a (T-25)} * (f0 + (1-f0) SoC/100)
-           dQ = k^2 * dt_days / (2 k_hist sqrt(age_days))
-           (equivalent-time increment of Q = k sqrt(t), with the pack's past fade taken as
-           k_hist sqrt(age) at assumed historical conditions; stateless, so windows replay)
-Cycle:     dQ = k_cyc * FEC * e^{b (T-25)} * (1 + s max(0, C - C_ref)) * f_DoD
-           FEC = Ah / (2 capacity);  f_DoD = 1 + x * clip((S_low - SoC)/S_low, 0, 1)
+           dQ = k * dt_days / (2 sqrt(age_days))
+           (rate-based increment of Q = k sqrt(t) in real time, the form of Schimpe et al.
+           2018 Eq. 24; stateless, so windows replay)
+Cycle:     dQ = k_cyc * FEC * e^{b (T-25)} * (1 + s max(0, C - C_ref)) * sqrt(A_ref/age) * f_DoD
+           FEC = Ah / (2 capacity). sqrt(A_ref/age): cycle fade grows ~ sqrt(throughput) and
+           throughput ~ age (assumed), so a young pack wears faster per cycle.
+           f_DoD = 1 + x * clip((S_low - SoC)/S_low, 0, 1) only if `cyc_dod_enabled`; it is
+           OFF by default: in the truth model's source (Schimpe et al. 2018) depth of
+           discharge is not an ageing driver.
 
 All functions are vectorised and monotone: hotter -> more fade; higher SoC -> more calendar
-fade; lower SoC -> more cycle fade; more Ah / higher C-rate -> more cycle fade.
+fade; more Ah / higher C-rate -> more cycle fade.
 Fade is in percentage points of SoH.
 """
 
@@ -40,8 +44,8 @@ class EstimatorParams:
     low_soc: float
     low_soc_extra: float
     min_age_days: float
-    hist_temp_c: float
-    hist_soc: float
+    cyc_ref_age_days: float
+    dod_enabled: bool
 
     @classmethod
     def from_params(cls, p: Params) -> EstimatorParams:
@@ -57,8 +61,8 @@ class EstimatorParams:
             low_soc=p(e + "cyc_low_soc_pct"),
             low_soc_extra=p(e + "cyc_low_soc_extra"),
             min_age_days=p(e + "min_age_days"),
-            hist_temp_c=p(e + "hist_temp_c"),
-            hist_soc=p(e + "hist_soc_pct"),
+            cyc_ref_age_days=p(e + "cyc_ref_age_days"),
+            dod_enabled=bool(p(e + "cyc_dod_enabled")),
         )
 
 
@@ -69,25 +73,24 @@ def calendar_k(ep: EstimatorParams, temp_c, soc) -> np.ndarray:
 
 
 def calendar_fade(ep: EstimatorParams, temp_c, soc, dt_days, age_days) -> np.ndarray:
-    """Equivalent-time increment of Q = k sqrt(t), stateless.
-
-    With Q accumulated so far, dQ = k^2 dt / (2 Q). We approximate Q by the pack's history
-    at assumed average conditions, Q ~ k_hist sqrt(age), so dQ = k^2 dt / (2 k_hist sqrt(age)).
-    """
-    k = calendar_k(ep, temp_c, soc)
-    k_hist = float(calendar_k(ep, ep.hist_temp_c, ep.hist_soc))
+    """Rate-based increment of Q = k sqrt(t): dQ = k dt / (2 sqrt(age)), stateless."""
     age = np.maximum(age_days, ep.min_age_days)
-    return k * k * np.asarray(dt_days) / (2.0 * k_hist * np.sqrt(age))
+    return calendar_k(ep, temp_c, soc) * np.asarray(dt_days) / (2.0 * np.sqrt(age))
 
 
 def dod_factor(ep: EstimatorParams, soc) -> np.ndarray:
+    if not ep.dod_enabled:
+        return np.ones_like(np.asarray(soc, dtype=float))
     return 1.0 + ep.low_soc_extra * np.clip((ep.low_soc - np.asarray(soc)) / ep.low_soc, 0, 1)
 
 
-def cycle_fade(ep: EstimatorParams, temp_c, f_dod, ah, c_rate, capacity_ah: float) -> np.ndarray:
+def cycle_fade(
+    ep: EstimatorParams, temp_c, f_dod, ah, c_rate, capacity_ah: float, age_days
+) -> np.ndarray:
     """`f_dod` is passed in (already averaged over the interval) so callers can swap it for
     a reference value in counterfactuals."""
     fec = np.asarray(ah) / (2.0 * capacity_ah)
     f_c = 1.0 + ep.cyc_slope * np.maximum(0.0, np.asarray(c_rate) - ep.cyc_ref_c)
     f_t = np.exp(ep.cyc_b * (np.asarray(temp_c) - T_REF_C))
-    return ep.cyc_k * fec * f_t * f_c * f_dod
+    f_age = np.sqrt(ep.cyc_ref_age_days / np.maximum(age_days, ep.min_age_days))
+    return ep.cyc_k * fec * f_t * f_c * f_age * f_dod

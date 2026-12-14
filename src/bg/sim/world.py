@@ -24,6 +24,7 @@ from bg.sim.aging_truth import (
     AgingParams,
     AgingTruth,
     calendar_rate,
+    cycle_rates,
 )
 from bg.sim.drivers import SEGMENTS, DriversStatic, build_drivers, on_shift
 from bg.sim.policies.base import ChargingPolicy
@@ -157,15 +158,23 @@ class World:
         age_days = rng.uniform(0, p("battery.max_age_days"), n)
         self.commissioned_at = [self.start_ts - timedelta(days=float(a)) for a in age_days]
         ap = AgingParams.from_params(p)
-        k_prior = calendar_rate(
-            np.full(n, float(p("battery.prior_temp_c"))),
-            np.full(n, float(p("battery.prior_soc_pct"))),
-            ap,
-        )
+        t_prior = np.full(n, float(p("battery.prior_temp_c")))
+        cell_ah = self.spec.capacity_ah / ap.cells_parallel
         prior_fec = age_days * p("battery.prior_fec_per_day")
-        prior_cal = k_prior * np.sqrt(age_days)
-        prior_cyc = ap.cyc_k * prior_fec
-        self.truth = AgingTruth(ap, prior_cal, prior_cyc)
+        age_h = age_days * 24.0
+        phi_tot = prior_fec * 2.0 * cell_ah  # one FEC = full discharge + full charge
+        phi_ch = phi_tot / 2.0
+        i_ch_prior = float(p("charging.default_c_rate")) * cell_ah
+        k_ht, k_lt, _ = cycle_rates(t_prior, 50.0, i_ch_prior, ap)
+        # Prior wear at assumed average history; the high-SOC low-temperature term is
+        # left out of the prior (it is ~0 above 25 degC, see docs/savings.md).
+        prior_cal = (
+            100.0
+            * calendar_rate(t_prior, np.full(n, float(p("battery.prior_soc_pct"))), ap)
+            * np.sqrt(age_h)
+        )
+        prior_cyc = 100.0 * (k_ht * np.sqrt(phi_tot) + k_lt * np.sqrt(phi_ch))
+        self.truth = AgingTruth(ap, prior_cal, prior_cyc, age_h, phi_tot, phi_ch)
         self.fec = prior_fec.copy()
         self.mfg_soh_offset = rng.normal(0, p("battery.manufacturing_soh_sd_pct"), n)
         self.initial_soh = np.clip(100.0 - prior_cal - prior_cyc + self.mfg_soh_offset, 0, 100)
@@ -216,12 +225,19 @@ class World:
         self.taper_min = float(p("charging.taper_min_fraction"))
         self.extra_heat = float(p("charging.extra_heat_fraction"))
         self.bms_noise = float(p("battery.bms_soh_noise_sd_pct"))
+        self.open_h = float(p("stations.open_hour_local"))
+        self.close_h = float(p("stations.close_hour_local"))
 
     # ------------------------------------------------------------------ time
 
     def local_hour(self, ts: datetime) -> float:
         loc = ts + self.tz
         return loc.hour + loc.minute / 60 + loc.second / 3600
+
+    def is_open(self, ts: datetime | None = None) -> bool:
+        """Stations open `stations.open_hour_local` to `close_hour_local` (all stations)."""
+        h = self.local_hour(ts or self.now)
+        return self.open_h <= h < self.close_h
 
     def step(self, dt_s: float) -> TickEvents:
         """Advance the world by dt seconds. Returns the discrete events of this tick."""
@@ -231,16 +247,18 @@ class World:
         self._drive(dt_s)
         self._thermal(amb, dt_s)
         self._charge(dt_s, ev)
-        self.truth.step(
+        d_cal, d_cyc = self.truth.step(
             self.temp,
             self.soc,
             self.current,
             STATE_TO_BUCKET[self.state],
             dt_s,
-            self.spec.capacity_ah,
         )
+        self.last_wear = d_cal + d_cyc  # % SoH points this tick (evaluation only)
         self.fec += np.abs(self.current) * dt_s / 3600.0 / (2.0 * self.spec.capacity_ah)
         self._swaps(ev)
+        for b in self.policy.pause_charging(self, self.now):
+            ev.sessions.append(self.stop_charging(b))
         for cmd in self.policy.plan_charging(self, self.now):
             self.start_charging(cmd.battery, cmd.c_rate, cmd.target_soc)
         return ev
@@ -328,6 +346,12 @@ class World:
         self.chg_energy[b] = 0.0
         return True
 
+    def stop_charging(self, b: int) -> dict[str, Any]:
+        """Take a pack off its charger before it is full; it goes back to waiting."""
+        msg = self._end_charging(b)
+        self.inventory.waiting[int(self.station[b])][b] = None
+        return msg
+
     def _end_charging(self, b: int) -> dict[str, Any]:
         """Take a pack off its charger and return the ChargeSession message."""
         s = int(self.station[b])
@@ -362,6 +386,8 @@ class World:
     # ------------------------------------------------------------------ swaps
 
     def _swaps(self, ev: TickEvents) -> None:
+        if not self.is_open():
+            return  # closed: drivers wait for opening (packs may run to 0 %)
         d = self.drivers
         active = on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
         elapsed = (self.now - self.start_ts).total_seconds()
@@ -410,6 +436,7 @@ class World:
         self.drv_lat[drv] = self.stations.lat[s]
         self.drv_lon[drv] = self.stations.lon[s]
 
+        self.policy.on_swap(self, s, self.now)
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
         ev.swaps.append(

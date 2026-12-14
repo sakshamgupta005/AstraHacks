@@ -333,3 +333,182 @@ couldn't fund 0.02 coins/km. See the fix below.
    drivers' and shops' buckets stay put (same seeds).
 6. Optional: per-pack fade state from BMS SoH, to fix young-pack overestimation.
 7. Optional: keep simulator-internal columns out of the operational DB.
+
+## Day 3 (addendum) — verified ageing model, opening hours, overnight scheduler (14 Dec 2026)
+
+### What changed
+
+- **Ageing truth = Schimpe et al. 2018** (JES 165 A181), the full model: Eq. 23 integrated
+  in the rate-based form of Eq. 24, Ua(SOC) from Eqs. A1–A2. **Verified against the paper
+  myself**:
+  - every Table IV value matches the addendum, including the text values 3.694e-4,
+    20592, 1.456e-4, 32699, 4.009e-4, 55546 and 2.031e-6;
+  - the sign flips in Eq. 16/18 and 21 are as stated;
+  - x_a end points from Table AI;
+  - my Eq. A1 reproduces Ua(50 %) = 0.1233 V against the paper's 0.123 V.
+
+  The Naumann citations are gone; a test requires every `aging.*` source to cite Schimpe.
+  The PDF first in `docs/papers/` was corrupted (1.29M bytes replaced by U+FFFD). I
+  verified against the publisher's copy, and your second copy is byte-identical to it.
+  **The PDF is not committed:** it carries a download stamp with an IP address.
+- **One interpretation to note:** in Eq. 9 the text layout leaves it ambiguous whether +k0
+  sits inside the second exponential. I put it outside, as an additive offset. Inside,
+  exp(k0) would be a constant factor indistinguishable from k_Cal,Ref.
+- **Cell → pack (ADR 005):** `pack.cells_parallel` 17, `pack.cells_series` 16
+  (assumptions). Pack current and Ah ÷ 17 before the model; C-rate relative to 3 Ah.
+- **Depth of discharge is off:** `ledger.estimator.cyc_dod_enabled: false`, so
+  DEEP_DISCHARGE is always 0. Drivers are blamed only for OVERLOAD (extra Ah and heat
+  per km).
+- **Estimator re-derived** against the new truth, still 15–25 % off (ADR 004 update).
+  Two form changes, both disclosed, made on the 2k-pack smoke seed 7 before seeds 42/1042
+  were run:
+  - calendar is now the paper's real-time `k·dt/(2√age)`. The old equivalent-time form
+    read 1.34× high against this truth;
+  - cycle wear gets a `√(365 d/age)` factor.
+- **Opening hours** 08:00–22:00 (`source: driver reviews on Play Store — verify in app`).
+  Closed means no swaps. Baseline staff plug packs in only while open, and a session that
+  is running at closing finishes unattended.
+- **Scheduler** (`policies/scheduler.py`, `--policy scheduler` in `proof_run.py`). Same
+  hand-out rule as the baseline:
+  - while open, it charges only for yesterday's swaps in the next 4 h (+50 %, at least
+    2 packs);
+  - at closing it takes packs off chargers;
+  - overnight it charges what the morning needs, planned backwards from opening so
+    packs reach full ~30 min before 08:00.
+- `docs/savings.md` (stress ratios and results), `docs/pitch_quotes.md` (Outlook
+  sentence, p. A192), README chemistry caveat.
+- **Integration tests made time-of-day independent.** Two failures today were test bugs:
+  - the reference sum included reports stamped exactly at the worker's half-open window
+    end (a 0.203 % miss against a 0.2 % tolerance; after the fix they agree);
+  - the window was "now − 8 h", which can fall before opening. It is now pinned to
+    07:30–13:30 IST yesterday.
+
+  Cleanup DELETEs lift `timescaledb.max_tuples_decompressed_per_dml_transaction` for
+  their own session: older chunks are compressed by now.
+- **Tests: 73 unit + 2 integration = 75, all passing** (`pytest -q`, 31 s); ruff clean.
+  New tests:
+  - the paper's reference points (Ua(50 %), k at 50 %, 45/25 °C ratio, cold-term signs,
+    82 % step);
+  - Eq. 24 integration equals the closed form at constant conditions;
+  - pack scaling;
+  - DoD off by default, and on behind its flag;
+  - closed stations: no swaps and no staff plugging;
+  - the overnight scheduler: fewer full-hours, at least as many ready packs at opening;
+  - the scheduler's demand hold-back.
+
+### Model numbers (Schimpe Eq. 9, A1–A2; `docs/savings.md`)
+
+- kCal(100 %) / kCal(SoC): **3.31× at 20 %, 2.73× at 25 %, 2.28× at 30 %**, the same at
+  25 °C and 40 °C (the T and SoC factors multiply).
+- kCal(45 °C) / kCal(25 °C) = **1.69×** at equal SoC (1.31× at 35 °C). Not "doubles every
+  10 °C".
+
+### Proof runs (20k packs, 14 days, planted bad actors) — measured
+
+Seed 1042 = report, seed 42 = dev. Each run: 80,640,000 telemetry rows, 0 gaps, about
+12.5 min wall. The ledger runs at ~320k rows/s in-process.
+
+**Ledger accuracy vs the new truth (baseline policy):**
+
+| | seed 1042 | seed 42 |
+|---|---|---|
+| Pearson r | **0.9996** | 0.9997 |
+| R² linear | 0.9992 | 0.9993 |
+| R² vs y = x | **0.981** | 0.981 |
+| Spearman | 0.9993 | 0.9994 |
+| Σ est / Σ truth | **0.924** | 0.923 |
+| road / charger / shelf est÷truth | 0.96 / 1.02 / 0.88 | 0.96 / 1.02 / 0.87 |
+
+Under the scheduler: r 0.9994, est/truth 0.959 (seed 1042). The ledger reads ~8 % low,
+mostly the shelf (−12 %). That follows from the deliberate offsets, not tuning.
+`docs/figures/calibration.png`.
+
+**Wear split, baseline (seed 1042):**
+
+| | road | charger | shelf |
+|---|---|---|---|
+| ledger | 30.0 % | 17.3 % | **52.8 %** |
+| truth | 28.7 % | 15.7 % | 55.6 % |
+
+| owner | share | ₹ (20k packs, 14 d) | days of life / pack |
+|---|---|---|---|
+| environment / usage | 70.4 % | 60.2 lakh | 9.85 |
+| **policy** (FULL_DWELL 22.9 %) | **22.9 %** | 19.6 lakh | 3.21 |
+| shop (HOT_SHELF 6.1 %, HOT_CHARGE 0.2 %) | 6.3 % | 5.4 lakh | 0.89 |
+| driver (OVERLOAD 0.38 %, DEEP 0) | **0.38 %** | 0.33 lakh | 0.05 |
+
+Avoidable: 29.6 % of all wear. Fleet fade: 0.0136 SoH points per pack per day. Compared
+with Day 2, the driver share shrank from 1.0 % to 0.38 % (as expected, with DoD gone),
+and the policy share grew from 11.9 % to 22.9 %, because SoC on the shelf matters more
+in this model.
+
+**Detection (seed 1042, baseline):**
+
+| | result | Day 2 |
+|---|---|---|
+| drivers, worst 370, peer-normalised | **0.919** precision = recall (340/370) | 0.965 |
+| drivers, same, raw | 0.741 (274/370) | 0.919 |
+| drivers, worst 2k, normalised | recall 1.000 | 1.000 |
+| shops, worst 6 | **6/6** | 6/6 |
+| planted shops in the RM list (20) / global top 20 | 6/6 / 6/6 | 6/6 / 6/6 |
+
+Dev seed 42: drivers 0.951 normalised vs 0.768 raw; shops 5/6, RM list 5/6 (scheduler
+run: 6/6). Bad drivers can now be caught only through overload, so precision fell. The
+referee is now worth much more: +18 points vs +5 on Day 2.
+
+**Fairness (seed 1042):**
+- Well-behaved drivers (n 2,596) are flagged **0** times with or without the referee, in
+  every subgroup.
+- Not-planted drivers flagged: **30 (0.43 %) with the referee vs 96 (1.36 %) without**.
+  - e-rickshaw: 23 vs 93;
+  - delivery 2W: 7 vs 3;
+  - hottest tercile: 11 vs 20;
+  - oldest-pack tercile: 6 vs 13.
+
+**Coins:** ₹2.14 lakh of coins against ₹0.33 lakh of driver-caused wear: 6.6× (Day 2: 1.7×).
+At 0.02 coins/km they cannot be funded by driver behaviour in this model.
+
+**Opening hours and scheduler (truth, seed 1042; seed 42 in brackets):**
+
+| | baseline | scheduler |
+|---|---|---|
+| all wear | 4,112 | 3,202 (**−22.1 %**; dev −22.0 %) |
+| shelf wear | 2,286 | 1,429 (−37.5 %) |
+| overnight shelf wear | 952 = **41.7 % of shelf** (41.8 %) | 467 (**−50.9 %**; dev −50.9 %) |
+| overnight at ≥ 98 % SoC | 937 (98 % of overnight shelf) | 292 (**−68.9 %**; dev −68.9 %) |
+| partial swaps | 4,899 (2,804) | 2,901 (1,078) |
+| stranded | 0 | 0 |
+| drivers at 0 % SoC at the end | 35 | 36 |
+
+The ledger agrees on the overnight shelf share without seeing the truth: 40.4 %
+(scheduler 32.1 %; truth 41.7 % / 32.7 %).
+
+### Known issues / not verified
+
+- **Opening hours are from Play Store reviews**, not the app. Every station is assumed to
+  keep the same hours.
+- The scheduler's forecast is "same hours yesterday", per station. Day 1 of a run has
+  no history, so it behaves like the baseline. There is no live SoC/location forecast
+  yet.
+- At night, drivers whose shift runs past 22:00 or starts before 08:00 just wait, and
+  can hit 0 % (35 drivers at the end of the baseline run). Battery Smart's real night
+  service is unknown.
+- **Chemistry is assumed LFP.** If Battery Smart packs are NMC, the ageing model must be
+  re-parameterised. Cell format and the 17P16S layout are assumptions (ADR 005). Cell
+  spread and thermal gradients are not modelled, so pack fade is probably understated.
+- The Eq. 9 k0 placement is my reading of an ambiguous layout. I give the reason above.
+- The prior wear (start SoH) leaves out the high-SoC low-temperature term (~0 above
+  25 °C).
+- The estimator has no low-temperature terms: winter mornings will be under-read.
+- The shop care formula still gives the median shop 0 (50 % of shops); not changed.
+- Coins at 0.02/km are 6.6× all driver-caused wear: a decision for you.
+- Driver precision fell to 0.92 because DoD is no longer blamed. That is the correct
+  consequence of the paper, not a regression.
+
+### Day 3 checklist (remaining)
+
+1. Live demand forecast (packs per station per hour from swap history + live SoC/location)
+   to replace "yesterday".
+2. Decide the coin rate and shop-care formula.
+3. Confirm opening hours in the app; per-station hours if they differ.
+4. Confirm pack chemistry and cell layout with Battery Smart, or flag them in the pitch.

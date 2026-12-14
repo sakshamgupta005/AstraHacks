@@ -240,8 +240,14 @@ Useful URLs: API docs <http://localhost:8000/docs>, Redpanda console
   - `assumption: …` — our guess, with the reason;
   - `field-measured: …` — measured at a real Battery Smart station. **There are none
     yet.** A test fails if anything is labelled field-measured before we have the data.
-  - `UNVERIFIED — from memory: …` — cited from a paper we could not yet check. A test
-    fails if a paper citation is labelled anything else.
+  - `Schimpe et al. 2018 JES 165 A181, Table IV / Eq. N` — the hidden ageing truth,
+    checked against the paper itself (open access; in `docs/papers/`). Every `aging.*`
+    value must carry this source (a test checks it).
+  - `driver reviews …` — read from public app reviews; still to verify in the app
+    (station opening hours).
+- **The model assumes LFP cells. Battery Smart's pack chemistry is unconfirmed; if their
+  packs are NMC, the ageing model must be re-parameterised.** The cell-to-pack scaling
+  (17P16S of 3 Ah cells) is also our assumption (ADR 005).
 - Nothing invented may ever be labelled "measured". The savings estimate must stay
   traceable to these sources.
 

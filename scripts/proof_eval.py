@@ -309,6 +309,27 @@ def main(d: Path) -> None:
     }
     fig["drivers"] = {"ratio": norm.tolist(), "planted": bad.tolist()}
 
+    # ---------------------------------------------------------------- 5. opening hours
+    prm = load_params()
+    o, c = int(prm("stations.open_hour_local")), int(prm("stations.close_hour_local"))
+    night = np.array([(h < o) or (h >= c) for h in range(24)])
+    tb, lb, lp = z["truth_hour_bucket"], z["led_hour_bucket"], z["led_hour_parts"]
+    tsf = z["truth_hour_shelf_full"]
+    res["overnight"] = {
+        "closed_hours_local": f"{c:02d}:00-{o:02d}:00",
+        "truth_shelf_wear_total_pct": float(tb[:, 2].sum()),
+        "truth_shelf_wear_overnight_pct": float(tb[night, 2].sum()),
+        "truth_overnight_share_of_shelf": float(tb[night, 2].sum() / tb[:, 2].sum()),
+        "truth_overnight_shelf_at_full_soc_pct": float(tsf[night].sum()),
+        "truth_overnight_share_of_all_wear": float(tb[night].sum() / tb.sum()),
+        "ledger_shelf_wear_overnight_pct": float(lb[night, 2].sum()),
+        "ledger_overnight_share_of_shelf": float(lb[night, 2].sum() / lb[:, 2].sum()),
+        "ledger_overnight_full_dwell_pct": float(lp[night, R["FULL_DWELL"]].sum()),
+        "ledger_overnight_hot_shelf_pct": float(lp[night, R["HOT_SHELF"]].sum()),
+        "truth_wear_total_pct": float(tb.sum()),
+        "ledger_wear_total_pct": float(lb.sum()),
+    }
+
     (d / "results.json").write_text(json.dumps(res, indent=1))
     (d / "figdata.json").write_text(json.dumps(fig))
     print(

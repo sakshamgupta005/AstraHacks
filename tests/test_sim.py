@@ -127,3 +127,76 @@ def test_shelf_heat_matters_for_truth(small_world):
         w.step(60.0)
     shelf = np.nonzero(w.state == S_SHELF)[0]
     assert w.truth.cal_by_bucket[2, shelf].sum() > 0
+
+
+# ------------------------------------------------------------------ opening hours (Day 3)
+
+
+def _night_world(sim_cfg, params, policy):
+    from datetime import timedelta
+
+    from tests.conftest import START
+
+    start = START + timedelta(hours=13)  # 21:00 IST, one hour before closing
+    return World(sim_cfg, params, policy, start, n_batteries=2000, seed=7)
+
+
+def test_closed_station_no_swaps_no_staff_plugging(sim_cfg, params):
+    from datetime import timedelta
+
+    w = _night_world(sim_cfg, params, BaselinePolicy(params))
+    w.now += timedelta(hours=2)  # 23:00 IST: closed
+    assert not w.is_open()
+    w.soc[w.driver_batt] = 1.0  # everyone wants a swap
+    charging_before = int((w.state == S_CHARGING).sum())
+    ev = w.step(60.0)
+    assert ev.swaps == []
+    assert int((w.state == S_CHARGING).sum()) == charging_before  # nobody plugs packs in
+
+
+def test_scheduler_charges_overnight_just_in_time(sim_cfg, params):
+    """Same world, two policies, 21:00 -> 08:00 IST. Packs that become full overnight sit
+    full far less under the scheduler, yet it has at least as many full packs at opening.
+    (Packs already full at closing stay full under both: that is the daytime policy's.)"""
+    from bg.sim.policies.scheduler import OvernightScheduler
+
+    full = params("charging.full_soc_pct")
+    res = {}
+    for pol in (BaselinePolicy(params), OvernightScheduler(params)):
+        w = _night_world(sim_cfg, params, pol)
+        full_hours, full_at_close = 0.0, None
+        for _ in range(11 * 60):
+            w.step(60.0)
+            if not w.is_open():
+                f = (w.station >= 0) & (w.soc >= full)
+                if full_at_close is None:
+                    full_at_close = f.copy()
+                full_hours += float((f & ~full_at_close).sum()) / 60.0
+        assert w.is_open()
+        ready = sum(len(r) for r in w.inventory.ready)
+        res[pol.name] = (full_hours, ready)
+    (fh_b, ready_b), (fh_s, ready_s) = res["baseline"], res["scheduler"]
+    assert fh_s < 0.5 * fh_b
+    assert ready_s >= ready_b
+
+
+def test_scheduler_holds_back_to_expected_demand(small_world, params):
+    """With history, the scheduler charges only for the next hours' swaps (+buffer)."""
+    from bg.sim.policies.scheduler import OvernightScheduler
+
+    w, pol = small_world, OvernightScheduler(params)
+    w.policy = pol
+    pol._roll_day(w, w.now)
+    pol._yesterday = np.zeros((w.stations.n, 24))
+    pol._yesterday[:, 8:12] = 1.0  # 1 swap/h at every station, 08:00-12:00 (w.now = 08:00)
+    need = pol._need(w, w.local_hour(w.now))
+    expect = max(
+        np.ceil(4 * (1 + params("scheduler.buffer_frac"))), params("scheduler.min_ready_packs")
+    )
+    assert np.all(need == expect)
+    inv = w.inventory
+    have = [len(inv.ready[st]) + len(inv.charging[st]) for st in range(w.stations.n)]
+    per_station = np.bincount(
+        [int(w.station[c.battery]) for c in pol.plan_charging(w, w.now)], minlength=w.stations.n
+    )
+    assert np.all(per_station <= np.maximum(expect - np.array(have), 0))

@@ -1,0 +1,697 @@
+{
+ "run": {
+  "seed": 1042,
+  "policy": "scheduler",
+  "batteries": 20000,
+  "drivers": 7407,
+  "stations": 119,
+  "days": 14.0,
+  "start": "2026-05-01T00:00:00+00:00",
+  "end": "2026-05-15T00:00:00+00:00",
+  "tick_s": 30.0,
+  "report_interval_s": 300.0,
+  "telemetry_rows": 80640000,
+  "swaps": 241032,
+  "charge_sessions": 243637,
+  "partial_swaps": 2901,
+  "drivers_at_zero_soc_end": 36,
+  "stranded": 0,
+  "gaps_skipped": 0,
+  "wall_s": 762.5,
+  "ledger_s": 257.0,
+  "ledger_rows_per_s": 313811
+ },
+ "accuracy": {
+  "per_battery_pearson_r": 0.9994,
+  "r_squared_linear": 0.9987,
+  "r_squared_vs_identity": 0.9931,
+  "spearman_r": 0.9987,
+  "mean_est_pct": 0.15353327133797826,
+  "mean_truth_pct": 0.1600784989379565,
+  "est_over_truth": 0.9591,
+  "fit_slope_est_on_truth": 0.953,
+  "by_bucket": {
+   "road": {
+    "pearson_r": 0.9987,
+    "est_over_truth": 0.964
+   },
+   "charger": {
+    "pearson_r": 0.9994,
+    "est_over_truth": 1.0085
+   },
+   "shelf": {
+    "pearson_r": 0.9985,
+    "est_over_truth": 0.9348
+   }
+  }
+ },
+ "wear_split": {
+  "total_fade_pct_all_packs": 3070.665426759565,
+  "fleet_avg_daily_fade_pct_per_pack": 0.010966662238427018,
+  "total_rupees": 6908997.210209021,
+  "by_bucket_share": {
+   "road": 0.3722,
+   "charger": 0.1926,
+   "shelf": 0.4352
+  },
+  "truth_by_bucket_share": {
+   "road": 0.3703,
+   "charger": 0.1832,
+   "shelf": 0.4465
+  },
+  "by_owner_share": {
+   "driver": 0.0047,
+   "shop": 0.0492,
+   "policy": 0.1222,
+   "environment": 0.8238
+  },
+  "by_owner_rupees": {
+   "driver": 32584.0,
+   "shop": 340198.0,
+   "policy": 844313.0,
+   "environment": 5691903.0
+  },
+  "by_owner_days_of_life_per_pack": {
+   "driver": 0.066,
+   "shop": 0.689,
+   "policy": 1.711,
+   "environment": 11.534
+  },
+  "by_reason_share": {
+   "DEEP_DISCHARGE": 0.0,
+   "OVERLOAD": 0.0047,
+   "HOT_CHARGE": 0.0024,
+   "FAST_CHARGE": 0.0,
+   "HOT_SHELF": 0.0469,
+   "FULL_DWELL": 0.1222
+  },
+  "avoidable_share": 0.1762
+ },
+ "detection_drivers": {
+  "eligible_drivers": 7407,
+  "min_km": 50.0,
+  "normalised_at_k_planted": {
+   "k": 370,
+   "planted": 370,
+   "true_pos": 345,
+   "precision": 0.932,
+   "recall": 0.932
+  },
+  "raw_at_k_planted": {
+   "k": 370,
+   "planted": 370,
+   "true_pos": 280,
+   "precision": 0.757,
+   "recall": 0.757
+  },
+  "normalised_recall_at_2k": 1.0
+ },
+ "fairness": {
+  "definition": "flagged = in the worst k drivers, k = number planted; well-behaved = not planted, swap threshold >= 20 % and load factor <= 1.1 (simulator ground truth, used only for grading)",
+  "weekly_mean_ambient_while_driving_c": [
+   34.14,
+   35.67
+  ],
+  "with_referee": {
+   "well_behaved_all": {
+    "n": 2596,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_hot_tercile": {
+    "n": 853,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_older_packs_tercile": {
+    "n": 862,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_e_rickshaw": {
+    "n": 1557,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_delivery_2w": {
+    "n": 1039,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "not_planted_all": {
+    "n": 7037,
+    "flagged": 25,
+    "fpr": 0.0036
+   },
+   "not_planted_hot_tercile": {
+    "n": 2346,
+    "flagged": 10,
+    "fpr": 0.0043
+   },
+   "not_planted_cooler_two_thirds": {
+    "n": 4691,
+    "flagged": 15,
+    "fpr": 0.0032
+   },
+   "not_planted_older_packs_tercile": {
+    "n": 2346,
+    "flagged": 7,
+    "fpr": 0.003
+   },
+   "not_planted_e_rickshaw": {
+    "n": 4205,
+    "flagged": 17,
+    "fpr": 0.004
+   },
+   "not_planted_delivery_2w": {
+    "n": 2832,
+    "flagged": 8,
+    "fpr": 0.0028
+   }
+  },
+  "without_referee": {
+   "well_behaved_all": {
+    "n": 2596,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_hot_tercile": {
+    "n": 853,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_older_packs_tercile": {
+    "n": 862,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_e_rickshaw": {
+    "n": 1557,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "well_behaved_delivery_2w": {
+    "n": 1039,
+    "flagged": 0,
+    "fpr": 0.0
+   },
+   "not_planted_all": {
+    "n": 7037,
+    "flagged": 90,
+    "fpr": 0.0128
+   },
+   "not_planted_hot_tercile": {
+    "n": 2346,
+    "flagged": 18,
+    "fpr": 0.0077
+   },
+   "not_planted_cooler_two_thirds": {
+    "n": 4691,
+    "flagged": 72,
+    "fpr": 0.0153
+   },
+   "not_planted_older_packs_tercile": {
+    "n": 2346,
+    "flagged": 21,
+    "fpr": 0.009
+   },
+   "not_planted_e_rickshaw": {
+    "n": 4205,
+    "flagged": 85,
+    "fpr": 0.0202
+   },
+   "not_planted_delivery_2w": {
+    "n": 2832,
+    "flagged": 5,
+    "fpr": 0.0018
+   }
+  },
+  "flag_sets_overlap": 293
+ },
+ "coins": {
+  "total_coin_rupees": 214564.0,
+  "total_driver_avoidable_rupees": 32584.0,
+  "wear_saved_vs_peer_median_rupees_by_better_than_median": 2203.0,
+  "coin_rupees_per_driver_day": 2.07,
+  "planted_bad_coin_rupees_per_driver_day": 1.87,
+  "normal_coin_rupees_per_driver_day": 2.08
+ },
+ "detection_shops": {
+  "stations": 119,
+  "at_k_planted": {
+   "k": 6,
+   "planted": 6,
+   "true_pos": 6,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "rm_list_top_per_zone": 4,
+  "rm_list_size": 20,
+  "planted_in_rm_list": 6,
+  "planted_in_global_top20": 6,
+  "planted_total": 6,
+  "care_score_planted_mean": 0.0,
+  "care_score_others_mean": 0.178,
+  "median_shop_care_score": 0.015,
+  "share_of_shops_with_zero_care": 0.487,
+  "bonus_rupees_total": 20573.0
+ },
+ "rm_visit_list": [
+  {
+   "station_id": "STN0054",
+   "zone": "CENTRAL",
+   "swaps": 1554,
+   "shop_avoidable_rupees_per_swap": 8.34,
+   "all_avoidable_rupees_per_swap": 12.15,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 59% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 31% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.686
+  },
+  {
+   "station_id": "STN0065",
+   "zone": "CENTRAL",
+   "swaps": 1021,
+   "shop_avoidable_rupees_per_swap": 7.55,
+   "all_avoidable_rupees_per_swap": 11.5,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 57% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 34% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.657
+  },
+  {
+   "station_id": "STN0077",
+   "zone": "CENTRAL",
+   "swaps": 1834,
+   "shop_avoidable_rupees_per_swap": 5.61,
+   "all_avoidable_rupees_per_swap": 9.7,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 50% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 42% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.578
+  },
+  {
+   "station_id": "STN0052",
+   "zone": "CENTRAL",
+   "swaps": 6080,
+   "shop_avoidable_rupees_per_swap": 1.96,
+   "all_avoidable_rupees_per_swap": 5.55,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 65% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 34% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.354
+  },
+  {
+   "station_id": "STN0057",
+   "zone": "EAST",
+   "swaps": 3737,
+   "shop_avoidable_rupees_per_swap": 6.56,
+   "all_avoidable_rupees_per_swap": 10.37,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 54% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 37% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.632
+  },
+  {
+   "station_id": "STN0034",
+   "zone": "EAST",
+   "swaps": 2844,
+   "shop_avoidable_rupees_per_swap": 2.0,
+   "all_avoidable_rupees_per_swap": 5.6,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 64% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 34% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.358
+  },
+  {
+   "station_id": "STN0106",
+   "zone": "EAST",
+   "swaps": 1968,
+   "shop_avoidable_rupees_per_swap": 1.85,
+   "all_avoidable_rupees_per_swap": 5.57,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 67% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 32% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.332
+  },
+  {
+   "station_id": "STN0069",
+   "zone": "EAST",
+   "swaps": 1516,
+   "shop_avoidable_rupees_per_swap": 1.81,
+   "all_avoidable_rupees_per_swap": 6.07,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 70% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 29% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.298
+  },
+  {
+   "station_id": "STN0110",
+   "zone": "NORTH",
+   "swaps": 1686,
+   "shop_avoidable_rupees_per_swap": 6.89,
+   "all_avoidable_rupees_per_swap": 10.67,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 55% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 35% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.645
+  },
+  {
+   "station_id": "STN0087",
+   "zone": "NORTH",
+   "swaps": 1979,
+   "shop_avoidable_rupees_per_swap": 2.74,
+   "all_avoidable_rupees_per_swap": 6.78,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 60% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 39% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.404
+  },
+  {
+   "station_id": "STN0092",
+   "zone": "NORTH",
+   "swaps": 1886,
+   "shop_avoidable_rupees_per_swap": 1.83,
+   "all_avoidable_rupees_per_swap": 5.65,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 68% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 32% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.323
+  },
+  {
+   "station_id": "STN0112",
+   "zone": "NORTH",
+   "swaps": 1297,
+   "shop_avoidable_rupees_per_swap": 1.59,
+   "all_avoidable_rupees_per_swap": 5.61,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 72% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 28% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.284
+  },
+  {
+   "station_id": "STN0003",
+   "zone": "SOUTH",
+   "swaps": 1375,
+   "shop_avoidable_rupees_per_swap": 2.64,
+   "all_avoidable_rupees_per_swap": 6.72,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 61% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 38% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.393
+  },
+  {
+   "station_id": "STN0014",
+   "zone": "SOUTH",
+   "swaps": 1576,
+   "shop_avoidable_rupees_per_swap": 2.42,
+   "all_avoidable_rupees_per_swap": 6.41,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 62% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 36% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.378
+  },
+  {
+   "station_id": "STN0008",
+   "zone": "SOUTH",
+   "swaps": 2271,
+   "shop_avoidable_rupees_per_swap": 2.29,
+   "all_avoidable_rupees_per_swap": 6.21,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 63% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 36% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.369
+  },
+  {
+   "station_id": "STN0040",
+   "zone": "SOUTH",
+   "swaps": 1410,
+   "shop_avoidable_rupees_per_swap": 2.1,
+   "all_avoidable_rupees_per_swap": 6.03,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 65% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 34% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.347
+  },
+  {
+   "station_id": "STN0025",
+   "zone": "WEST",
+   "swaps": 1379,
+   "shop_avoidable_rupees_per_swap": 7.28,
+   "all_avoidable_rupees_per_swap": 11.3,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 55% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 36% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.644
+  },
+  {
+   "station_id": "STN0037",
+   "zone": "WEST",
+   "swaps": 2173,
+   "shop_avoidable_rupees_per_swap": 2.11,
+   "all_avoidable_rupees_per_swap": 5.59,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 62% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 36% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.378
+  },
+  {
+   "station_id": "STN0036",
+   "zone": "WEST",
+   "swaps": 910,
+   "shop_avoidable_rupees_per_swap": 2.0,
+   "all_avoidable_rupees_per_swap": 6.29,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 68% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 31% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.319
+  },
+  {
+   "station_id": "STN0050",
+   "zone": "WEST",
+   "swaps": 2592,
+   "shop_avoidable_rupees_per_swap": 1.96,
+   "all_avoidable_rupees_per_swap": 5.46,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 64% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 35% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.36
+  }
+ ],
+ "station_leaderboard_worst10": [
+  {
+   "station_id": "STN0054",
+   "zone": "CENTRAL",
+   "swaps": 1554,
+   "shop_avoidable_rupees_per_swap": 8.34,
+   "all_avoidable_rupees_per_swap": 12.15,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 59% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 31% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.686
+  },
+  {
+   "station_id": "STN0065",
+   "zone": "CENTRAL",
+   "swaps": 1021,
+   "shop_avoidable_rupees_per_swap": 7.55,
+   "all_avoidable_rupees_per_swap": 11.5,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 57% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 34% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.657
+  },
+  {
+   "station_id": "STN0025",
+   "zone": "WEST",
+   "swaps": 1379,
+   "shop_avoidable_rupees_per_swap": 7.28,
+   "all_avoidable_rupees_per_swap": 11.3,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 55% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 36% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.644
+  },
+  {
+   "station_id": "STN0110",
+   "zone": "NORTH",
+   "swaps": 1686,
+   "shop_avoidable_rupees_per_swap": 6.89,
+   "all_avoidable_rupees_per_swap": 10.67,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 55% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 35% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.645
+  },
+  {
+   "station_id": "STN0057",
+   "zone": "EAST",
+   "swaps": 3737,
+   "shop_avoidable_rupees_per_swap": 6.56,
+   "all_avoidable_rupees_per_swap": 10.37,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 54% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 37% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.632
+  },
+  {
+   "station_id": "STN0077",
+   "zone": "CENTRAL",
+   "swaps": 1834,
+   "shop_avoidable_rupees_per_swap": 5.61,
+   "all_avoidable_rupees_per_swap": 9.7,
+   "care_score": 0.0,
+   "top_reasons": [
+    "HOT_SHELF: 50% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)",
+    "FULL_DWELL: 42% of avoidable wear \u2014 packs sit at full charge for hours before handout"
+   ],
+   "planted_bad": true,
+   "shop_share_of_its_avoidable": 0.578
+  },
+  {
+   "station_id": "STN0087",
+   "zone": "NORTH",
+   "swaps": 1979,
+   "shop_avoidable_rupees_per_swap": 2.74,
+   "all_avoidable_rupees_per_swap": 6.78,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 60% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 39% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.404
+  },
+  {
+   "station_id": "STN0003",
+   "zone": "SOUTH",
+   "swaps": 1375,
+   "shop_avoidable_rupees_per_swap": 2.64,
+   "all_avoidable_rupees_per_swap": 6.72,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 61% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 38% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.393
+  },
+  {
+   "station_id": "STN0014",
+   "zone": "SOUTH",
+   "swaps": 1576,
+   "shop_avoidable_rupees_per_swap": 2.42,
+   "all_avoidable_rupees_per_swap": 6.41,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 62% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 36% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.378
+  },
+  {
+   "station_id": "STN0036",
+   "zone": "WEST",
+   "swaps": 910,
+   "shop_avoidable_rupees_per_swap": 2.0,
+   "all_avoidable_rupees_per_swap": 6.29,
+   "care_score": 0.0,
+   "top_reasons": [
+    "FULL_DWELL: 68% of avoidable wear \u2014 packs sit at full charge for hours before handout",
+    "HOT_SHELF: 31% of avoidable wear \u2014 packs wait on a shelf hotter than the outside air (shop heat)"
+   ],
+   "planted_bad": false,
+   "shop_share_of_its_avoidable": 0.319
+  }
+ ],
+ "overnight": {
+  "closed_hours_local": "22:00-08:00",
+  "truth_shelf_wear_total_pct": 1428.6770065262767,
+  "truth_shelf_wear_overnight_pct": 467.3584794165319,
+  "truth_overnight_share_of_shelf": 0.3271267594296067,
+  "truth_overnight_shelf_at_full_soc_pct": 291.745303665707,
+  "truth_overnight_share_of_all_wear": 0.30771211002169363,
+  "ledger_shelf_wear_overnight_pct": 429.14057558219145,
+  "ledger_overnight_share_of_shelf": 0.32113783867994955,
+  "ledger_overnight_full_dwell_pct": 104.23728168806474,
+  "ledger_overnight_hot_shelf_pct": 56.096996435702536,
+  "truth_wear_total_pct": 3201.5699787591293,
+  "ledger_wear_total_pct": 3070.6654267595577
+ }
+}

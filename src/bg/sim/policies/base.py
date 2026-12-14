@@ -36,3 +36,10 @@ class ChargingPolicy(ABC):
     @abstractmethod
     def plan_charging(self, world: World, now: datetime) -> list[ChargeCommand]:
         """Charge commands for packs currently waiting (not charging, not ready)."""
+
+    def pause_charging(self, world: World, now: datetime) -> list[int]:
+        """Packs to take off their chargers now, before they are full (default: none)."""
+        return []
+
+    def on_swap(self, world: World, station: int, now: datetime) -> None:  # noqa: B027
+        """Called after every completed swap (policies may learn demand from it)."""

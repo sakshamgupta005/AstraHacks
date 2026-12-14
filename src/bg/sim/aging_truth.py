@@ -1,18 +1,33 @@
-"""Hidden ground-truth degradation model.
+"""Hidden ground-truth degradation model: Schimpe et al. 2018 (J. Electrochem. Soc. 165 A181).
 
-The Day 2 ledger must NEVER import this module: it estimates wear from telemetry only,
-and we then compare its estimate against this truth.
+The ledger must NEVER import this module: it estimates wear from telemetry only, and we
+then compare its estimate against this truth.
 
-Capacity loss is in percentage points of SoH.
+Full model of the paper (LFP/graphite, Sony US26650FTC1, 3 Ah), Eq. 23 integrated in the
+rate-based form of Eq. 24, per CELL:
 
-Calendar:  Q_cal = k(T, SoC) * sqrt(t_days)
-           k = k_ref * exp(-Ea/R * (1/T - 1/T_ref)) * f(SoC),  f linear from f0 at 0 % to 1 at 100 %
-           integrated with the equivalent-time method so k may change every step:
-           t_eq = (Q/k)^2,  dQ = k * (sqrt(t_eq + dt) - sqrt(t_eq))
-Cycle:     dQ_cyc = k_cyc * dFEC * f_C(|C|) * f_DoD(SoC) * f_T(T)
-           dFEC = |I| dt / (2 * capacity_Ah)   (one FEC = one full discharge + one full charge)
+  Q_loss = int k_Cal(T,SOC) d sqrt(tau)                      tau: calendar time [h]
+         + int k_Cyc,HighT(T) d sqrt(phi_Tot)                phi_Tot: |Ah| throughput
+         + int k_Cyc,LowT(T,I_Ch) d sqrt(phi_Ch)             phi_Ch: charge Ah
+         + int k_Cyc,LowT,HighSOC(T,I_Ch,SOC) d phi_Ch
 
-Every increment is also booked to a bucket by battery state at that moment:
+  k_Cal          = k_Cal,Ref exp(-Ea_Cal/Rg (1/T-1/T_Ref))
+                   * [exp(alpha F/(Rg T_Ref) (Ua_Ref - Ua(SOC))) + k0]          Eq. 9
+  k_Cyc,HighT    = k_ref exp(-Ea/Rg (1/T-1/T_Ref))                              Eq. 15
+  k_Cyc,LowT     = k_ref exp(+Ea/Rg (1/T-1/T_Ref)) exp(beta (I_Ch-I_Ref)/C0)    Eq. 18
+  k_Cyc,LowT,HS  = k_ref exp(+Ea/Rg (1/T-1/T_Ref)) exp(beta (I_Ch-I_Ref)/C0)
+                   * (sgn(SOC-SOC_Ref)+1)/2                                     Eq. 21
+  Ua(SOC): anode OCP, Eq. A1 with x_a(SOC) linear (Eq. A2, Table AI)
+
+Eq. 9 note: the PDF text layout leaves it ambiguous whether +k0 sits inside the second
+exponential. We put it outside ("an additional constant offset"): inside, exp(k0) would be
+a constant factor indistinguishable from k_Cal,Ref, so k0 could not have been fitted.
+
+Pack scaling (ADR 005): pack current and Ah are divided by `pack.cells_parallel` before
+the model sees them; the result (a fraction of capacity) applies to the whole pack.
+Outputs are in percentage points of SoH (fraction x 100).
+
+Every increment is booked to a bucket by battery state at that moment:
 road (ON_VEHICLE), charger (CHARGING), shelf (ON_SHELF / COOLING / FAULT).
 """
 
@@ -27,69 +42,129 @@ from bg.common.config import Params
 
 BUCKET_ROAD, BUCKET_CHARGER, BUCKET_SHELF = 0, 1, 2
 BUCKET_NAMES = ("road", "charger", "shelf")
-SECONDS_PER_DAY = 86400.0
+SECONDS_PER_HOUR = 3600.0
 
 
 @dataclass(frozen=True)
 class AgingParams:
-    r: float
-    cal_k_ref: float
-    cal_t_ref_k: float
+    rg: float
+    faraday: float
+    t_ref_k: float
+    cal_k_ref: float  # 1/sqrt(h)
     cal_ea: float
-    cal_soc_f0: float
-    cyc_k: float
-    cyc_t_ref_k: float
-    cyc_ea: float
-    cyc_ref_c: float
-    cyc_c_slope: float
-    cyc_low_soc: float
-    cyc_low_soc_extra: float
+    alpha: float
+    k0: float
+    ua_ref: float
+    xa_0: float
+    xa_100: float
+    ht_k_ref: float  # 1/sqrt(Ah)
+    ht_ea: float
+    lt_k_ref: float  # 1/sqrt(Ah)
+    lt_ea: float
+    lt_beta_h: float
+    hs_k_ref: float  # 1/Ah
+    hs_ea: float
+    hs_beta_h: float
+    hs_soc_ref: float  # %
+    i_ch_ref_a: float
+    c0_ah: float
+    cells_parallel: float
 
     @classmethod
     def from_params(cls, p: Params) -> AgingParams:
+        a = "aging."
         return cls(
-            r=p("aging.gas_constant"),
-            cal_k_ref=p("aging.calendar.k_ref_pct_per_sqrt_day"),
-            cal_t_ref_k=p("aging.calendar.t_ref_c") + 273.15,
-            cal_ea=p("aging.calendar.ea_j_per_mol"),
-            cal_soc_f0=p("aging.calendar.soc_factor_at_0"),
-            cyc_k=p("aging.cycle.k_pct_per_fec"),
-            cyc_t_ref_k=p("aging.cycle.t_ref_c") + 273.15,
-            cyc_ea=p("aging.cycle.ea_j_per_mol"),
-            cyc_ref_c=p("aging.cycle.ref_c_rate"),
-            cyc_c_slope=p("aging.cycle.c_rate_slope"),
-            cyc_low_soc=p("aging.cycle.low_soc_threshold_pct"),
-            cyc_low_soc_extra=p("aging.cycle.low_soc_extra_factor"),
+            rg=p(a + "gas_constant"),
+            faraday=p(a + "faraday_constant"),
+            t_ref_k=p(a + "t_ref_k"),
+            cal_k_ref=p(a + "calendar.k_ref_per_sqrt_h"),
+            cal_ea=p(a + "calendar.ea_j_per_mol"),
+            alpha=p(a + "calendar.alpha"),
+            k0=p(a + "calendar.k0"),
+            ua_ref=p(a + "calendar.ua_ref_v"),
+            xa_0=p(a + "anode.x_at_soc0"),
+            xa_100=p(a + "anode.x_at_soc100"),
+            ht_k_ref=p(a + "cycle_high_t.k_ref_per_sqrt_ah"),
+            ht_ea=p(a + "cycle_high_t.ea_j_per_mol"),
+            lt_k_ref=p(a + "cycle_low_t.k_ref_per_sqrt_ah"),
+            lt_ea=p(a + "cycle_low_t.ea_j_per_mol"),
+            lt_beta_h=p(a + "cycle_low_t.beta_h"),
+            hs_k_ref=p(a + "cycle_low_t_high_soc.k_ref_per_ah"),
+            hs_ea=p(a + "cycle_low_t_high_soc.ea_j_per_mol"),
+            hs_beta_h=p(a + "cycle_low_t_high_soc.beta_h"),
+            hs_soc_ref=p(a + "cycle_low_t_high_soc.soc_ref_pct"),
+            i_ch_ref_a=p(a + "i_ch_ref_a"),
+            c0_ah=p(a + "c0_ah"),
+            cells_parallel=p("pack.cells_parallel"),
         )
 
 
-def _arrhenius(temp_c: np.ndarray, ea: float, r: float, t_ref_k: float) -> np.ndarray:
-    return np.exp(-ea / r * (1.0 / (temp_c + 273.15) - 1.0 / t_ref_k))
+def anode_ocp(x: np.ndarray) -> np.ndarray:
+    """Graphite anode open-circuit potential Ua(x_a) [V], Schimpe 2018 Eq. A1."""
+    x = np.asarray(x, dtype=float)
+    return (
+        0.6379
+        + 0.5416 * np.exp(-305.5309 * x)
+        + 0.044 * np.tanh(-(x - 0.1958) / 0.1088)
+        - 0.1978 * np.tanh((x - 1.0571) / 0.0854)
+        - 0.6875 * np.tanh((x + 0.0117) / 0.0529)
+        - 0.0175 * np.tanh((x - 0.5692) / 0.0875)
+    )
 
 
-def calendar_rate(temp_c: np.ndarray, soc: np.ndarray, ap: AgingParams) -> np.ndarray:
-    """k in % SoH per sqrt(day)."""
-    f_soc = ap.cal_soc_f0 + (1.0 - ap.cal_soc_f0) * np.clip(soc, 0, 100) / 100.0
-    return ap.cal_k_ref * _arrhenius(temp_c, ap.cal_ea, ap.r, ap.cal_t_ref_k) * f_soc
+def anode_ocp_at_soc(soc_pct: np.ndarray, ap: AgingParams) -> np.ndarray:
+    """Ua(SOC) via Eq. A2: x_a linear in SOC between Table AI end points."""
+    s = np.clip(np.asarray(soc_pct, dtype=float), 0.0, 100.0) / 100.0
+    return anode_ocp(ap.xa_0 + s * (ap.xa_100 - ap.xa_0))
 
 
-def cycle_stress(
-    temp_c: np.ndarray, soc: np.ndarray, c_rate: np.ndarray, ap: AgingParams
-) -> np.ndarray:
-    f_c = 1.0 + ap.cyc_c_slope * np.maximum(0.0, c_rate - ap.cyc_ref_c)
-    f_dod = 1.0 + ap.cyc_low_soc_extra * np.clip((ap.cyc_low_soc - soc) / ap.cyc_low_soc, 0, 1)
-    f_t = _arrhenius(temp_c, ap.cyc_ea, ap.r, ap.cyc_t_ref_k)
-    return f_c * f_dod * f_t
+def _inv_t(temp_c) -> np.ndarray:
+    return 1.0 / (np.asarray(temp_c, dtype=float) + 273.15)
+
+
+def calendar_rate(temp_c, soc_pct, ap: AgingParams) -> np.ndarray:
+    """k_Cal(T, SOC) in 1/sqrt(h) (fraction of capacity), Eq. 9."""
+    f_t = np.exp(-ap.cal_ea / ap.rg * (_inv_t(temp_c) - 1.0 / ap.t_ref_k))
+    tafel = np.exp(
+        ap.alpha * ap.faraday / (ap.rg * ap.t_ref_k) * (ap.ua_ref - anode_ocp_at_soc(soc_pct, ap))
+    )
+    return ap.cal_k_ref * f_t * (tafel + ap.k0)
+
+
+def cycle_rates(temp_c, soc_pct, i_ch_cell_a, ap: AgingParams):
+    """(k_HighT [1/sqrt(Ah)], k_LowT [1/sqrt(Ah)], k_LowT,HighSOC [1/Ah]), Eqs. 15, 18, 21."""
+    d = _inv_t(temp_c) - 1.0 / ap.t_ref_k
+    di = (np.asarray(i_ch_cell_a, dtype=float) - ap.i_ch_ref_a) / ap.c0_ah
+    k_ht = ap.ht_k_ref * np.exp(-ap.ht_ea / ap.rg * d)
+    k_lt = ap.lt_k_ref * np.exp(ap.lt_ea / ap.rg * d) * np.exp(ap.lt_beta_h * di)
+    step = (np.sign(np.asarray(soc_pct, dtype=float) - ap.hs_soc_ref) + 1.0) / 2.0
+    k_hs = ap.hs_k_ref * np.exp(ap.hs_ea / ap.rg * d) * np.exp(ap.hs_beta_h * di) * step
+    return k_ht, k_lt, k_hs
 
 
 class AgingTruth:
-    """Per-battery true capacity loss, total and by bucket."""
+    """Per-battery true capacity loss (% SoH points), total and by bucket.
 
-    def __init__(self, ap: AgingParams, prior_cal_loss: np.ndarray, prior_cyc_loss: np.ndarray):
+    State per pack: calendar age tau [h] and per-cell throughput phi_Tot, phi_Ch [Ah], the
+    integration variables of Eq. 24.
+    """
+
+    def __init__(
+        self,
+        ap: AgingParams,
+        prior_cal_loss: np.ndarray,
+        prior_cyc_loss: np.ndarray,
+        age_h: np.ndarray,
+        phi_tot_ah: np.ndarray,
+        phi_ch_ah: np.ndarray,
+    ):
         n = prior_cal_loss.shape[0]
         self.ap = ap
         self.prior_cal = prior_cal_loss.astype(float).copy()
         self.prior_cyc = prior_cyc_loss.astype(float).copy()
+        self.tau = age_h.astype(float).copy()
+        self.phi_tot = phi_tot_ah.astype(float).copy()
+        self.phi_ch = phi_ch_ah.astype(float).copy()
         # Loss accrued during the simulation, by bucket: shape (3, n)
         self.cal_by_bucket = np.zeros((3, n))
         self.cyc_by_bucket = np.zeros((3, n))
@@ -110,18 +185,26 @@ class AgingTruth:
         current_a: np.ndarray,
         bucket: np.ndarray,
         dt_s: float,
-        capacity_ah: float,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Advance all batteries by dt. Returns (d_cal, d_cyc) for this step."""
-        dt_days = dt_s / SECONDS_PER_DAY
-        k = calendar_rate(temp_c, soc, self.ap)
-        t_eq = (self.cal_total / k) ** 2
-        d_cal = k * (np.sqrt(t_eq + dt_days) - np.sqrt(t_eq))
+        """Advance all packs by dt (pack current, > 0 discharging). Returns (d_cal, d_cyc)."""
+        ap = self.ap
+        dt_h = dt_s / SECONDS_PER_HOUR
+        i_cell = np.asarray(current_a, dtype=float) / ap.cells_parallel
+        i_ch = np.maximum(-i_cell, 0.0)
+        d_tot = np.abs(i_cell) * dt_h
+        d_ch = i_ch * dt_h
 
-        i_abs = np.abs(current_a)
-        d_fec = i_abs * dt_s / 3600.0 / (2.0 * capacity_ah)
-        c_rate = i_abs / capacity_ah
-        d_cyc = self.ap.cyc_k * d_fec * cycle_stress(temp_c, soc, c_rate, self.ap)
+        tau1 = self.tau + dt_h
+        d_cal = calendar_rate(temp_c, soc, ap) * (np.sqrt(tau1) - np.sqrt(self.tau))
+        k_ht, k_lt, k_hs = cycle_rates(temp_c, soc, i_ch, ap)
+        tot1, ch1 = self.phi_tot + d_tot, self.phi_ch + d_ch
+        d_cyc = (
+            k_ht * (np.sqrt(tot1) - np.sqrt(self.phi_tot))
+            + k_lt * (np.sqrt(ch1) - np.sqrt(self.phi_ch))
+            + k_hs * d_ch
+        )
+        self.tau, self.phi_tot, self.phi_ch = tau1, tot1, ch1
+        d_cal, d_cyc = 100.0 * d_cal, 100.0 * d_cyc
 
         self.cal_by_bucket[bucket, self._idx] += d_cal
         self.cyc_by_bucket[bucket, self._idx] += d_cyc

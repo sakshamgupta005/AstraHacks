@@ -32,7 +32,8 @@ from bg.ledger.attribution import BUCKET_ROAD, R_DEEP, R_OVER, REASONS
 from bg.ledger.engine import LedgerEngine, telemetry_columns
 from bg.sim.drivers import SEGMENTS
 from bg.sim.policies.baseline import BaselinePolicy
-from bg.sim.world import World, sim_start
+from bg.sim.policies.scheduler import OvernightScheduler
+from bg.sim.world import STATE_TO_BUCKET, World, sim_start
 
 log = logging.getLogger("bg.proof")
 WEEK_S = 7 * 86400.0
@@ -44,16 +45,20 @@ def main() -> None:
     ap.add_argument("--days", type=float, default=14)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--policy", choices=["baseline", "scheduler"], default="baseline")
     a = ap.parse_args()
     setup_logging("INFO")
 
     cfg, params = load_sim_config(), load_params()
     bad = dict(cfg["bad_actors"], enabled=True)
     start = sim_start(cfg, "fast-forward")
-    world = World(cfg, params, BaselinePolicy(params), start, a.batteries, a.seed, bad)
+    policy = BaselinePolicy(params) if a.policy == "baseline" else OvernightScheduler(params)
+    world = World(cfg, params, policy, start, a.batteries, a.seed, bad)
     ff = cfg["modes"]["fast_forward"]
     tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
-    out = Path(a.out or project_root() / "data" / "proof" / f"seed{a.seed}")
+    suffix = "" if a.policy == "baseline" else f"_{a.policy}"
+    out = Path(a.out or project_root() / "data" / "proof" / f"seed{a.seed}{suffix}")
+    tz_s = float(cfg["world"]["timezone_offset_hours"]) * 3600.0
     out.mkdir(parents=True, exist_ok=True)
 
     # What the company knows: registry rows (ids, segment, zone, commissioning date).
@@ -100,7 +105,13 @@ def main() -> None:
         "stn_swaps": np.zeros((n_s, n_w)),
         "day_total": np.zeros(n_days),
         "unattributed_road_wear": np.zeros(1),
+        # wear by local hour of day (evaluation of opening hours / overnight charging)
+        "led_hour_bucket": np.zeros((24, 3)),
+        "led_hour_parts": np.zeros((24, nr)),
+        "truth_hour_bucket": np.zeros((24, 3)),
+        "truth_hour_shelf_full": np.zeros(24),  # shelf wear while SoC >= full_soc_pct
     }
+    full_soc = float(params("charging.full_soc_pct"))
 
     def add(ib) -> None:
         if ib.n == 0:
@@ -109,6 +120,9 @@ def main() -> None:
         np.add.at(acc["batt_total"], (b, bk), ib.total)
         np.add.at(acc["batt_unavoidable"], (b, bk), ib.unavoidable)
         np.add.at(acc["batt_parts"], b, ib.parts)
+        hr = (((ib.t1 + tz_s) % 86400.0) // 3600.0).astype(int)
+        np.add.at(acc["led_hour_bucket"], (hr, bk), ib.total)
+        np.add.at(acc["led_hour_parts"], hr, ib.parts)
         day = np.minimum(((ib.t1 - t_start) // 86400).astype(int), n_days - 1)
         np.add.at(acc["day_total"], day, ib.total)
         wk = np.minimum(((ib.t1 - t_start) // WEEK_S).astype(int), n_w - 1)
@@ -135,6 +149,11 @@ def main() -> None:
         prev = elapsed
         ev = world.step(tick)
         elapsed += tick
+        h = int(world.local_hour(world.now)) % 24
+        tb = STATE_TO_BUCKET[world.state]
+        acc["truth_hour_bucket"][h] += np.bincount(tb, weights=world.last_wear, minlength=3)
+        shelf_full = (tb == 2) & (world.soc >= full_soc)
+        acc["truth_hour_shelf_full"][h] += world.last_wear[shelf_full].sum()
         due = world.due_for_report(prev, elapsed, interval)
         recs = world.telemetry(due)
         t0 = time.monotonic()
@@ -197,6 +216,7 @@ def main() -> None:
     )
     meta = {
         "seed": a.seed,
+        "policy": a.policy,
         "batteries": n_b,
         "drivers": n_d,
         "stations": n_s,
@@ -209,6 +229,7 @@ def main() -> None:
         "swaps": n_swaps,
         "charge_sessions": world.counters.sessions,
         "partial_swaps": world.counters.partial_swaps,
+        "drivers_at_zero_soc_end": int((world.soc[world.driver_batt] <= 0).sum()),
         "stranded": world.counters.stranded,
         "gaps_skipped": engine.gaps_skipped,
         "wall_s": round(wall, 1),

@@ -34,7 +34,7 @@ class PackSpec:
 
     @classmethod
     def from_params(cls, p: Params) -> PackSpec:
-        cells = p("battery.series_cells")
+        cells = p("pack.cells_series")
         return cls(
             nominal_v=float(p("battery.nominal_voltage_v")),
             nominal_kwh=float(p("battery.nominal_kwh")),

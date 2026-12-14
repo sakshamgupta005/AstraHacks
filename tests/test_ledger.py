@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def rp(params):
 def test_hotter_means_more_fade(ep):
     temps = np.array([20.0, 30.0, 40.0, 50.0])
     cal = calendar_fade(ep, temps, 80.0, 1.0, 365.0)
-    cyc = cycle_fade(ep, temps, 1.0, 25.0, 0.5, CAP)
+    cyc = cycle_fade(ep, temps, 1.0, 25.0, 0.5, CAP, 365.0)
     assert np.all(np.diff(cal) > 0)
     assert np.all(np.diff(cyc) > 0)
 
@@ -56,17 +57,36 @@ def test_higher_shelf_soc_means_more_calendar_fade(ep):
     assert np.all(np.diff(calendar_fade(ep, 35.0, socs, 1.0, 365.0)) > 0)
 
 
-def test_deeper_discharge_means_more_cycle_fade(ep):
+def test_depth_of_discharge_is_off_by_default(ep, rp):
+    """Schimpe et al. 2018 find no cycle-depth effect, so DoD stress is behind a flag (off)."""
+    socs = np.array([30.0, 20.0, 10.0, 3.0, 0.0])
+    assert not ep.dod_enabled
+    assert np.all(dod_factor(ep, socs) == 1.0)
+    iv = _one(BUCKET_ROAD, soc0=6, soc1=3)
+    iv.bucket = iv.bucket.astype(int)
+    assert attribute(iv, ep, rp, CAP).parts[0, R["DEEP_DISCHARGE"]] == 0
+
+
+def test_deeper_discharge_means_more_cycle_fade_when_enabled(ep):
+    on = replace(ep, dod_enabled=True)
     socs = np.array([30.0, 20.0, 10.0, 3.0, 0.0])  # deeper ->
-    fd = dod_factor(ep, socs)
-    cyc = cycle_fade(ep, 30.0, fd, 10.0, 0.2, CAP)
+    cyc = cycle_fade(on, 30.0, dod_factor(on, socs), 10.0, 0.2, CAP, 365.0)
     assert np.all(np.diff(cyc) >= 0)
     assert cyc[-1] > cyc[0]
 
 
+def test_younger_packs_wear_more_per_cycle(ep):
+    ages = np.array([30.0, 365.0, 700.0])
+    assert np.all(np.diff(cycle_fade(ep, 30.0, 1.0, 10.0, 0.5, CAP, ages)) < 0)
+
+
 def test_more_throughput_and_c_rate_mean_more_cycle_fade(ep):
-    assert cycle_fade(ep, 30.0, 1.0, 20.0, 0.5, CAP) > cycle_fade(ep, 30.0, 1.0, 10.0, 0.5, CAP)
-    assert cycle_fade(ep, 30.0, 1.0, 10.0, 1.5, CAP) > cycle_fade(ep, 30.0, 1.0, 10.0, 0.5, CAP)
+    assert cycle_fade(ep, 30.0, 1.0, 20.0, 0.5, CAP, 365.0) > cycle_fade(
+        ep, 30.0, 1.0, 10.0, 0.5, CAP, 365.0
+    )
+    assert cycle_fade(ep, 30.0, 1.0, 10.0, 1.5, CAP, 365.0) > cycle_fade(
+        ep, 30.0, 1.0, 10.0, 0.5, CAP, 365.0
+    )
 
 
 # ------------------------------------------------------------------ attribution
@@ -134,16 +154,16 @@ def test_good_behaviour_has_no_avoidable_wear(ep, rp):
 
 def test_bad_behaviour_gets_the_right_reason(ep, rp):
     cases = [
-        (_one(BUCKET_ROAD, soc0=6, soc1=3), "DEEP_DISCHARGE"),
         (_one(BUCKET_ROAD, load_ratio=1.5), "OVERLOAD"),
         (_one(BUCKET_CHARGER, temp_c=60, ambient_c=30, soc0=50, soc1=54), "HOT_CHARGE"),
         (_one(BUCKET_CHARGER, ah=12.0, soc0=50, soc1=74), "FAST_CHARGE"),
         (_one(BUCKET_SHELF, temp_c=42, ambient_c=30, soc0=40, soc1=40, ah=0), "HOT_SHELF"),
         (_one(BUCKET_SHELF, soc0=100, soc1=100, ah=0, full_for_s=3 * 3600), "FULL_DWELL"),
     ]
-    for iv, reason in cases:
+    deep = (_one(BUCKET_ROAD, soc0=6, soc1=3), "DEEP_DISCHARGE")
+    for (iv, reason), e in [*((c, ep) for c in cases), (deep, replace(ep, dod_enabled=True))]:
         iv.bucket = iv.bucket.astype(int)
-        a = attribute(iv, ep, rp, CAP)
+        a = attribute(iv, e, rp, CAP)
         assert a.parts[0, R[reason]] > 0, reason
         assert a.parts[0].argmax() == R[reason], reason
 
@@ -199,7 +219,7 @@ def test_owner_mapping_in_ledger_rows(params):
     eng = _engine(params)
     eng.on_handouts(["B0"], ["D1"], np.array([T0 - 60]))
     batches = []
-    # B0: driven hard by D1 (deep + overloaded): 12 km on 3 % SoC... ending at 2 %
+    # B0: driven hard by D1 (deep + overloaded; only the overload counts), ending at 2 %
     batches.append(_sample(eng, 0, T0, 8, 32, "ON_VEHICLE", odo=1000))
     batches.append(_sample(eng, 0, T0 + 600, 2, 33, "ON_VEHICLE", odo=1001))
     # B1: hot shelf at S1, sitting full for hours
@@ -210,9 +230,9 @@ def test_owner_mapping_in_ledger_rows(params):
     ib = _concat([x for x in batches if x.n])
     rows = ledger_rows(ib, eng, (datetime.now(UTC), datetime.now(UTC)), sp, "baseline")
     by = {(r[0], r[6]): r for r in rows}
-    deep = by[("B0", "DEEP_DISCHARGE")]
-    assert deep[4:6] == ("driver", "D1") and deep[11] == "D1"
-    assert by[("B0", "OVERLOAD")][4:6] == ("driver", "D1")
+    over = by[("B0", "OVERLOAD")]
+    assert over[4:6] == ("driver", "D1") and over[11] == "D1"
+    assert ("B0", "DEEP_DISCHARGE") not in by  # DoD off (Schimpe et al. 2018)
     assert by[("B1", "HOT_SHELF")][4:6] == ("shop", "S1")
     assert by[("B1", "FULL_DWELL")][4:6] == ("policy", "baseline")
     unav = by[("B0", "UNAVOIDABLE")]
