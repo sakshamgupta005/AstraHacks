@@ -585,8 +585,10 @@ not caused by the scheduler. Details, sensitivity table and savings calculator
 (₹21–54 crore/yr, assumptions labelled) are in `docs/savings.md` §4 and §6.
 
 **Bug found in the sweep:** `--set` cast overrides to the YAML type, and
-`scheduler.forecast_noise_frac` was the int `0`, so ±30/50 % noise ran as 0. Fixed (default `0.0`;
-`proof_run` now refuses an override that loses its value). The two noise sweeps were rerun.
+`scheduler.forecast_noise_frac` was the int `0`, so ±30/50 % noise ran as 0. Fixed in `6c0ebc9`
+(day4: fractional values of int params are kept). The two noise sweeps were rerun; ±50 % ran
+after the day4 merge, whose scheduler reproduces the pre-merge reference sweep exactly
+(truth 374.803, stranded 4, partial 336).
 
 ### Day 3 status
 Done: per-station hours + blocked-by-closure; partial swaps defined; live forecast
@@ -594,8 +596,9 @@ Done: per-station hours + blocked-by-closure; partial swaps defined; live foreca
 and compliance sweep; May + December; sensitivity table + PNG; savings calculator;
 `/forecast/stations/{id}`, `/stations/{id}/plan`, `/experiments/latest`; shop care with a
 frozen reference; ADR-006.
-Not done: `/stations/{id}/plan` uses the older rules (known gap above); no experiment
-published from these runs yet; no field data anywhere.
+Not done: no experiment published from these runs yet; no field data anywhere. The
+known gap above is closed by the day4 merge (`/stations/{id}/plan` now calls
+`bg.scheduler.core.plan_station`, the simulator's planner).
 
 ### Decisions needed
 1. The ₹20,000 pack cost in the calculator vs the ledger's ₹45,000 placeholder: which one?
