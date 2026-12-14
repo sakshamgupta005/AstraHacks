@@ -271,6 +271,11 @@ class World:
             p, float(p("charging.default_c_rate")), float(p("charging.baseline_target_soc_pct"))
         )
         self.cycles_since_full = np.zeros(n, dtype=np.int32)
+        # capacity-advisor evidence: every swap attempt and charger time per station
+        self.attempts: list[
+            tuple[float, int, float, int]
+        ] = []  # (elapsed s, station, soc_in, 0 full/1 partial/2 stranded)
+        self.chg_seconds = np.zeros(n_stn)
         self.offer_waiting = np.full(n_drv, -1, dtype=np.int32)  # station a driver waits at
         self._rng_offer = np.random.default_rng((self.seed, 9005))
         pack_wh = float(p("battery.nominal_kwh")) * 1000.0
@@ -382,6 +387,7 @@ class World:
         )
         self.soc[idx] = new_soc
         self.current[idx] = cur
+        np.add.at(self.chg_seconds, self.station[idx], dt_s)
         self.chg_energy[idx] += energy
         self.chg_max_temp[idx] = np.maximum(self.chg_max_temp[idx], self.temp[idx])
         day = int((self.now + self.tz).timestamp() // 86400)
@@ -505,6 +511,7 @@ class World:
                 break
         else:
             self.counters.stranded += 1  # no useful pack at either station
+            self.attempts.append((elapsed_s(self), tries[0], float(self.soc[b_in]), 2))
             self.offer_waiting[drv] = -1
             return
         if self.offer.enabled and self.soc[out] < self.full_soc:
@@ -545,6 +552,9 @@ class World:
         self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
         if self.loyalty is not None:
             self.loyalty.on_swap(self, drv, s, self.now)
+        self.attempts.append(
+            (elapsed_s(self), s, float(self.soc[b_in]), int(soc_out < self.full_soc))
+        )
         if soc_out < self.full_soc:
             self.counters.partial_swaps += 1
         ev.swaps.append(

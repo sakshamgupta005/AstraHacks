@@ -88,6 +88,11 @@ def main() -> None:
     else:
         policy = OvernightScheduler(params, compliance=a.compliance)
     world = World(cfg, params, policy, start, a.batteries, a.seed, bad)
+    inv0 = world.inventory  # each station's shelf at t0 (capacity advisor replays from it)
+    station_init = [
+        [float(world.soc[b]) for b in (*inv0.ready[s], *inv0.charging[s], *inv0.waiting[s])]
+        for s in range(world.stations.n)
+    ]
     if a.intent_adoption > 0 or a.offpeak_share > 0:
         from bg.loyalty.sim import LoyaltySim
 
@@ -370,6 +375,20 @@ def main() -> None:
         "ledger_rows_per_s": round(n_tel / max(t_ledger, 1e-9)),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    att = np.array(world.attempts, dtype=float).reshape(-1, 4)
+    np.savez_compressed(
+        out / "capacity.npz",
+        attempts=att,
+        chg_seconds=world.chg_seconds,
+        n_chargers=world.stations.n_chargers,
+        open_h=world.open_h,
+        close_h=world.close_h,
+        station_ids=np.array(world.station_ids),
+        duration_s=duration,
+        start_ts=start.timestamp(),
+        tz_s=tz_s,
+    )
+    (out / "station_init.json").write_text(json.dumps(station_init))
     log.info("done %s", kv(**meta))
 
 
