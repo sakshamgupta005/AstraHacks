@@ -229,6 +229,32 @@ python scripts/make_figures.py data/proof/seed1042 docs/figures  # any Python wi
 Useful URLs: API docs <http://localhost:8000/docs>, Redpanda console
 <http://localhost:8080>.
 
+### Run the demo in one command
+
+```bash
+docker compose -p bg-demo --profile app up -d --build --wait     # or: make demo
+```
+
+This builds the images and starts Redpanda, TimescaleDB and Redis. It creates the topics, runs
+the migrations and seeds a demo world (50k packs, 26 h of simulated history). It then starts
+ingest, the wear ledger, the scheduler, the data-source worker and the API, each with a
+healthcheck. Cold start from nothing (`docker compose -p bg-demo --profile app --profile sim down -v`, then `up`): **155 s** until every service is healthy (measured 14 Dec 2026, 12-core laptop, Docker 8 GB, image layers cached; the 26 h history takes 123 s of that). Ingest then needs about 4 more minutes to drain the 2.7M history messages. Until it has, `/v1/stats/live` shows a large `ledger_lag_s`.
+
+- API and OpenAPI: <http://localhost:8000/docs>. Keys go in `X-API-Key`: `demo-shop`, `demo-driver`, `demo-company`.
+- Views: `/v1/shop/stations/STN0012`, `/v1/driver/DRV000001`, `/v1/company/stations`.
+- Live map feed: `ws://localhost:8000/v1/live/ws?api_key=demo-company`. Counters: `/v1/stats/live`.
+- Live data: `make demo-live` adds the 50k realtime simulator (`SIM_MINUTES`, default 10) and prints sustained numbers.
+- Speed: `POST /v1/sim/clock {"speed": 60}` changes the sim speed.
+- Data sources: `POST /v1/sources/fleetx {"active": true}` switches on the external feed. `python scripts/foreign_feed.py` produces one.
+- Ports clash with the dev stack? Set `API_PORT`, `PG_PORT`, `REDIS_PORT`, `KAFKA_PORT`.
+- Stop: `docker compose -p bg-demo --profile app --profile sim down` (add `-v` to wipe the data).
+
+Field profile replay (no Docker needed):
+
+```bash
+make demo-replay STATION=STN0012 PROFILE=profiles/field_template.yaml
+```
+
 ## 9. Honesty & data
 
 - **All data is synthetic.** We have no Battery Smart data and we scrape nothing. The
