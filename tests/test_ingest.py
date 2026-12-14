@@ -81,6 +81,12 @@ class FakePipe:
     def zrem(self, key, member):
         self.ops.append(("zrem", key, member))
 
+    def sadd(self, key, member):
+        self.ops.append(("sadd", key, member))
+
+    def srem(self, key, member):
+        self.ops.append(("srem", key, member))
+
     async def execute(self):
         out = []
         for op, key, arg in self.ops:
@@ -94,6 +100,12 @@ class FakePipe:
                 self.store.setdefault(key, {}).update(arg)
                 out.append(1)
             elif op == "zrem":
+                self.store.get(key, {}).pop(arg, None)
+                out.append(1)
+            elif op == "sadd":
+                self.store.setdefault(key, {})[arg] = 1
+                out.append(1)
+            elif op == "srem":
                 self.store.get(key, {}).pop(arg, None)
                 out.append(1)
         self.ops = []

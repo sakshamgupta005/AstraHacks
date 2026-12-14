@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from bg.api.auth import require
 from bg.api.routes import batteries, health, ledger, planning, stations, stats
-from bg.api.v1 import company, driver, shop
+from bg.api.v1 import company, driver, live, shop
 from bg.common.config import settings
 
 
@@ -46,6 +46,7 @@ TAGS = [
     {"name": "v1: driver", "description": "Pack, nearby stations, intents, coins, offers"},
     {"name": "v1: company", "description": "Wear by station, RM list, savings, loyalty, capacity"},
     {"name": "v1: data", "description": "Forecast, plan, ledger and scores (company key)"},
+    {"name": "v1: live", "description": "Live map WebSocket, live stats, sim clock, sources"},
 ]
 
 app = FastAPI(
@@ -66,5 +67,6 @@ app.include_router(planning.router)
 app.include_router(shop.router)
 app.include_router(driver.router)
 app.include_router(company.router)
+app.include_router(live.router)
 for r in (batteries.router, stations.router, ledger.router, planning.router):
     app.include_router(r, prefix="/v1", tags=["v1: data"], dependencies=[require("company")])

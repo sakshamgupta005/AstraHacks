@@ -378,6 +378,9 @@ async def amain(args: argparse.Namespace) -> None:
         lateness_s=args.lateness,
         battery_prefix=args.prefix,
     )
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(cfg.redis_url, decode_responses=True)
     try:
         if args.start:
             await worker.ensure_partitions(datetime.fromisoformat(args.start))
@@ -398,11 +401,28 @@ async def amain(args: argparse.Namespace) -> None:
                     rows_per_s=round(done["telemetry_rows"] / wall) if wall else 0,
                 ),
             )
+            lag = await pool.fetchval("SELECT extract(epoch FROM max(ts)) FROM telemetry")
+            mark = await pool.fetchval(
+                "SELECT extract(epoch FROM min(processed_until)) FROM ledger_watermark "
+                "WHERE ns = $1",
+                args.ns,
+            )
+            await r.hset(  # heartbeat + lag for /v1/stats/live and the compose healthcheck
+                f"ledger:stats:{args.ns}",
+                mapping={
+                    "windows": done["windows"],
+                    "rows_per_s": round(done["telemetry_rows"] / wall) if wall else 0,
+                    "lag_s": round(float(lag) - float(mark), 1) if lag and mark else -1,
+                    "updated_at": time.time(),
+                },
+            )
+            await r.expire(f"ledger:stats:{args.ns}", int(args.poll * 3) + 30)
             if args.once:
                 break
             await asyncio.sleep(args.poll)
     finally:
         await pool.close()
+        await r.aclose()
 
 
 def main() -> None:

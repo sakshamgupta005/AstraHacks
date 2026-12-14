@@ -1,0 +1,46 @@
+# Data sources for the live system, and how a foreign feed maps onto our telemetry contract
+# (docs/data-contracts.md, bg.common.schemas.BatteryTelemetry).
+#
+# kind:
+#   simulator          the built-in simulator (bg.live.sim_service) publishes telemetry.v1
+#   replay_file        a CSV/Parquet file already in our schema, replayed onto telemetry.v1
+#   external_producer  anything publishing on `topic`; `fields` maps its names and units
+#                      onto ours (omit `fields` if it already speaks our schema on telemetry.v1)
+# data_mode is what every live payload is labelled with while the source is active.
+# Switch sources at runtime: POST /v1/sources/{name} {"active": true|false}.
+
+sources:
+  simulator:
+    kind: simulator
+    data_mode: simulated
+    default_active: true
+
+  replay_demo:
+    kind: replay_file
+    data_mode: replay
+    path: data/replay/demo.csv        # our schema, one row per reading; .parquet also works
+    speed: 60                          # sim-seconds per wall second
+    default_active: false
+
+  fleetx:
+    kind: external_producer
+    data_mode: external
+    topic: ext.fleetx.v1              # scripts/foreign_feed.py publishes here
+    default_active: false
+    fields:                           # ours: {from: theirs, scale, offset, map}
+      battery_id: {from: device}
+      ts: {from: timestamp}
+      soc_pct: {from: charge_level, scale: 100}          # theirs: 0..1
+      temp_c: {from: temperature_celsius}
+      voltage_v: {from: pack_voltage}
+      current_a: {from: amps}
+      bms_soh_pct: {from: health}
+      cycle_count: {from: cycles}
+      lat: {from: gps.lat}
+      lon: {from: gps.lng}
+      state: {from: status, map: {DRIVING: ON_VEHICLE, PARKED: ON_VEHICLE, DOCKED: ON_SHELF, CHARGING: CHARGING}}
+      vehicle_id: {from: vehicle}
+    defaults:
+      nominal_kwh: 2.56
+      chemistry: LFP
+      schema_version: 1
