@@ -929,3 +929,31 @@ per day of the week); tighten `nudges.rush_soc_margin_pct` if that feels like sp
   read a renamed key). Now guarded by a test.
 - **Dead code:** no unreferenced functions in `src/`; the intent-forecast and coin paths are
   flag-guarded and referenced by the docs, so they stay.
+
+## Overnight chain results
+
+### Twin demo recording (20,000 packs, seed 2026, 14-day warm-up from 2026-04-20, demo from 2026-05-04) — measured
+Closure: STN0046 on day 2 (57 habitual drivers), neighbour STN0058. Wall time per side (s): {'baseline': 336.5, 'guardian': 579.9, 'guardian_no_notify': 577.6}.
+
+| side | day | rupees_lost | stranded | packs_full | partial_swaps | wait_min | wasted_trips |
+|---|---|---|---|---|---|---|---|
+| baseline | 1 (cumulative) | 284443.0 | 160.0 | 12448 | 252.0 | 0.0 | 0.0 |
+| baseline | 2 (cumulative) | 561205.0 | 285.0 | 12464 | 580.0 | 810.0 | 54.0 |
+| baseline | 3 (cumulative) | 822051.0 | 438.0 | 12460 | 831.0 | 810.0 | 54.0 |
+| guardian | 1 (cumulative) | 179866.0 | 106.0 | 1322 | 182.0 | 1030.7 | 0.0 |
+| guardian | 2 (cumulative) | 354505.0 | 221.0 | 1340 | 334.0 | 3147.9 | 21.0 |
+| guardian | 3 (cumulative) | 518878.0 | 336.0 | 1352 | 509.0 | 4214.5 | 21.0 |
+| guardian_no_notify | 1 (cumulative) | 179866.0 | 106.0 | 1322 | 182.0 | 1030.7 | 0.0 |
+| guardian_no_notify | 2 (cumulative) | 354694.0 | 221.0 | 1413 | 342.0 | 3666.9 | 55.0 |
+| guardian_no_notify | 3 (cumulative) | 519099.0 | 323.0 | 1441 | 505.0 | 5060.4 | 55.0 |
+
+### Headline re-run (20k × 14 d, seed 1042, current code, spare packs 2) — measured
+
+| run | wear (truth) | cut | stranded | partial |
+|---|---|---|---|---|
+| seed1042_h5_advisory60 | 2839.9 | 31.2 % | 398 | 7016 |
+| seed1042_h5_baseline | 4129.9 | — | 513 | 7781 |
+| seed1042_h5_dec_advisory60 | 1893.3 | 30.5 % | 398 | 7016 |
+| seed1042_h5_dec_baseline | 2725.4 | — | 513 | 7781 |
+| seed1042_h5_dec_scheduler | 1809.3 | 33.6 % | 426 | 6908 |
+| seed1042_h5_scheduler | 2702.1 | 34.6 % | 426 | 6908 |
