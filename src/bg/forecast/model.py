@@ -53,6 +53,7 @@ class ForecastParams:
     timing_floor_h: float
     intent_prob: float
     live_horizon_h: float = 1.0
+    z90_short: float = Z90  # P90 multiplier for windows <= live_horizon_h (conformal fit)
 
     @classmethod
     def from_params(cls, p: Params) -> ForecastParams:
@@ -68,6 +69,7 @@ class ForecastParams:
             timing_floor_h=p(f + "timing_floor_h"),
             intent_prob=p(f + "intent_prob"),
             live_horizon_h=p(f + "live_horizon_h"),
+            z90_short=p(f + "z90_short"),
         )
 
 
@@ -144,10 +146,15 @@ def live_expected(
 
 
 def combine(
-    live: np.ndarray, habit_near: np.ndarray, habit_rest: np.ndarray, fp: ForecastParams
+    live: np.ndarray,
+    habit_near: np.ndarray,
+    habit_rest: np.ndarray,
+    fp: ForecastParams,
+    horizon_h: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     p50 = np.maximum(fp.b_live * live + fp.b_habit * habit_near + habit_rest, 0.0)
-    p90 = p50 + Z90 * np.sqrt(fp.phi * p50 + fp.phi0)
+    short = horizon_h is not None and horizon_h <= fp.live_horizon_h
+    p90 = p50 + (fp.z90_short if short else Z90) * np.sqrt(fp.phi * p50 + fp.phi0)
     return p50, p90
 
 
@@ -299,7 +306,7 @@ class FleetForecaster:
         rest = habit - habit_near
         if not (live and vehicle_soc is not None):
             habit_near = habit_near / max(fp.b_habit, 1e-9)  # habit only: weight 1
-        p50, p90 = combine(lv, habit_near, rest, fp)
+        p50, p90 = combine(lv, habit_near, rest, fp, horizon_h)
         return {"p50": p50 + add, "p90": p90 + add, "live": lv, "habit": habit, "naive": naive}
 
 

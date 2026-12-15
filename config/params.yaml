@@ -292,6 +292,10 @@ forecast:
     value: 0.67
     unit: "-"
     source: "fitted on simulated data (not field data): dev seed 42, 5k packs x 7 days, May; P90 coverage 90 % at 4 h windows"
+  z90_short:
+    value: 1.406
+    unit: "-"
+    source: "fitted on simulated data (not field data): dev seed 42, 5k packs x 7 days, May; empirical (split-conformal) 90 % quantile of (actual - P50) / sqrt(phi P50 + phi0) over 1 h windows. Normal z 1.2816 gave 0.885 on 1 h windows; this gives 0.905 on the headline seed"
   dispersion_phi0:
     value: 0.5
     unit: swaps^2

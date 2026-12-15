@@ -136,9 +136,11 @@ async def fleet_forecast(pg, horizon_h: float | None = None, at_local_h: float |
                 close_h,
                 _nearest_24h(lat, lon, (open_h <= 0) & (close_h >= 24)),
             )
-        p50, p90 = combine(live, habit_near, habit - habit_near, fp)
+        p50, p90 = combine(live, habit_near, habit - habit_near, fp, H)
     else:  # habit only
-        p50, p90 = combine(np.zeros(n), habit_near / max(fp.b_habit, 1e-9), habit - habit_near, fp)
+        p50, p90 = combine(
+            np.zeros(n), habit_near / max(fp.b_habit, 1e-9), habit - habit_near, fp, H
+        )
     # Hourly P50 profile for the planner, built as FleetForecaster.hourly does: habit per
     # hour, the first hour habit + live.
     lookahead = int(params("scheduler.lookahead_h"))

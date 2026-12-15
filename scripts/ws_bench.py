@@ -40,7 +40,8 @@ async def viewer(url: str, sub: dict, seconds: float, out: dict) -> None:
             sizes.append(len(raw))
             build.append(m["build_ms"])
             lat.append((now - m["sent_at"]) * 1000)
-            out["points"] = len(m.get("batteries") or [])
+            b = m.get("batteries") or []
+            out["points"] = len(b["id"]) if isinstance(b, dict) else len(b)  # compact: delta rows
             out["sampled"], out["total"] = m.get("sampled"), m.get("total")
             out["data_mode"] = m.get("data_mode")
     out |= {

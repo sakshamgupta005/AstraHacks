@@ -10,6 +10,12 @@ is in view is sent:
   shelf packs at their station), capped at `cap` (default 5,000) with a spatially uniform
   sample (`sampled: true`, `total`);
 - station: the full shop view.
+District points are sent compact (Day 4 review, < 100 KB per update): columns, not rows;
+lon/lat as integers in 1e-4 degree (~11 m) steps from the frame's bbox corner; soc and temp
+rounded to whole numbers; state 0 vehicle / 1 at station. After the first (`full: true`)
+frame on a subscription only changed or new points are sent, plus `removed` ids; a full
+frame follows every `FULL_EVERY` frames. Send `"format": "rows"` for the old row list.
+Frames go out through permessage-deflate when the client offers it (browsers do).
 Every frame carries fleet totals and `data_mode` ("simulated" | "replay" | "external").
 """
 
@@ -258,7 +264,7 @@ def uniform_sample(lon: np.ndarray, lat: np.ndarray, cap: int, bbox) -> np.ndarr
     return order[np.argsort(rank, kind="stable")[:cap]]
 
 
-async def district_frame(app, district: str, bbox, cap: int) -> dict[str, Any]:
+async def district_frame(app, district: str, bbox, cap: int, fmt: str = "") -> dict[str, Any]:
     r = app.state.redis
     D = load_districts()
     if district not in D.names:
@@ -304,11 +310,27 @@ async def district_frame(app, district: str, bbox, cap: int) -> dict[str, Any]:
     )
     idx = np.nonzero(inv)[0]
     keep = idx[uniform_sample(lon[idx], lat[idx], cap, bbox)] if idx.size else idx
-    return {
+    head = {
         "district": district,
         "bbox": [float(x) for x in bbox],
         "total": int(idx.size),
         "sampled": bool(idx.size > keep.size),
+        "stations": st_out,
+    }
+    if fmt != "rows":
+        q = [
+            (
+                pts[j][0],
+                round((pts[j][1] - bbox[0]) * GRID),
+                round((pts[j][2] - bbox[1]) * GRID),
+                round(pts[j][3]),
+                -1 if pts[j][4] is None else round(pts[j][4]),
+                0 if pts[j][5] == "ON_VEHICLE" else 1,
+            )
+            for j in keep
+        ]
+        return head | {"_points": {p[0]: p[1:] for p in q}}
+    return head | {
         "batteries": [
             {
                 "id": pts[j][0],
@@ -320,8 +342,26 @@ async def district_frame(app, district: str, bbox, cap: int) -> dict[str, Any]:
             }
             for j in keep
         ],
-        "stations": st_out,
     }
+
+
+GRID = 10_000  # 1e-4 degree steps (~11 m)
+FULL_EVERY = 20  # frames between full district frames on one subscription
+COLS = ("lon", "lat", "soc", "temp", "state")
+
+
+def encode_points(points: dict[str, tuple], prev: dict[str, tuple] | None) -> dict[str, Any]:
+    """Columnar district points; a delta against `prev` if given (None = full frame)."""
+    send = points if prev is None else {b: v for b, v in points.items() if prev.get(b) != v}
+    cols = list(zip(*send.values(), strict=True)) if send else [()] * len(COLS)
+    out: dict[str, Any] = {
+        "full": prev is None,
+        "grid": GRID,
+        "batteries": {"id": list(send), **{c: list(v) for c, v in zip(COLS, cols, strict=True)}},
+    }
+    if prev is not None:
+        out["removed"] = [b for b in prev if b not in points]
+    return out
 
 
 async def frame(app, sub: dict[str, Any]) -> dict[str, Any]:
@@ -333,7 +373,11 @@ async def frame(app, sub: dict[str, Any]) -> dict[str, Any]:
         body = {"shop": await shop_view(app, sub["station_id"])}
     elif level == "district":
         body = await district_frame(
-            app, sub.get("district", ""), sub.get("bbox"), int(sub.get("cap", CAP))
+            app,
+            sub.get("district", ""),
+            sub.get("bbox"),
+            int(sub.get("cap", CAP)),
+            str(sub.get("format", "")),
         )
     else:
         body = await cached("city", 1.0, lambda: city_frame(app))
@@ -359,13 +403,15 @@ async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> No
     await ws.accept()
     sub: dict[str, Any] = {"level": "city"}
     interval = min(max(interval, 0.5), 5.0)
+    prev: dict[str, tuple] | None = None  # district points last sent (delta base)
+    n_since_full = 0
 
     async def reader():
-        nonlocal sub
+        nonlocal sub, prev
         while True:
             msg = await ws.receive_json()
             if isinstance(msg, dict):
-                sub = msg
+                sub, prev = msg, None  # new subscription: next frame is full
 
     task = asyncio.create_task(reader())
     try:
@@ -376,7 +422,14 @@ async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> No
                     if pr.role == "driver":
                         raise HTTPException(403, "station level needs a shop or company key")
                     check_scope(pr, station_id=str(sub.get("station_id")))
-                await ws.send_text(json.dumps(await frame(ws.app, sub), default=str))
+                f = await frame(ws.app, sub)
+                pts = f.pop("_points", None)
+                if pts is not None:
+                    base = prev if n_since_full < FULL_EVERY else None
+                    f |= encode_points(pts, base)
+                    n_since_full = 0 if base is None else n_since_full + 1
+                    prev = pts
+                await ws.send_text(json.dumps(f, default=str, separators=(",", ":")))
             except HTTPException as e:
                 await ws.send_text(json.dumps({"type": "error", "detail": e.detail}))
             except (KeyError, TypeError, ValueError, IndexError) as e:  # malformed subscription
