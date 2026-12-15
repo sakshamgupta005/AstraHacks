@@ -1,0 +1,126 @@
+{
+ "scenario": {
+  "seed": 2026,
+  "batteries": 2000,
+  "warmup_days": 3,
+  "demo_start_local": "2026-05-04T00:00:00",
+  "demo_days": 3,
+  "frame_min": 5,
+  "nudges": true,
+  "closure": {
+   "station": "auto",
+   "day": 2,
+   "announced": true,
+   "announce_day": 1,
+   "announce_hour": 20,
+   "follow_rate": 0.7
+  }
+ },
+ "batteries": 2000,
+ "seed": 2026,
+ "warmup_days": 3,
+ "warmup_start": "2026-05-01",
+ "demo_start": "2026-05-04",
+ "closure": {
+  "station_id": "STN0002",
+  "neighbour_id": "STN0001",
+  "day": 2,
+  "announced_at_local": "2026-05-04T20:00:00+00:00",
+  "habitual_drivers": 55
+ },
+ "recorded_at": "2026-12-15T11:41:42+00:00",
+ "wall_s": {
+  "baseline": 15.9,
+  "guardian": 23.9,
+  "guardian_no_notify": 23.7
+ },
+ "day_end": {
+  "baseline": [
+   {
+    "stranded": 0.0,
+    "swaps": 1695.0,
+    "partial_swaps": 0.0,
+    "wait_min": 0.0,
+    "wasted_trips": 0.0,
+    "rupees_lost": 29992.0,
+    "packs_full": 1249
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 3384.0,
+    "partial_swaps": 39.0,
+    "wait_min": 990.0,
+    "wasted_trips": 66.0,
+    "rupees_lost": 58869.0,
+    "packs_full": 1217
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 5070.0,
+    "partial_swaps": 39.0,
+    "wait_min": 990.0,
+    "wasted_trips": 66.0,
+    "rupees_lost": 86233.0,
+    "packs_full": 1244
+   }
+  ],
+  "guardian": [
+   {
+    "stranded": 0.0,
+    "swaps": 1721.0,
+    "partial_swaps": 13.0,
+    "wait_min": 269.2,
+    "wasted_trips": 0.0,
+    "rupees_lost": 19419.0,
+    "packs_full": 130
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 3451.0,
+    "partial_swaps": 50.0,
+    "wait_min": 948.8,
+    "wasted_trips": 41.0,
+    "rupees_lost": 38441.0,
+    "packs_full": 147
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 5178.0,
+    "partial_swaps": 50.0,
+    "wait_min": 948.8,
+    "wasted_trips": 41.0,
+    "rupees_lost": 56164.0,
+    "packs_full": 135
+   }
+  ],
+  "guardian_no_notify": [
+   {
+    "stranded": 0.0,
+    "swaps": 1721.0,
+    "partial_swaps": 13.0,
+    "wait_min": 269.2,
+    "wasted_trips": 0.0,
+    "rupees_lost": 19419.0,
+    "packs_full": 130
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 3453.0,
+    "partial_swaps": 52.0,
+    "wait_min": 1395.7,
+    "wasted_trips": 73.0,
+    "rupees_lost": 38488.0,
+    "packs_full": 163
+   },
+   {
+    "stranded": 0.0,
+    "swaps": 5175.0,
+    "partial_swaps": 52.0,
+    "wait_min": 1395.7,
+    "wasted_trips": 73.0,
+    "rupees_lost": 56126.0,
+    "packs_full": 135
+   }
+  ]
+ }
+}

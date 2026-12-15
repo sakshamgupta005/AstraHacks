@@ -1,0 +1,3 @@
+# Playback schedule for the twin demo.
+recording: full             # demo/recordings/<name>; falls back to "mini" if missing
+loop_seconds_per_day: 240   # loop mode: ~4 minutes per simulated day, day 3 wraps to day 1

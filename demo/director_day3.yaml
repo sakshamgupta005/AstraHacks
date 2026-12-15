@@ -1,0 +1,10 @@
+steps:
+  - at: "08:00"
+    callout: "Back to normal. Guardian keeps packs at a gentle charge until just before demand."
+    metrics: [packs_full]
+  - at: "17:00"
+    callout: "Partial swaps: today {baseline.partial_swaps}, Guardian {guardian.partial_swaps}."
+    metrics: [partial_swaps]
+  - at: "23:55"
+    callout: "Three days: Rs {delta.rupees_lost} of battery life saved and {delta.stranded} fewer stranded drivers."
+    metrics: [rupees_lost, stranded]

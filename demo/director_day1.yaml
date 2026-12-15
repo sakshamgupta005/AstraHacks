@@ -1,0 +1,17 @@
+# Director steps for day 1. Each step jumps to a time; callouts name metrics, filled in
+# from the frame: {guardian.packs_full}, {baseline.rupees_lost}, {delta.stranded}, ...
+steps:
+  - at: "06:00"
+    callout: "Morning. Same city, same drivers, same weather on both sides."
+  - at: "09:30"
+    callout: "Morning rush. Packs sitting full: today {baseline.packs_full}, Guardian {guardian.packs_full}."
+    metrics: [packs_full]
+  - at: "14:00"
+    callout: "Full packs left on the shelf age faster. Battery life used so far: today Rs {baseline.rupees_lost}, Guardian Rs {guardian.rupees_lost}."
+    metrics: [rupees_lost]
+  - at: "20:00"
+    callout: "20:00: a station closure for tomorrow is announced. Guardian tells its habitual drivers and pre-charges the neighbour."
+    metrics: [stranded]
+  - at: "23:55"
+    callout: "Day 1 done: Rs {delta.rupees_lost} of battery life saved, {delta.stranded} fewer drivers stranded."
+    metrics: [rupees_lost, stranded]

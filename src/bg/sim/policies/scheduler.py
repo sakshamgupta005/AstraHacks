@@ -140,6 +140,13 @@ class OvernightScheduler(BaselinePolicy):
             else None
         )
         clean = self.fc.hourly(world.local_hour(now), self.lookahead, vsoc, intents)
+        for c in world.known_closures(now):  # pre-charge the neighbour of a closed station
+            s, nb = c["station"], int(world.stations.nearest_other[c["station"]])
+            for k in range(clean.shape[1]):
+                t0 = now.timestamp() + 3600.0 * k
+                if c["start"].timestamp() < t0 + 3600.0 and t0 < c["end"].timestamp():
+                    clean[nb, k] += clean[s, k]
+                    clean[s, k] = 0.0
         self._fc_log.append((el, clean[:, 0].copy()))
         prof = self._noisy(clean)
         self._queue = {

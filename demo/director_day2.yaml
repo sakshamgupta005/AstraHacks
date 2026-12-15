@@ -1,0 +1,13 @@
+steps:
+  - at: "07:00"
+    callout: "The closed station is dark. Drivers who were told go straight to the neighbour."
+    metrics: [wasted_trips]
+  - at: "10:00"
+    callout: "Wasted trips to the closed station: today {baseline.wasted_trips}, Guardian {guardian.wasted_trips}."
+    metrics: [wasted_trips]
+  - at: "18:00"
+    callout: "Stranded drivers so far: today {baseline.stranded}, Guardian {guardian.stranded}."
+    metrics: [stranded]
+  - at: "23:55"
+    callout: "Day 2 done: minutes waited today {baseline.wait_min}, Guardian {guardian.wait_min}."
+    metrics: [wait_min, stranded]

@@ -73,6 +73,8 @@ class Counters:
     offer_prorata_sum: float = 0.0
     commissioned: int = 0  # packs added at runtime (bg.sim.fleet)
     retired: int = 0  # packs pulled for service / retired at runtime
+    closure_wasted_trips: int = 0  # drove to a station closed for the day (not told)
+    closure_detour_min: float = 0.0  # minutes lost to those trips
     calibration_blocked: int = 0  # offers withheld: pack due its calibration full charge
 
 
@@ -296,6 +298,15 @@ class World:
         self.fleet_on = bool(p("fleet.enabled"))
         self._fleet_day = self.now.date()
 
+        # Station closures (twin demo): [{"station", "start", "end", "announced_at" | None}]
+        self.closures: list[dict[str, Any]] = []
+        self.notify = False  # Guardian sends closure notifications to habitual drivers
+        self.follow_rate = 0.7  # share of notified drivers who act on it
+        self.closure_detour_s = 15 * 60.0  # a wasted trip to a closed station
+        self.closure_aware = np.zeros(self.drivers.n, dtype=bool)
+        self.notifications: list[dict[str, Any]] = []
+        self._rng_closure = np.random.default_rng((self.seed, 9301))
+
     # ------------------------------------------------------------------ time
 
     def local_hour(self, ts: datetime) -> float:
@@ -304,8 +315,48 @@ class World:
 
     def open_mask(self, ts: datetime | None = None) -> np.ndarray:
         """Per station: open now? (`stations.*_hour_local`; 24-hour stations always.)"""
-        h = self.local_hour(ts or self.now)
-        return (self.open_h <= h) & (h < self.close_h)
+        ts = ts or self.now
+        h = self.local_hour(ts)
+        m = (self.open_h <= h) & (h < self.close_h)
+        for c in self.closures:
+            if c["start"] <= ts < c["end"]:
+                m[c["station"]] = False
+        return m
+
+    def known_closures(self, now: datetime) -> list[dict[str, Any]]:
+        """Announced closures that have not ended (what the scheduler may plan around)."""
+        return [
+            c
+            for c in self.closures
+            if c["announced_at"] is not None and c["announced_at"] <= now < c["end"]
+        ]
+
+    def _announce(self) -> None:
+        for c in self.closures:
+            if c.get("sent") or c["announced_at"] is None or self.now < c["announced_at"]:
+                continue
+            c["sent"] = True
+            if not self.notify:
+                continue
+            s = c["station"]
+            alt = self.station_ids[int(self.stations.nearest_other[s])]
+            for drv in np.nonzero(self.drivers.home == s)[0].tolist():
+                follows = bool(self._rng_closure.random() < self.follow_rate)
+                self.closure_aware[drv] |= follows
+                self.notifications.append(
+                    {
+                        "driver_id": self.driver_ids[drv],
+                        "ts": iso(self.now),
+                        "kind": "station_closure",
+                        "station_id": self.station_ids[s],
+                        "closed_from": iso(c["start"]),
+                        "closed_until": iso(c["end"]),
+                        "suggested_station_id": alt,
+                        "text": f"{self.station_ids[s]} is closed tomorrow. {alt} will have "
+                        "full packs ready for you.",
+                        "followed": follows,
+                    }
+                )
 
     def is_open(self, ts: datetime | None = None, station: int | None = None) -> bool:
         """One station open? With no station: are the regular (non-24 h) stations open?"""
@@ -341,6 +392,8 @@ class World:
         )
         self.last_wear = d_cal + d_cyc  # % SoH points this tick (evaluation only)
         self.fec += np.abs(self.current) * dt_s / 3600.0 / (2.0 * self.spec.capacity_ah)
+        if self.closures:
+            self._announce()
         self._swaps(ev)
         if self.fleet_on and self.now.date() != self._fleet_day:
             from bg.sim import fleet
@@ -528,6 +581,14 @@ class World:
             first, second = self.nudges.alternative(self, drv, first, second)
         b_in = int(self.driver_batt[drv])
         is_open = self.open_mask()
+        if self.closures and not self.closure_aware[drv]:
+            closed = [c["station"] for c in self.closures if c["start"] <= self.now < c["end"]]
+            if first in closed:  # drove there, found it shut: a wasted trip, then knows
+                self.closure_aware[drv] = True
+                self.counters.closure_wasted_trips += 1
+                self.counters.closure_detour_min += self.closure_detour_s / 60.0
+                self.next_swap_ok[drv] = elapsed_s(self) + self.closure_detour_s
+                return
         tries = [x for x in (first, second) if is_open[x]]
         if not tries:
             alt = int(self.nearest_24h[home])
@@ -619,7 +680,7 @@ class World:
         if waited:
             return best  # already waited once: takes the best pack available
         inv = self.inventory
-        packs = [
+        packs: list[dict[str, Any]] = [
             {
                 "key": b,
                 "soc": float(self.soc[b]),

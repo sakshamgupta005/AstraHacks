@@ -69,3 +69,7 @@ headline:  ## QUEUED: 20k x 14 d headline batch (hours); run only on "run headli
 
 districts:  ## Regenerate config/districts.geojson (simulation zones fallback)
 	$(RUN) python -m bg.geo.districts
+
+demo-record:  ## Twin demo: 20k, 14-day warm-up + 3 days, baseline / Guardian (~1 h); then figures
+	$(RUN) python scripts/demo_record.py --name full
+	C:/Python39/python.exe scripts/warmup_figures.py demo/recordings/full docs/figures/warmup

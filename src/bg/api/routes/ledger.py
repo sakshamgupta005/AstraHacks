@@ -96,7 +96,7 @@ async def battery_story(
     total = sum(r["w"] for r in rows)
 
     def group(col: str) -> dict[str, dict[str, float]]:
-        out: dict[str, dict[str, float]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for r in rows:
             g = out.setdefault(r[col], {"wear_pct": 0.0, "rupees": 0.0})
             g["wear_pct"] += r["w"]
@@ -159,7 +159,7 @@ async def ledger_summary(request: Request, days: int = Query(7, ge=1, le=365)) -
     daily = total / max(n or 0, 1) / span
 
     def split(col: str) -> dict[str, dict[str, float]]:
-        out: dict[str, dict[str, float]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for r in rows:
             g = out.setdefault(r[col], {"wear_pct": 0.0, "rupees": 0.0})
             g["wear_pct"] += r["w"]

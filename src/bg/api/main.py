@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from bg.api.auth import require
 from bg.api.routes import batteries, health, ledger, planning, stations, stats
-from bg.api.v1 import company, driver, live, login, shop
+from bg.api.v1 import company, demo, driver, live, login, shop
 from bg.common.config import settings
 
 
@@ -67,6 +67,8 @@ app.include_router(ledger.router)
 app.include_router(planning.router)
 # /v1
 app.include_router(login.router)
+app.include_router(demo.router)
+app.include_router(demo.notif_router)
 app.include_router(shop.router)
 app.include_router(driver.router)
 app.include_router(company.router)

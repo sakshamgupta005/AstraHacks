@@ -1,0 +1,15 @@
+# Twin demo scenario (bg.demo.record). Same seed for both sides.
+seed: 2026
+batteries: 20000            # make demo-record; the mini recording uses 2,000
+warmup_days: 14             # strictly before the demo days; the forecaster learns here
+demo_start_local: "2026-05-04T00:00:00"   # Monday 4 May 2026 (Mon-Wed)
+demo_days: 3
+frame_min: 5                # one recorded frame every 5 sim-minutes
+nudges: true                # Guardian only; baseline is today's world
+closure:
+  station: auto             # a typical regular station (median habitual drivers)
+  day: 2                    # closed all of demo day 2
+  announced: true           # false = unannounced closure (no notice, no pre-charge)
+  announce_day: 1
+  announce_hour: 20         # day 1, 20:00 local
+  follow_rate: 0.7          # notified drivers who act on the notification
