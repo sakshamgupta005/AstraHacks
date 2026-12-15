@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt
 
 
 def project_root() -> Path:
@@ -66,13 +67,121 @@ def _read_yaml(name: str) -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
+class _Bbox(BaseModel):
+    lat_min: float
+    lat_max: float
+    lon_min: float
+    lon_max: float
+
+
+class _World(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    n_batteries: int
+    drivers_per_battery: float
+    stations_per_battery: float
+    bbox: _Bbox
+    timezone_offset_hours: float
+
+
+class _Mode(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    tick_s: float
+    report_interval_s: float
+
+
+class _BadActors(BaseModel):
+    enabled: bool
+    driver_fraction: float
+    driver_swap_soc_pct: float
+    driver_load_factor: float
+    shop_fraction: float
+    shop_extra_shelf_offset_c: float
+
+
+class SimConfig(BaseModel):
+    """Typed sim.yaml: floats stay floats (an override of 0.3 can never become 0)."""
+
+    model_config = ConfigDict(extra="allow")
+    seed: int
+    world: _World
+    modes: dict[str, _Mode]
+    bad_actors: _BadActors
+
+
+def validate_sim_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalise types in place-equivalent form (returns a plain dict)."""
+    return SimConfig.model_validate(cfg).model_dump()
+
+
 @cache
 def load_sim_config() -> dict[str, Any]:
-    return _read_yaml("sim.yaml")
+    return validate_sim_config(_read_yaml("sim.yaml"))
 
 
 def is_param_leaf(node: Any) -> bool:
     return isinstance(node, dict) and "value" in node and "source" in node
+
+
+# Units whose values are counts or switches: these may be ints. Every other numeric
+# parameter is a float, whatever the YAML literal looks like ("0" for a fraction is 0.0).
+INT_UNITS = {
+    "cells",
+    "members",
+    "packs per station",
+    "0/1",
+    "coins",
+    "cycles",
+    "-",
+    "days",
+    "h",
+    "min",
+    "h (local time)",
+    "h (IST)",
+    "coins per honoured intent",
+    "coins per off-peak swap",
+    "coins per gentle day",
+    "coins per driver per day",
+}
+
+
+class ParamLeaf(BaseModel):
+    """One params.yaml leaf: a typed value, a unit and a non-empty source."""
+
+    model_config = ConfigDict(extra="allow")
+    value: StrictBool | StrictInt | StrictFloat | str | list[Any] | dict[str, Any] | None
+    unit: str | None = None
+    source: str = Field(min_length=1)
+
+    def typed(self) -> ParamLeaf:
+        v = self.value
+        if isinstance(v, int) and not isinstance(v, bool) and self.unit not in INT_UNITS:
+            return self.model_copy(update={"value": float(v)})
+        return self
+
+
+def coerce_override(leaf: dict[str, Any], raw: str | float) -> Any:
+    """Typed override: floats stay floats; an int (count) parameter refuses a non-integral
+    value instead of truncating it."""
+    f = float(raw)
+    old = leaf["value"]
+    if isinstance(old, bool):
+        if f not in (0.0, 1.0):
+            raise ValueError(f"boolean parameter needs 0 or 1, got {raw}")
+        return bool(f)
+    if isinstance(old, int):
+        if not f.is_integer():
+            raise ValueError(f"count parameter ({leaf.get('unit')}) needs an integer, got {raw}")
+        return int(f)
+    return f
+
+
+def _typed_tree(node: Any) -> Any:
+    if is_param_leaf(node):
+        leaf = ParamLeaf.model_validate(node).typed()
+        return node | {"value": leaf.value}
+    if isinstance(node, dict):
+        return {k: _typed_tree(v) for k, v in node.items()}
+    return node
 
 
 class Params:
@@ -94,6 +203,11 @@ class Params:
     def __call__(self, path: str) -> Any:
         return self.leaf(path)["value"]
 
+    def override(self, path: str, raw: str | float) -> Any:
+        leaf = self.leaf(path)
+        leaf["value"] = coerce_override(leaf, raw)
+        return leaf["value"]
+
     def leaves(self) -> list[tuple[str, dict[str, Any]]]:
         """All (dotted_path, leaf) pairs; used by the honesty test."""
         out: list[tuple[str, dict[str, Any]]] = []
@@ -113,4 +227,4 @@ class Params:
 
 @cache
 def load_params() -> Params:
-    return Params(_read_yaml("params.yaml"))
+    return Params(_typed_tree(_read_yaml("params.yaml")))

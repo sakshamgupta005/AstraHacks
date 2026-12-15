@@ -35,8 +35,8 @@ Battery Guardian turns battery telemetry into money-denominated decisions:
 2. **Automatic charger rules.**
    - *Cool-down lock*: don't start charging a pack that came back hot.
    - *Just-in-time charging*: packs reach 100 % just before forecast demand, instead of
-     sitting full for hours, while always keeping a **safety buffer** of full packs so no
-     driver is ever stranded.
+     sitting full for hours, while always keeping a **safety buffer** of full packs. It
+     never strands more drivers than today's charging does.
 3. **Scores.**
    - *Shop bonus* = swaps × care-per-swap. Volume counts, but sloppiness can't win.
    - *Driver coins*: "gentle kilometres" earn coins toward free swaps. More gentle km means

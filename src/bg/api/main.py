@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from bg.api.auth import require
 from bg.api.routes import batteries, health, ledger, planning, stations, stats
-from bg.api.v1 import company, driver, live, shop
+from bg.api.v1 import company, driver, live, login, shop
 from bg.common.config import settings
 
 
@@ -32,8 +32,10 @@ DESCRIPTION = """
 Battery Guardian: a wear ledger and a just-in-time charging scheduler for a battery-swap
 network. All numbers come from a simulation model unless a field says otherwise.
 
-**Auth:** send `X-API-Key`. Roles: `shop`, `driver`, `company` (company may call every
-view). Demo keys (local only): `demo-shop`, `demo-driver`, `demo-company`.
+**Auth:** send `X-API-Key`: a static key or a token from `POST /v1/auth/login`. Access is
+per identity: a driver sees only their own account, a shop only its own station, the
+company everything. Demo keys (local only): `demo-shop` (STN0012), `demo-driver`
+(DRV000001), `demo-company`. Production would use Battery Smart's phone + OTP login.
 
 **Pagination:** list endpoints take `limit` and `offset` and return
 `{items, total, limit, offset, next_offset}`.
@@ -64,6 +66,7 @@ app.include_router(stations.router)
 app.include_router(ledger.router)
 app.include_router(planning.router)
 # /v1
+app.include_router(login.router)
 app.include_router(shop.router)
 app.include_router(driver.router)
 app.include_router(company.router)

@@ -9,12 +9,10 @@ and the API use) and the same charge model, at 60 s steps. Stock at a station is
 (each swap is one pack in, one out), so the replay starts from the station's shelf at t0.
 
 Then it searches the smallest +N chargers, and separately the smallest +M packs (added
-full), that bring capacity fallback hours and partial + stranded swaps to ~0: fallback
-hours bound at hour >= 1 <= 1 and partial + stranded <= max(1, 0.5 % of attempts).
-
-Fallbacks triggered at hour 0 (the full-pack buffer dips below this hour's P90 + spare,
-packs finishing within the hour not counted) are reported separately: they come from the
-planner's hourly steps, and no number of chargers removes them (see progress.md).
+full), that fix the service a driver sees: partial + stranded <= max(1, 0.5 % of
+attempts) and p95 wait for a full pack <= 5 min. A station with no service problem gets
+"no change". Planner fallback hours (charge-everything hours) are reported as
+information only: they cost wear, not service, and are not a capacity signal.
 
 Simplifications (stated in the output): the replay's demand forecast is the station's
 average attempts per local hour over the run (an oracle habit, so slightly optimistic);
@@ -85,6 +83,7 @@ def replay(
     fallback_hours: set[int] = set()  # bound at hour >= 1: stock or chargers short
     fallback_now: set[int] = set()  # bound at hour 0: buffer below this hour's need
     partial = stranded = full_sw = 0
+    waits: list[float] = []  # minutes until a full pack, for attempts that found none
     chg_s = 0.0
     next_plan = 0.0
     t = 0.0
@@ -107,6 +106,11 @@ def replay(
                 full_sw += 1
             else:
                 b = int(np.argmax(soc))
+                busy = np.nonzero(charging)[0]
+                h = min((cfg.hours_to_full(float(soc[i])) for i in busy), default=None)
+                if h is None:  # nothing charging: the best pack would have to start now
+                    h = cfg.hours_to_full(float(soc[b]))
+                waits.append(60.0 * float(h))
                 if soc[b] < soc_in + gain:
                     stranded += 1
                     continue
@@ -139,7 +143,10 @@ def replay(
                 free -= 1
         t += STEP_S
     n = len(att)
+    w_all = np.r_[np.zeros(max(n - len(waits), 0)), np.asarray(waits)]
     return {
+        "wait_p95_min": round(float(np.percentile(w_all, 95)), 1) if n else 0.0,
+        "wait_mean_min_when_no_full": round(float(np.mean(waits)), 1) if waits else 0.0,
         "attempts": n,
         "full_swaps": full_sw,
         "partial": partial,
@@ -150,9 +157,15 @@ def replay(
     }
 
 
+WAIT_P95_MAX_MIN = 5.0
+
+
 def ok(r: dict) -> bool:
-    return r["fallback_hours"] <= 1 and r["partial"] + r["stranded"] <= max(
-        1, 0.005 * r["attempts"]
+    """Service only: partial swaps, stranded drivers and waits. Planner fallback hours are
+    reported for information and do not drive the advice."""
+    return (
+        r["partial"] + r["stranded"] <= max(1, 0.005 * r["attempts"])
+        and r["wait_p95_min"] <= WAIT_P95_MAX_MIN
     )
 
 
@@ -217,7 +230,7 @@ def advise(run: Path, stations: list[int] | None, params) -> dict:
             "replay_base": base,
         }
         if ok(base):
-            rec["recommendation"] = "no change: fallback and partial swaps already ~0"
+            rec["recommendation"] = "no change: no partial swaps, strandings or waits to fix"
             rec["add_chargers"] = rec["add_packs"] = 0
         else:
             n_add, r_n = smallest(lambda n: run_(n, 0), 1, 32)
@@ -258,8 +271,9 @@ def advise(run: Path, stations: list[int] | None, params) -> dict:
         "run": run.name,
         "method": (
             "replay each station's own swap attempts through bg.scheduler.core.plan_station "
-            "at 60 s steps; smallest addition with fallback hours <= 1 and partial + stranded "
-            "<= max(1, 0.5 % of attempts). Forecast in the replay: average attempts per local "
+            "at 60 s steps; smallest addition with partial + stranded <= max(1, 0.5 % of "
+            "attempts) and p95 wait <= 5 min; fallback hours are information only. "
+            "Forecast in the replay: average attempts per local "
             "hour over the run (oracle habit). Stranded/partial drivers do not change "
             "behaviour in the replay."
         ),

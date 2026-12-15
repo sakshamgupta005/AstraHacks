@@ -61,7 +61,7 @@ rest in at once.
 | all wear (truth) | 4,129.9 | 2,881.9 | 3,015.7 | 2,725.4 | 1,923.8 | 2,005.9 |
 | **wear cut vs baseline** | | **30.2 %** | **27.0 %** | | **29.4 %** | **26.4 %** |
 | overnight wear at full | 931.6 | 264.8 (−71.6 %) | 348.0 (−62.6 %) | 591.7 | 167.1 (−71.8 %) | 219.9 (−62.8 %) |
-| ledger value of all wear | ₹85.8 lakh | ₹64.5 lakh | ₹66.7 lakh | ₹53.9 lakh | ₹40.9 lakh | ₹42.3 lakh |
+| ledger value of all wear (₹20,000/pack) | ₹38.1 lakh | ₹28.7 lakh | ₹29.7 lakh | ₹24.0 lakh | ₹18.2 lakh | ₹18.8 lakh |
 | stranded drivers | 513 | 425 | 442 | 513 | 425 | 442 |
 | blocked by closure | 0 | 0 | 0 | 0 | 0 | 0 |
 | partial swaps | 7,781 | 6,682 | 6,880 | 7,781 | 6,682 | 6,880 |
@@ -71,10 +71,15 @@ May and December have identical swap, stranded and partial counts: in this model
 season changes temperature (so wear), not driving. December wears less in total (cooler),
 and the cut is almost the same.
 
-**Stranding is a hard rule and holds:** the scheduler strands fewer drivers than the
-baseline in every headline run and every sweep row (`docs/figures/sensitivity.json`).
-The baseline itself strands 513 drivers in 14 days at 20k packs. That is a stock problem
-the scheduler does not create, and is not fixed by it either.
+**Stranding is a hard rule and holds:** the scheduler never strands more drivers than
+today's charging, in every headline run and every sweep row (`docs/figures/sensitivity.json`).
+
+**Limitation, not a finding about Battery Smart:** the simulated baseline strands 513
+drivers in 14 days at 20k packs. That is a stock artifact of the simulator (too few packs
+per driver in this world), not something we know about the real network. With more stock
+and the same demand (5k × 7 d, seed 1042, 1,852 drivers, 30 stations, packs 5,000 → 7,000)
+the baseline strands 0 and the scheduler's wear cut is **35.3 %** (6,000 packs: 6 stranded,
+32.2 %; 8,000: 0 stranded, 37.4 %).
 
 **Forecast (scheduler runs, 1 h windows per station):** P50 MAE 2.04 swaps vs 2.46 for
 "same hour yesterday" (−16.9 %); P90 coverage 0.887 (target 0.90). At 4 h: MAE 3.44 vs
@@ -96,15 +101,15 @@ Partial swaps rise under the scheduler in several sweep rows (e.g. 336 → 387 a
 noise, 336 → 416 at 30 % compliance), but never stranding.
 
 **Caveats:** all of this is the model, not field data. The 10 % share of 24 h stations is
-an assumption. Wear is truth; the ledger (which never sees the truth) values it with a
-placeholder pack price.
+an assumption. Wear is truth; the ledger (which never sees the truth) values it at
+₹20,000 per pack, an assumption (`ledger.money.pack_cost_rupees`).
 
 ## 5. Driver coins are NOT a battery-savings lever
 
 In the Schimpe model, drivers cause **~0.4 % of all pack wear** (seed 1042: 0.38 %, OVERLOAD
 only; depth of discharge is not an ageing driver). Even perfect driving could save at
-most that. At 0.02 coins/km, coins cost **6.6×** all driver-caused wear (₹2.14 lakh vs ₹0.33
-lakh over 14 days for 20k packs).
+most that. At 0.02 coins/km, coins cost **14.8×** all driver-caused wear (₹2.15 lakh vs ₹0.15
+lakh over 14 days for 20k packs, at ₹20,000 per pack).
 
 **Never pitch coins as saving batteries.** Driver attribution and the fair referee stay
 as analytics (who overloads, who is unfairly judged).
@@ -126,7 +131,7 @@ The existing coin code stays until Day 4 replaces it.
 | input | value | status |
 |---|---|---|
 | fleet size | 270,000 packs | from the brief |
-| replacement cost per pack | ₹20,000 | **assumption** (brief-level figure; the ledger still uses a ₹45,000 placeholder) |
+| replacement cost per pack | ₹20,000 | **assumption**: ~2 kWh × ₹9–10.5k/kWh (EAI 2W/3W estimate); the same parameter (`ledger.money.pack_cost_rupees`) drives the ledger, scores and company view |
 | pack life | 3–4 years | **assumption** |
 | replacement spend per year | 270,000 × ₹20,000 ÷ 4 = **₹135 crore** to ÷ 3 = **₹180 crore** | derived |
 | wear reduction → spend reduction | 1 : 1 | **assumption**: a pack is replaced at a fixed SoH threshold, so life grows as wear slows; spend falls by the same fraction as wear |
@@ -150,10 +155,10 @@ numbers. All of it is the simulation model, not field data.
 ```yaml
 model_packs: 20000            # packs in the run these numbers come from
 model_days: 14
-ledger_rupees_baseline: 8576162   # ledger value of all wear, baseline (Day 3 finish headline, May, seed 1042)
-ledger_rupees_scheduler: 6449136  # same, with the just-in-time scheduler (automatic)
+ledger_fade_pct_baseline: 3811.63   # ledger estimate of all wear, SoH points summed over packs (Day 3 finish headline, May, seed 1042)
+ledger_fade_pct_scheduler: 2866.28  # same, with the just-in-time scheduler (automatic)
 truth_wear_reduction: 0.302       # truth (simulator) all-wear reduction, same runs
 fleet_packs: 270000           # Battery Smart fleet size (brief); scaling is linear, an assumption
-pack_cost_rupees: 45000       # placeholder (params: ledger.money.pack_cost_rupees)
+# rupees = fade / (100 - eol_soh_pct) x ledger.money.pack_cost_rupees (config/params.yaml)
 source: "Day 3 finish headline runs (20k x 14 d, May, seed 1042, 30 s ticks, 10 % 24 h stations)"
 ```

@@ -59,6 +59,7 @@ class OvernightScheduler(BaselinePolicy):
         self.cfg = SchedulerConfig.from_params(params)
         self.lookahead = int(params("scheduler.lookahead_h"))
         self.noise = float(params("scheduler.forecast_noise_frac"))
+        self.intent_weight = float(params("loyalty.intent_forecast_weight"))  # 0 = off
         self.compliance = float(
             params("scheduler.compliance") if compliance is None else compliance
         )
@@ -133,7 +134,11 @@ class OvernightScheduler(BaselinePolicy):
         self._active = bool(self.fc.days)
         if not self._active:
             return
-        intents = world.loyalty.forecast_intents(now) if world.loyalty is not None else None
+        intents = (
+            world.loyalty.forecast_intents(now)
+            if world.loyalty is not None and self.intent_weight > 0
+            else None
+        )
         clean = self.fc.hourly(world.local_hour(now), self.lookahead, vsoc, intents)
         self._fc_log.append((el, clean[:, 0].copy()))
         prof = self._noisy(clean)

@@ -25,7 +25,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from bg.api.auth import keys, require
+from bg.api.auth import check_scope, principal_for, require
 from bg.api.v1.common import cached
 from bg.common.config import load_params
 from bg.forecast.service import fleet_forecast
@@ -351,8 +351,8 @@ async def frame(app, sub: dict[str, Any]) -> dict[str, Any]:
 
 @router.websocket("/live/ws")
 async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> None:
-    role = keys().get(api_key)
-    if role is None:
+    pr = principal_for(api_key)
+    if pr is None:
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -371,8 +371,10 @@ async def live_ws(ws: WebSocket, api_key: str = "", interval: float = 1.5) -> No
         while not task.done():
             t = time.monotonic()
             try:
-                if sub.get("level") == "station" and role == "driver":
-                    raise HTTPException(403, "station level needs a shop or company key")
+                if sub.get("level") == "station":
+                    if pr.role == "driver":
+                        raise HTTPException(403, "station level needs a shop or company key")
+                    check_scope(pr, station_id=str(sub.get("station_id")))
                 await ws.send_text(json.dumps(await frame(ws.app, sub), default=str))
             except HTTPException as e:
                 await ws.send_text(json.dumps({"type": "error", "detail": e.detail}))

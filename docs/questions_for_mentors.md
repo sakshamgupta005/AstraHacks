@@ -1,0 +1,19 @@
+# Questions for mentors / Battery Smart
+
+Each answer replaces an assumption in `config/params.yaml` or the simulator. The parameter
+is named in brackets.
+
+1. **Share of 24-hour stations.** What fraction of stations are open around the clock?
+   We assume 10 %. [`stations.share_24h`]
+2. **Pack chemistry.** LFP or NMC? The ageing model (Schimpe 2018) is for LFP/graphite. If
+   the packs are NMC, the shelf-SoC lever changes size. [`aging.*`]
+3. **Pack cost and life.** What does a pack cost, and after how many years or at what SoH
+   is it replaced? We assume ₹20,000 (~2 kWh × ₹9–10.5k/kWh), replacement at 80 % SoH,
+   and a 3–4 year life. [`ledger.money.pack_cost_rupees`, `ledger.money.eol_soh_pct`]
+4. **Remote charger control.** Can chargers be started and stopped remotely, or does shop
+   staff plug packs in by hand? This decides automatic vs advisory mode. [`scheduler.compliance`]
+5. **Packs held per station vs daily swaps.** How many packs does a typical station hold,
+   and how many swaps does it do per day? Simulated stranding depends heavily on this
+   ratio. Our baseline strands drivers because stock is tight. [`sim.world.drivers_per_battery`]
+6. **Opening hours.** What are typical opening hours, and do they differ by area or
+   season? We assume 08:00–22:00. [`stations.open_hour_local`, `stations.close_hour_local`]

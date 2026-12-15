@@ -109,8 +109,13 @@ def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> St
     need = np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
     t0 = st.now_ts - cfg.margin_h * 3600.0
     slot_t = t0 + 3600.0 * np.arange(need.size)
+    # Supply by the END of each slot: a pack on a charger counts from its real ready time,
+    # so one finishing at +40 min covers this hour's later arrivals (Day 4 review). Before,
+    # supply was counted at the slot start and any one-pack gap in hour 0 forced a
+    # charge-everything fallback.
+    slot_end = slot_t + 3600.0
     eta = np.array([st.now_ts + cfg.hours_to_full(s) * 3600.0 for s in st.charging_socs])
-    supply = st.n_ready + np.array([(eta <= t).sum() for t in slot_t])
+    supply = st.n_ready + np.array([(eta <= t).sum() for t in slot_end])
     from_waiting = np.maximum.accumulate(np.maximum(need - supply, 0)).astype(int)
     waiting = sorted(st.waiting, key=lambda kv: -kv[1])
     stock = st.n_ready + len(st.charging_socs) + len(st.waiting) + st.n_other
@@ -120,7 +125,7 @@ def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> St
     short = np.nonzero(need - recharged >= stock)[0]
     # Charger-bound: packs that must be charged by slot k vs what the chargers turn round.
     t_c = max(cfg.hours_to_full(cfg.typical_return_soc), 1e-6)
-    hours = np.maximum(np.arange(need.size) - cfg.margin_h, 0.0)
+    hours = np.maximum(np.arange(need.size) + 1.0 - cfg.margin_h, 0.0)  # until slot end
     bound = np.nonzero(
         np.maximum(need - supply, 0) >= cfg.saturation * st.n_chargers * hours / t_c + 1
     )[0]

@@ -186,13 +186,35 @@ async def test_sim_ledger_api_end_to_end():
             assert (await cli.get("/ledger/batteries/NOPE")).status_code == 404
 
             # Day 4: /v1 views with role keys
+            from bg.api.auth import demo_password, issue_token
             from bg.loyalty import service as loy
 
+            drv, other_drv = w.driver_ids[0], w.driver_ids[1]
+            s_other = next(x for x in w.station_ids if x != s0)
+            # per-identity login: each driver / shop has its own password and token
+            r = await cli.post("/v1/auth/login", json={"user": drv, "password": "wrong"})
+            assert r.status_code == 401
+            r = await cli.post("/v1/auth/login", json={"user": drv, "password": demo_password(drv)})
+            assert r.status_code == 200 and r.json()["subject"] == drv
             H = {
                 "company": {"X-API-Key": "demo-company"},
-                "shop": {"X-API-Key": "demo-shop"},
-                "driver": {"X-API-Key": "demo-driver"},
+                "shop": {"X-API-Key": issue_token("shop", s0)},
+                "driver": {"X-API-Key": r.json()["token"]},
             }
+            # a driver can't read or act as another driver; a shop can't see another station
+            r = await cli.get(f"/v1/driver/{other_drv}", headers=H["driver"])
+            assert r.status_code == 403
+            r = await cli.post(
+                f"/v1/driver/{other_drv}/redeem", headers=H["driver"], json={"offer_id": "x"}
+            )
+            assert r.status_code == 403
+            r = await cli.get(f"/v1/driver/{other_drv}/coins", headers=H["driver"])
+            assert r.status_code == 403
+            r = await cli.get(f"/v1/shop/stations/{s_other}", headers=H["shop"])
+            assert r.status_code == 403
+            forged = H["driver"]["X-API-Key"][:-2] + "00"
+            r = await cli.get(f"/v1/driver/{drv}", headers={"X-API-Key": forged})
+            assert r.status_code == 401
             assert (await cli.get(f"/v1/shop/stations/{s0}")).status_code == 401
             r = await cli.get(f"/v1/shop/stations/{s0}", headers=H["driver"])
             assert r.status_code == 403
@@ -206,7 +228,6 @@ async def test_sim_ledger_api_end_to_end():
             same = {x["battery_id"]: x["slot"] for x in r2.json()["slots"]}
             assert same == {x["battery_id"]: x["slot"] for x in sv["slots"]}  # stable slots
 
-            drv = w.driver_ids[0]
             r = await cli.get(f"/v1/driver/{drv}", headers=H["driver"])
             assert r.status_code == 200, r.text
             assert r.json()["nearby_stations"]

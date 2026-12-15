@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bg.common.config import load_params, load_sim_config, project_root
+from bg.common.config import coerce_override, load_params, load_sim_config, project_root
 from bg.common.logging import kv, setup_logging
 from bg.common.weather import Weather
 from bg.forecast.model import FleetForecaster, ForecastParams
@@ -45,12 +45,6 @@ from bg.sim.world import STATE_TO_BUCKET, World, sim_start
 
 log = logging.getLogger("bg.proof")
 WEEK_S = 7 * 86400.0
-
-
-def _cast(old, v: str):
-    """Keep ints as ints only for integral values: int(0.3) silently became 0 before."""
-    f = float(v)
-    return int(f) if isinstance(old, int) and f.is_integer() else f
 
 
 def main() -> None:
@@ -80,10 +74,9 @@ def main() -> None:
             *parents, last = k[4:].split(".")
             for part in parents:
                 node = node[part]
-            node[last] = _cast(node[last], v)
+            node[last] = coerce_override({"value": node[last]}, v)
         else:
-            leaf = params.leaf(k)
-            leaf["value"] = _cast(leaf["value"], v)
+            params.override(k, v)
         overrides[k] = float(v)
     bad = dict(cfg["bad_actors"], enabled=True)
     start = sim_start(cfg, "fast-forward")

@@ -50,6 +50,7 @@ class LoyaltySim:
         honour_rate: float | None = None,
     ):
         self.lp = LoyaltyParams.from_params(params)
+        self.forecast_weight = float(params("loyalty.intent_forecast_weight"))
         self.honour = self.lp.honour_rate if honour_rate is None else float(honour_rate)
         d = world.drivers
         rng = np.random.default_rng((world.seed, 9101))
@@ -226,7 +227,8 @@ class LoyaltySim:
                 station=it.station,
                 expected_h=max(it.expected_ts - t, 0.0) / 3600.0,
                 driver=drv,
-                weight=reliability(self.kept[drv], self.made[drv], self.lp.prior),
+                weight=self.forecast_weight
+                * reliability(self.kept[drv], self.made[drv], self.lp.prior),
             )
             for drv, it in self.intents.items()
         ]

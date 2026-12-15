@@ -13,7 +13,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from bg.api.auth import require
 from bg.api.routes import ledger as L
 from bg.api.v1.common import Page, page
-from bg.common.config import project_root
+from bg.common.config import load_params, project_root
+from bg.ledger.scores import ScoreParams
 from bg.loyalty import service as loy
 
 router = APIRouter(prefix="/v1/company", tags=["v1: company"], dependencies=[require("company")])
@@ -56,16 +57,16 @@ def savings_inputs() -> dict[str, Any]:
 @router.get("/savings", summary="Savings summary (inputs read from docs/savings.md)")
 async def savings() -> dict[str, Any]:
     s = savings_inputs()
-    per_pack_day = (s["ledger_rupees_baseline"] - s["ledger_rupees_scheduler"]) / (
-        s["model_packs"] * s["model_days"]
-    )
+    sp = ScoreParams.from_params(load_params())  # the single pack-cost parameter
+    saved = float(sp.rupees(s["ledger_fade_pct_baseline"] - s["ledger_fade_pct_scheduler"]))
+    per_pack_day = saved / (s["model_packs"] * s["model_days"])
     return {
-        "inputs": s,
+        "inputs": s | {"pack_cost_rupees": sp.pack_cost},
         "ledger_saving_rupees_per_pack_per_year": round(per_pack_day * 365, 1),
         "fleet_saving_rupees_per_year": round(per_pack_day * 365 * s["fleet_packs"], -5),
         "truth_wear_reduction": s["truth_wear_reduction"],
         "caveat": "simulation model, not field data; linear scaling to the fleet is an "
-        "assumption; pack price is a placeholder",
+        "assumption; pack cost is an assumption (params ledger.money.pack_cost_rupees)",
     }
 
 

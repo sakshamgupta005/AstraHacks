@@ -150,7 +150,8 @@ async def fleet_forecast(pg, horizon_h: float | None = None, at_local_h: float |
     # declared station in its hour. (The live signal is not de-duplicated against intents
     # here; the simulator's forecaster does that, the DB path keeps it simple.)
     n_int = 0
-    if at_local_h is None:
+    w_int = float(load_params()("loyalty.intent_forecast_weight"))  # 0 = intents off
+    if at_local_h is None and w_int > 0:
         from asyncpg.exceptions import UndefinedTableError
 
         from bg.loyalty.service import forecast_intents
@@ -164,6 +165,7 @@ async def fleet_forecast(pg, horizon_h: float | None = None, at_local_h: float |
             if s is None:
                 continue
             n_int += 1
+            w *= w_int
             if h < lookahead:
                 hourly[s, int(h)] += w
             if h < H:

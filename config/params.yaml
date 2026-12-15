@@ -566,9 +566,9 @@ ledger:
       source: "assumption: charger-to-cell efficiency used to turn SoC gained into Ah through the cells"
   money:
     pack_cost_rupees:
-      value: 45000
+      value: 20000.0
       unit: INR
-      source: "approx 2.56 kWh swappable LFP pack incl. BMS and casing at ~15-20k INR/kWh; replace with Battery Smart's purchase price"
+      source: "assumption: ~2 kWh x INR 9-10.5k/kWh, EAI 2W/3W pack cost estimate. The one pack-cost parameter: ledger, scores, company view and savings calculator all read it"
     eol_soh_pct:
       value: 80
       unit: "%"
@@ -619,6 +619,10 @@ scores:
 # Day 4: loyalty loop. Coins are an engagement loop that produces better forecast inputs,
 # NOT a battery-savings lever (drivers cause ~0.4 % of wear). Every value is an assumption.
 loyalty:
+  intent_forecast_weight:
+    value: 0.0
+    unit: multiplier on reliability weights
+    source: "assumption (Day 4 review decision): intents are loyalty/engagement only. In simulation (5k x 7 d) forecast MAE went 1.41 -> 1.87 at 60 % adoption, so they are off in the forecast by default; set > 0 to experiment"
   intent_coins:
     value: 5
     unit: coins per honoured intent
