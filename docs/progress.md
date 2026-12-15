@@ -784,7 +784,7 @@ Not done / not met:
 - **Pack cost:** ₹20,000 (assumption: ~2 kWh × ₹9–10.5k/kWh, EAI 2W/3W estimate), one
   parameter (`ledger.money.pack_cost_rupees`) read by the ledger, scores, company view and
   calculator. The ₹45,000 placeholder is gone. Every ₹ figure scales by 20/45 (×0.444):
-  ledger rows ₹85.8 → 38.1 lakh (baseline May) etc.; coins cost 14.8× driver wear
+  ledger rows ₹85.7 → 38.1 lakh (baseline May) etc.; coins cost 14.8× driver wear
   (ratio unchanged); dev DB ledger repriced ₹50,609 → ₹22,493 (`scripts/reprice_ledger.py`).
 - **Config types:** `params.yaml` and `sim.yaml` load through pydantic models. Floats stay
   floats; counts refuse fractions (`tests/test_config.py` catches the 0.3 → 0 bug).
