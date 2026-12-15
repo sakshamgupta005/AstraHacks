@@ -42,7 +42,7 @@ def main(rec_dir: str, out_dir: str) -> None:
     i = ids.index(g["closure"]["neighbour_id"])
     W = g["warmup_days"]
     fig, axs = plt.subplots(1, 2, figsize=(9, 3.4), sharey=True)
-    for ax, d in zip(axs, (2, W)):
+    for ax, d in zip(axs, (2, W), strict=True):
         rows = lr["hourly"].get(str(d), [])
         ax.bar([r[0] for r in rows], [r[2][i] for r in rows], color="#cfd8e3", label="actual")
         ax.plot([r[0] for r in rows], [r[1][i] for r in rows], color="#2a6fdb", label="forecast")

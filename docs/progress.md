@@ -896,3 +896,36 @@ below 10 % after 5 offers). Drivers' hidden willingness ~ Beta(2, 3), mean 0.40 
 Nudges are a service lever (no one stranded, a quarter fewer partial swaps), not a wear
 lever: early swaps cost 0.8 points of the cut. Rush offers are frequent (~1.5 per driver
 per day of the week); tighten `nudges.rush_soc_margin_pct` if that feels like spam.
+
+## Session 5 (15 Dec 2026)
+
+- **Spare packs stay 2** (ADR-008): on dev seed 42, spare 3 leaves partial swaps at 143 vs
+  baseline 90 (spare 2: 149), so the rule fails.
+- **Battery ids:** namespaces (seeded `BAT000123`, API `BATA000001`, simulator `BATS000001`);
+  the API allocator is an atomic Redis counter that restarts above Postgres after a wipe.
+  Test: simulator and API adding packs concurrently, all ids unique.
+- **mypy** is a dev dependency (`[tool.mypy]` in pyproject): 21 → 17 errors in `src/`
+  (mostly Optional attributes in the scheduler; no runtime bugs found). `uv.lock` was not
+  regenerated (no uv on the host).
+- **Twin demo backend:** `scripts/demo_record.py`, `/v1/demo/*`, `/v1/drivers/{id}/notifications`,
+  `demo/scenario.yaml`, `demo/schedule.yaml`, `demo/director_day{1,2,3}.yaml`. Mini
+  recording (2k × (3 + 3) d, ~24 s per side) committed as `demo/recordings/mini`:
+  | side | ₹ lost (3 d) | stranded | wasted trips day 2 | minutes waited |
+  |---|---|---|---|---|
+  | baseline | see `meta.json` | 0 | 66 | 990 by day 2 |
+  | Guardian | 38,441 by day 2 (baseline 58,869) | 0 | 41 | 949 by day 2 |
+  | Guardian, no notifications | 38,488 by day 2 | 0 | 73 | 1,396 by day 2 |
+  The closure station is a typical one (median habitual drivers): closing the busiest
+  station in a 12-station world stranded ~1,750 attempts on both sides (stock limit).
+- **Capacity advisor** published to the company API (30 stations, `GET /v1/company/capacity`).
+- **Fleet end to end in Docker** (fresh 20k stack, `scripts/fleet_e2e.py`): +50 packs at
+  STN0005 and 20 retired at STN0007. After 31 s all 50 were on the shelf and in the station
+  plan; 0 retired left on shelves; registry 20,030 active / 20 retired; live total
+  20,000 → 20,030.
+- **Compact frames in Docker:** permessage-deflate negotiated. Busiest district (9,173 packs,
+  5,000-point cap): full frame 147 KB raw / 37.5 KB deflated, median update 10 KB / 3 KB.
+  City 15 KB / 2.6 KB, station 20 KB / 2.3 KB.
+- **Bug found and fixed:** every live frame errored since the pack-cost change (live totals
+  read a renamed key). Now guarded by a test.
+- **Dead code:** no unreferenced functions in `src/`; the intent-forecast and coin paths are
+  flag-guarded and referenced by the docs, so they stay.
