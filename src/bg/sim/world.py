@@ -290,6 +290,7 @@ class World:
         self.active = np.ones(n, dtype=bool)
         self.pull_flag = np.zeros(n, dtype=bool)  # PULL_FOR_SERVICE, pulled on next return
         self.fleet_events: list[dict[str, Any]] = []
+        self.sim_seq = 0  # last simulator-assigned id (BATS namespace, bg.sim.fleet)
         self.retired_now: list[int] = []  # retired since the last publish (one last reading)
         self._rng_fleet = np.random.default_rng((self.seed, 9006))
         self.fleet_on = bool(p("fleet.enabled"))

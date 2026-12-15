@@ -15,6 +15,23 @@ from typing import Any
 
 COMMANDS = "fleet:commands"
 
+# Battery-id namespaces: seeded fleet BAT000123; packs added through the API BATA000001;
+# packs the simulator adds itself BATS000001; foreign feeds FX... Letters sort after
+# digits, so every new id lands in the ledger's open-ended last partition.
+API_PREFIX, SIM_PREFIX = "BATA", "BATS"
+NEXT_ID = "fleet:next_api_id"
+
+
+async def allocate(redis: Any, top_in_db: str | None, count: int) -> list[str]:
+    """`count` unique API ids. Redis INCRBY is atomic, so concurrent requests never share
+    one; after a Redis wipe the counter restarts above the highest id in Postgres."""
+    base = int(top_in_db[len(API_PREFIX) :]) if top_in_db else 0
+    await redis.set(NEXT_ID, base, nx=True)
+    end = int(await redis.incrby(NEXT_ID, count))
+    if end - count < base:  # counter behind the DB (lost Redis state): jump past it
+        end = int(await redis.incrby(NEXT_ID, base - (end - count)))
+    return [f"{API_PREFIX}{i:06d}" for i in range(end - count + 1, end + 1)]
+
 
 async def push(redis: Any, cmd: dict[str, Any]) -> None:
     await redis.rpush(COMMANDS, json.dumps(cmd))

@@ -6,9 +6,12 @@ count the new packs at once and never the retired ones; retired packs keep their
 
 from __future__ import annotations
 
+import asyncio
+
 import numpy as np
 
 from bg.common.schemas import BatteryTelemetry
+from bg.fleet import registry
 from bg.ingest.writers import RedisLiveWriter
 from bg.sim import fleet
 from bg.sim.policies.scheduler import OvernightScheduler
@@ -81,3 +84,43 @@ async def test_commission_500_retire_200_during_run(sim_cfg, params):
     # history kept: retired packs still carry their accrued truth, which stopped growing
     lost = w.truth.total_loss[list(gone)]
     assert (lost > 0).all()
+
+
+class _CounterRedis:
+    """set(nx) / incrby with an await between read and write, like a real round trip."""
+
+    def __init__(self):
+        self.kv: dict[str, int] = {}
+
+    async def set(self, k, v, nx=False):
+        await asyncio.sleep(0)
+        if not (nx and k in self.kv):
+            self.kv[k] = int(v)
+
+    async def incrby(self, k, n):
+        await asyncio.sleep(0)
+        self.kv[k] = self.kv.get(k, 0) + n
+        return self.kv[k]
+
+
+async def test_sim_and_api_ids_never_collide(sim_cfg, params):
+    w = World(sim_cfg, params, OvernightScheduler(params), START, n_batteries=2000, seed=7)
+    r = _CounterRedis()
+
+    async def api(k):
+        ids = await registry.allocate(r, None, k)
+        registry.apply(
+            w, {"kind": "commission", "station_id": w.station_ids[1], "battery_ids": ids}, fleet
+        )
+
+    async def sim(k):
+        await asyncio.sleep(0)
+        fleet.commission(w, 2, k)
+
+    await asyncio.gather(*(api(7) for _ in range(20)), *(sim(5) for _ in range(20)))
+    assert w.n == 2000 + 20 * 7 + 20 * 5
+    assert len(set(w.battery_ids)) == w.n
+    # after a Redis wipe the counter restarts above what Postgres already holds
+    top = max(b for b in w.battery_ids if b.startswith(registry.API_PREFIX))
+    again = await registry.allocate(_CounterRedis(), top, 3)
+    assert not set(again) & set(w.battery_ids)

@@ -22,8 +22,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from bg.common import ids
-
 if TYPE_CHECKING:
     from bg.sim.world import World
 
@@ -76,7 +74,8 @@ def commission(
     world: World, station: int, k: int, new_ids: list[str] | None = None, reason: str = "new"
 ) -> np.ndarray:
     if new_ids is None:
-        new_ids = [ids.battery_id(world.n + i) for i in range(k)]
+        world.sim_seq += k  # the simulator's own namespace: never collides with API ids
+        new_ids = [f"BATS{i:06d}" for i in range(world.sim_seq - k + 1, world.sim_seq + 1)]
     p = world.p
     new = _grow(world, k, new_ids)
     rng = world._rng_fleet

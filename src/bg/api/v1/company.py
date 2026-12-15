@@ -135,14 +135,11 @@ async def _battery(pg, bid: str) -> str:
 async def fleet_commission(body: Commission, request: Request) -> dict[str, Any]:
     pg = request.app.state.pg
     await _station(pg, body.station_id)
-    # ids continue the sequence; the Redis counter keeps two requests from sharing one
-    top = await pg.fetchval("SELECT max(battery_id) FROM batteries WHERE battery_id LIKE 'BAT%'")
-    base = int(top[3:]) + 1 if top else 0
+    top = await pg.fetchval(
+        "SELECT max(battery_id) FROM batteries WHERE battery_id LIKE $1", registry.API_PREFIX + "%"
+    )
     r = request.app.state.redis
-    await r.set("fleet:next_id", base, nx=True)
-    end = await r.incrby("fleet:next_id", body.count)
-    end = max(end, base + body.count)
-    ids = [f"BAT{i:06d}" for i in range(end - body.count, end)]
+    ids = await registry.allocate(r, top, body.count)
     await registry.push(
         r, {"kind": "commission", "station_id": body.station_id, "battery_ids": ids}
     )
