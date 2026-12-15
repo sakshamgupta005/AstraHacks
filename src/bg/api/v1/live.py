@@ -342,6 +342,7 @@ async def frame(app, sub: dict[str, Any]) -> dict[str, Any]:
         "type": "frame",
         "level": level,
         "data_mode": tot["data_mode"],
+        "map_attribution": load_districts().attribution,
         "totals": tot,
         "build_ms": round((time.perf_counter() - t0) * 1000, 1),
         "sent_at": time.time(),

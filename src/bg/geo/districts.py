@@ -1,9 +1,10 @@
 """Districts for the live map: polygons from `config/districts.geojson`, point-in-polygon
 lookup (vectorised ray casting; works for any GeoJSON Polygon/MultiPolygon).
 
-The shipped file is a 4 x 3 grid of "simulation zones" over the simulator's Delhi bbox,
-NOT real district boundaries (docs/data-sources.md). `make districts` regenerates it; a
-freely licensed Delhi district GeoJSON can replace it as-is (name in `properties.name`).
+The shipped file holds Delhi's 13 districts from OpenStreetMap (ODbL, "© OpenStreetMap
+contributors"; scripts/build_districts.py, docs/data-sources.md) plus a catch-all
+"Outside Delhi (NCR)" for the rest of the simulator's bbox. `python -m bg.geo.districts`
+writes the old 4 x 3 grid of "simulation zones" instead (fallback, not real boundaries).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ class Districts:
     rings: list[list[np.ndarray]]  # per district: outer rings (lon, lat) arrays
     bboxes: np.ndarray  # (n, 4) lon_min, lat_min, lon_max, lat_max
     source: str
+    attribution: str = ""
 
     def lookup(self, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
         """District index per point (-1 if outside every polygon)."""
@@ -104,6 +106,7 @@ def load() -> Districts:
         rings,
         np.array(boxes),
         gj.get("properties", {}).get("source", str(path.name)),
+        gj.get("properties", {}).get("attribution", ""),
     )
 
 
