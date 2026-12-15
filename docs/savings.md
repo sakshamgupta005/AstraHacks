@@ -114,15 +114,13 @@ lakh over 14 days for 20k packs, at ₹20,000 per pack).
 **Never pitch coins as saving batteries.** Driver attribution and the fair referee stay
 as analytics (who overloads, who is unfairly judged).
 
-Coins get a new purpose on Day 4: a **loyalty loop**, like a UPI app's reward coins.
-Coins are spent as discounts at partner shops (shop-funded, so they cost Battery Smart
-almost nothing). They are earned for behaviour that helps the *scheduler*:
-- telling the app "I'll swap at station X in ~30 min" (an intent signal that improves the
-  forecast; the forecast already accepts `driver_intent`, see `bg/forecast`);
-- swapping off-peak (flattens demand);
-- gentle driving (a small badge, not a savings claim).
-
-The existing coin code stays until Day 4 replaces it.
+**What coins are for (Day 4 review decision):** engagement, partner revenue (coins are
+spent as discounts at partner shops, shop-funded) and the channel that tells drivers about
+a station closure. They are **not** a forecast lever and **not** a wear lever. Intents
+("I'll swap at station X") are a loyalty feature only: in simulation they made the 1 h
+forecast worse (MAE 1.41 → 1.87 at 60 % adoption, 5k × 7 d), so the forecast ignores them
+by default (`loyalty.intent_forecast_weight = 0`). We don't pitch intents as a forecast
+improvement.
 
 ## 6. Savings calculator (fleet, per year)
 

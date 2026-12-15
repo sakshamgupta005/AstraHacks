@@ -777,3 +777,100 @@ Not done / not met:
 5. A real Delhi district GeoJSON: which file and licence. I need your OK to download.
 6. Foreign-feed ledger: shorten the ledger window for external sources, or accept about
    1 h?
+
+## Day 4 review — fix & polish (15 Dec 2026)
+
+### Decisions applied
+- **Pack cost:** ₹20,000 (assumption: ~2 kWh × ₹9–10.5k/kWh, EAI 2W/3W estimate), one
+  parameter (`ledger.money.pack_cost_rupees`) read by the ledger, scores, company view and
+  calculator. The ₹45,000 placeholder is gone. Every ₹ figure scales by 20/45 (×0.444):
+  ledger rows ₹85.8 → 38.1 lakh (baseline May) etc.; coins cost 14.8× driver wear
+  (ratio unchanged); dev DB ledger repriced ₹50,609 → ₹22,493 (`scripts/reprice_ledger.py`).
+- **Config types:** `params.yaml` and `sim.yaml` load through pydantic models. Floats stay
+  floats; counts refuse fractions (`tests/test_config.py` catches the 0.3 → 0 bug).
+- **Wear ledger window stays hourly.** Wording: "the wear ledger updates hourly as data
+  arrives; integration = a short pilot at a few stations."
+- **Auth:** per-identity keys and a demo login (`POST /v1/auth/login`, signed tokens; driver
+  bound to a driver_id, shop to a station_id, company sees all). Production plugs into
+  Battery Smart's phone + OTP login; we don't build our own production auth.
+- **Intents:** loyalty only, off in the forecast by default (MAE 1.41 → 1.87 at 60 %).
+- **Coins:** engagement, partner revenue and the closure-notification channel; not a
+  forecast or wear lever.
+- **Districts:** Delhi's 13 districts from OpenStreetMap (ODbL, "© OpenStreetMap
+  contributors" in every live frame), plus "Outside Delhi (NCR)" (`docs/data-sources.md`).
+- **Mentor questions:** `docs/questions_for_mentors.md` (24 h share, chemistry, pack cost
+  and life, remote charger control, packs per station vs swaps, opening hours).
+
+### Limitation: baseline stranding is a simulator stock artifact
+The simulated baseline strands 513 drivers in 14 days at 20k packs. That comes from too
+few packs per driver in the simulated world, not from anything we know about Battery
+Smart. High-stock sensitivity (5k × 7 d, seed 1042, same 1,852 drivers and 30 stations):
+
+| packs | baseline stranded | scheduler stranded | partial (base / sched) | wear cut |
+|---|---|---|---|---|
+| 5,000 | 13 | 4 | 336 / 336 | 26.4 % |
+| 5,500 | 49 | 30 | 693 / 529 | 29.8 % |
+| 6,000 | 6 | 1 | 265 / 276 | 32.2 % |
+| **7,000** | **0** | **0** | 0 / 26 | **35.3 %** |
+| 8,000 | 0 | 0 | 0 / 0 | 37.4 % |
+
+Stranding is noisy and not monotone in stock (5,500 > 5,000). With enough stock that the
+baseline strands no one, the cut is 35.3 %. Pitch wording: "never strands more than
+today's charging".
+
+### Current-hour fallback fix (validated on 5k × 7 d, seed 1042)
+Packs on a charger now count as supply from their real ready time (supply at slot end),
+and the charger-bound test uses hours until the slot ends.
+
+| run | stranded | partial | fallback station-hours | wear cut |
+|---|---|---|---|---|
+| baseline | 13 | 336 | — | — |
+| scheduler before | 4 | 336 | 486 / 4,500 (10.8 %), 340 at slot 0 | 26.4 % |
+| scheduler after | 6 | 432 | 140 / 4,500 (3.1 %), 56 at slot 0 | **30.5 %** |
+| after, spare 3 | 6 | 330 | 146 | 30.2 % |
+
+The stranding rule holds (6 ≤ 13; dev seed 7: 300 ≤ 321). Partial swaps rise 336 → 432
+at the default spare of 2; spare 3 brings them back to 330 for 0.3 points of cut
+(decision needed). Headline re-run batch queued: `make headline` (not started; runs only on
+"run headline").
+
+### Capacity advisor
+Judged on service only: partial + stranded ≤ max(1, 0.5 % of attempts) and wait p95 ≤
+5 min; fallback hours are information. STN0021: "no change" (62 fallback hours, 0 partial,
+0 stranded). STN0008: +58 packs (330 partial, wait p95 65 min). STN0017: +1 charger or
++3 packs or spare floor 3.
+
+### Dynamic fleet
+Company registry endpoints (`POST /v1/company/fleet/commission`, `/{id}/retire`,
+`/{id}/move`, `GET /fleet`) queue commands that the live simulator applies on its next tick
+and persists (`fleet_events`, `batteries.status`). The sim can generate fleet events (new
+packs; PULL_FOR_SERVICE when true SoH < 80 % or on a fault), off by default. Retired packs
+send one RETIRED reading, leave every live view, stop ageing and keep their history; the
+ledger reloads its registry when the fleet changes. Test: +500 / −200 during 2k × 2 d,
+shelves, plans, telemetry and the live Redis view all agree (`tests/test_fleet.py`).
+Dev run with events on (2k × 2 d, high rates): 23 commissioned, 5 retired, 0 stranded.
+
+### Live map payload
+District frames are compact (columns, integer 1e-4° grid, deltas, full every 20 frames).
+Busiest-district frame at the 5,000-point cap: 511 KB → 134 KB raw / 44 KB deflated (full),
+7 KB / 3 KB per delta. Not re-measured in Docker; msgpack not added (no client needs it,
+deflate already gets under 100 KB).
+
+### Forecast P90
+1 h windows used z 1.2816 (normal) and covered 0.887. An empirical (split-conformal) z
+fitted on the dev seed (`forecast.z90_short` = 1.406) gives **0.905** on the headline seed
+(May and Dec). The 4 h horizon is unchanged (0.909). The scheduler's own P90 is unchanged.
+
+### 270k: honest status and sizing
+It does not clear on one laptop. Per-worker throughput measured in Docker: 1 worker
+~6.6k msg/s; 3 workers 12.5–13.6k msg/s while draining (4.2–4.5k each), then 9.1–10.9k
+(3.0–3.6k each) once TimescaleDB, the simulator and the scheduler compete for 12 cores.
+Estimate for 270k at a 30 s cadence (9,000 msg/s steady, 2× headroom for catch-up =
+18k msg/s): ~6 ingest workers at ~3.3k msg/s, on a TimescaleDB host of its own (8+ cores,
+fast SSD; ~2.4 GB RAM was used at peak). This is an estimate, not a measurement. Pitch:
+"50k live on a single laptop"; never "270k works".
+
+### Dependencies
+websockets, psutil and pyarrow are in `pyproject.toml` and `uv.lock`. `uv sync` was not run
+on the host (uv is not installed there); the Docker images install them.
+

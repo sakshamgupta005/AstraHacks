@@ -41,8 +41,8 @@ Battery Guardian turns battery telemetry into money-denominated decisions:
    - *Shop bonus* = swaps × care-per-swap. Volume counts, but sloppiness can't win.
    - *Driver coins*: "gentle kilometres" earn coins toward free swaps. More gentle km means
      more coins, so driving more is never punished. **Not a battery-savings lever:**
-     drivers cause ~0.4 % of wear (`docs/savings.md` §5). Day 4 turns coins into a loyalty
-     loop that rewards forecast-helping behaviour.
+     drivers cause ~0.4 % of wear (`docs/savings.md` §5). Coins are for engagement,
+     partner revenue and closure notifications, not a forecast or wear lever.
 4. **Company dashboard.** Stations ranked by rupees of battery life wasted, with the cause
    and the fix, plus a weekly visit list for relationship managers (RMs).
 

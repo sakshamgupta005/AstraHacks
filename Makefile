@@ -64,5 +64,8 @@ scale-test:  ## 270k batteries at a 30 s cadence for 5 minutes
 	SIM_BATTERIES=270000 DEMO_HISTORY_H=0 SIM_MINUTES=5 $(DEMO) --profile sim up -d --build --wait
 	$(RUN) python scripts/live_bench.py --minutes 5
 
-districts:  ## Regenerate config/districts.geojson (simulation zones)
+headline:  ## QUEUED: 20k x 14 d headline batch (hours); run only on "run headline"
+	sh scripts/headline_batch.sh
+
+districts:  ## Regenerate config/districts.geojson (simulation zones fallback)
 	$(RUN) python -m bg.geo.districts
