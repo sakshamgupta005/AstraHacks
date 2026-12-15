@@ -43,6 +43,7 @@ fmt:
 	$(RUN) ruff check --fix src tests scripts
 
 # ---- Day 4 demo: its own compose project (bg-demo), so the dev stack is never touched ----
+MPL_PYTHON ?= python
 DEMO := docker compose -p bg-demo --profile app
 STATION ?= STN0012
 PROFILE ?= profiles/field_template.yaml
@@ -72,4 +73,4 @@ districts:  ## Regenerate config/districts.geojson (simulation zones fallback)
 
 demo-record:  ## Twin demo: 20k, 14-day warm-up + 3 days, baseline / Guardian (~1 h); then figures
 	$(RUN) python scripts/demo_record.py --name full
-	C:/Python39/python.exe scripts/warmup_figures.py demo/recordings/full docs/figures/warmup
+	$(MPL_PYTHON) scripts/warmup_figures.py demo/recordings/full docs/figures/warmup  # any Python with matplotlib

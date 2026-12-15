@@ -1,6 +1,6 @@
 """Warm-up story figures from a twin demo recording (needs only matplotlib + json):
 
-    C:/Python39/python.exe scripts/warmup_figures.py demo/recordings/full docs/figures/warmup
+    python scripts/warmup_figures.py demo/recordings/full docs/figures/warmup
 """
 
 import gzip
