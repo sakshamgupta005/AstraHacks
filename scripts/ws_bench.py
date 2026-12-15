@@ -15,6 +15,7 @@ import shutil
 import statistics as stat
 import subprocess
 import time
+import zlib
 
 import websockets
 
@@ -25,8 +26,10 @@ def pct(v: list[float], q: float) -> float:
 
 
 async def viewer(url: str, sub: dict, seconds: float, out: dict) -> None:
-    sizes, build, lat = [], [], []
+    sizes, zsizes, build, lat = [], [], [], []
     async with websockets.connect(url, max_size=2**25) as ws:
+        ext = ws.response.headers.get("Sec-WebSocket-Extensions", "")
+        out["permessage_deflate"] = "permessage-deflate" in ext
         await ws.send(json.dumps(sub))
         await ws.recv()  # first frame may be for the default subscription
         t0 = time.monotonic()
@@ -38,6 +41,7 @@ async def viewer(url: str, sub: dict, seconds: float, out: dict) -> None:
                 out["error"] = m
                 return
             sizes.append(len(raw))
+            zsizes.append(len(zlib.compress(raw.encode(), 6)))  # ~ deflated size on the wire
             build.append(m["build_ms"])
             lat.append((now - m["sent_at"]) * 1000)
             b = m.get("batteries") or []
@@ -48,6 +52,8 @@ async def viewer(url: str, sub: dict, seconds: float, out: dict) -> None:
         "frames": len(sizes),
         "kb_median": round(stat.median(sizes) / 1024, 1),
         "kb_max": round(max(sizes) / 1024, 1),
+        "kb_deflated_median": round(stat.median(zsizes) / 1024, 1),
+        "kb_deflated_max": round(max(zsizes) / 1024, 1),
         "build_ms_p50": pct(build, 0.5),
         "build_ms_p95": pct(build, 0.95),
         "latency_ms_p50": pct(lat, 0.5),

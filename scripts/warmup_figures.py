@@ -1,6 +1,6 @@
 """Warm-up story figures from a twin demo recording (needs only matplotlib + json):
 
-    python scripts/warmup_figures.py demo/recordings/full docs/figures/warmup
+python scripts/warmup_figures.py demo/recordings/full docs/figures/warmup
 """
 
 import gzip
@@ -27,8 +27,9 @@ def main(rec_dir: str, out_dir: str) -> None:
     ax.set_xlabel("warm-up day")
     ax.set_ylabel("swaps per station-hour")
     ax2 = ax.twinx()
-    ax2.plot(x, [d["p90_coverage"] for d in days], marker="s", color="#d9822b",
-             label="P90 coverage")
+    ax2.plot(
+        x, [d["p90_coverage"] for d in days], marker="s", color="#d9822b", label="P90 coverage"
+    )
     ax2.axhline(0.9, color="#d9822b", lw=0.8, ls="--")
     ax2.set_ylabel("share of hours at or below P90")
     ax2.set_ylim(0.5, 1.0)

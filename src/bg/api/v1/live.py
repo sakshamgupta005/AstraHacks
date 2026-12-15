@@ -174,9 +174,11 @@ async def totals(app) -> dict[str, Any]:
         from bg.api.v1.company import savings_inputs
 
         inp = savings_inputs()
-        per_pack_day = (inp["ledger_rupees_baseline"] - inp["ledger_rupees_scheduler"]) / (
-            inp["model_packs"] * inp["model_days"]
-        )
+        from bg.ledger.scores import ScoreParams
+
+        sp = ScoreParams.from_params(load_params())  # the one pack-cost parameter
+        saved = float(sp.rupees(inp["ledger_fade_pct_baseline"] - inp["ledger_fade_pct_scheduler"]))
+        per_pack_day = saved / (inp["model_packs"] * inp["model_days"])
         clk_ts = s["sim"].get("sim_ts")
         frac = 0.0
         if clk_ts:

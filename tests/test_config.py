@@ -55,3 +55,12 @@ def test_sim_config_typed():
     with pytest.raises(ValueError):
         validate_sim_config(bad)
     assert coerce_override({"value": 0.37}, "0.3") == pytest.approx(0.3)
+
+
+def test_live_totals_inputs_exist():
+    """Every live frame reads these savings inputs (a renamed key broke all WS frames)."""
+    from bg.api.v1.company import savings_inputs
+
+    inp = savings_inputs()
+    for k in ("ledger_fade_pct_baseline", "ledger_fade_pct_scheduler", "model_packs", "model_days"):
+        assert k in inp
