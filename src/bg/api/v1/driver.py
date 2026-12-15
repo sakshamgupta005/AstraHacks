@@ -192,3 +192,38 @@ async def redeem(
         raise HTTPException(404, str(e)) from e
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
+
+
+@router.get("/{driver_id}/nudges/rules", summary="The rules of every nudge (always optional)")
+async def nudge_rules(driver_id: str) -> dict[str, Any]:
+    from bg.loyalty.nudges import NudgeParams
+
+    p = load_params()
+    n = NudgeParams.from_params(p)
+    return {
+        "optional": True,
+        "daily_cap_coins": n.daily_cap,
+        "offers": [
+            {
+                "type": "alternative_station",
+                "coins": n.alt_coins,
+                "when": "your usual station has no full pack and the nearest one does; "
+                "never while your usual station has a full pack",
+            },
+            {
+                "type": "swap_before_rush",
+                "coins": n.rush_coins,
+                "when": f"your pack is within {n.rush_soc_margin:g} points of your usual swap "
+                f"level, the next hour is a rush at your station, and it has at least "
+                f"{n.rush_min_ready} full packs now",
+            },
+            {
+                "type": "partial_pack_now",
+                "coins": int(p("partial_offer.coins")),
+                "when": "no full pack is ready: a pack of at least "
+                f"{p('partial_offer.min_soc_pct'):g} % now, or wait for a full one; "
+                "the shop screen shows the same offer",
+            },
+        ],
+        "learning": "we stop asking if you keep saying no (your acceptance rate, with a prior)",
+    }

@@ -98,6 +98,10 @@ def main() -> None:
         world.loyalty = LoyaltySim(
             world, params, a.intent_adoption, a.offpeak_share, a.intent_honour
         )
+    if params("nudges.enabled"):
+        from bg.loyalty.nudges import Nudges
+
+        world.nudges = Nudges(world, params)
     ff = cfg["modes"]["fast_forward"]
     tick, interval = float(ff["tick_s"]), float(ff["report_interval_s"])
     suffix = a.tag if a.tag else ("" if a.policy == "baseline" else policy.name)
@@ -364,6 +368,7 @@ def main() -> None:
         | {"max_cycles_since_full": int(world.cycles_since_full.max())},
         "policy_stats": policy.stats() if hasattr(policy, "stats") else {},
         "loyalty": world.loyalty.stats(world, a.days) if world.loyalty is not None else {},
+        "nudges": world.nudges.summary(world, a.days) if world.nudges is not None else {},
         "partial_by_local_hour": partial_by_hour.astype(int).tolist(),
         "swaps_by_local_hour": swaps_by_hour.astype(int).tolist(),
         "truth_total": round(float(truth.sum()), 3),

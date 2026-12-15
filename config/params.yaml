@@ -777,3 +777,53 @@ fleet:
     value: 0.00005
     unit: "per pack-day"
     source: "assumption: random faults pull about 1 in 20,000 packs a day for service"
+
+nudges:
+  enabled:
+    value: 0
+    unit: "0/1"
+    source: "assumption (Day 4 review): personalised nudges are opt-in per run"
+  alt_coins:
+    value: 5
+    unit: coins
+    source: "assumption (brief): +5 coins for taking a full pack at the nearest station"
+  rush_coins:
+    value: 3
+    unit: coins
+    source: "assumption (brief): +3 coins for swapping before the rush"
+  rush_soc_margin_pct:
+    value: 15.0
+    unit: "% SoC above the driver's usual swap level"
+    source: "assumption: only drivers who would swap soon anyway are asked"
+  rush_quantile:
+    value: 0.8
+    unit: "-"
+    source: "assumption: rush = open hours in the top 20 % of the station's demand habit"
+  rush_min_ready:
+    value: 3
+    unit: "packs per station"
+    source: "assumption: ask only when the station has full packs to spare now"
+  daily_cap_coins:
+    value: 15
+    unit: "coins per driver-day"
+    source: "assumption: nudge coins capped per driver per day"
+  prior:
+    value: [1.0, 2.0]
+    unit: "Beta(a, b) on acceptance"
+    source: "assumption: weak prior, mean 1/3"
+  min_accept_est:
+    value: 0.1
+    unit: "-"
+    source: "assumption: stop asking drivers whose estimated acceptance is below 10 %"
+  min_offers:
+    value: 5
+    unit: "-"
+    source: "assumption: judge responsiveness only after 5 offers"
+  true_accept_a:
+    value: 2.0
+    unit: "-"
+    source: "assumption (simulator only): drivers' hidden willingness ~ Beta(2, 3), mean 0.4"
+  true_accept_b:
+    value: 3.0
+    unit: "-"
+    source: "assumption (simulator only): see true_accept_a"

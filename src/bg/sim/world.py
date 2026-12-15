@@ -116,6 +116,7 @@ class World:
         self._init_hours(self.seed)
         self.rng_choice = np.random.default_rng((self.seed, 9004))
         self.loyalty = None  # bg.loyalty.sim.LoyaltySim, attached by the caller if used
+        self.nudges = None  # bg.loyalty.nudges.Nudges, attached by the caller if used
 
         # Static ids, built once (string formatting is the slow part of telemetry).
         self.battery_ids = [ids.battery_id(i) for i in range(n)]
@@ -499,6 +500,17 @@ class World:
                     continue
             self.next_swap_ok[drv] = elapsed + self.swap_cooldown_s
             self._swap_one(int(drv), ev)
+        if self.nudges is not None:  # "swap before the rush" offers
+            soc, thr = self.soc[self.driver_batt], d.threshold_soc
+            near = np.nonzero(
+                active
+                & (soc > thr)
+                & (soc <= thr + self.nudges.np.rush_soc_margin)
+                & (self.next_swap_ok <= elapsed)
+            )[0]
+            for drv in self.nudges.early(self, near):
+                self.next_swap_ok[drv] = elapsed + self.swap_cooldown_s
+                self._swap_one(int(drv), ev)
 
     def _swap_one(self, drv: int, ev: TickEvents) -> None:
         home = int(self.drivers.home[drv])
@@ -511,6 +523,8 @@ class World:
         waited_at = int(self.offer_waiting[drv])
         if waited_at >= 0:  # back for the full pack they waited for
             first, second = waited_at, (other if waited_at == home else home)
+        elif self.nudges is not None:  # "alternative station" offer
+            first, second = self.nudges.alternative(self, drv, first, second)
         b_in = int(self.driver_batt[drv])
         is_open = self.open_mask()
         tries = [x for x in (first, second) if is_open[x]]

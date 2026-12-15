@@ -874,3 +874,25 @@ fast SSD; ~2.4 GB RAM was used at peak). This is an estimate, not a measurement.
 websockets, psutil and pyarrow are in `pyproject.toml` and `uv.lock`. `uv sync` was not run
 on the host (uv is not installed there); the Docker images install them.
 
+
+### Personalised nudges (5k × 7 d, seed 1042, scheduler + partial offer)
+Three optional offers, made only when they help, rules at `GET /v1/driver/{id}/nudges/rules`,
+daily cap 15 coins, per-driver acceptance learnt with a Beta(1, 2) prior (stop asking
+below 10 % after 5 offers). Drivers' hidden willingness ~ Beta(2, 3), mean 0.40 (assumption).
+
+| | without nudges | with nudges |
+|---|---|---|
+| stranded | 7 | **0** |
+| partial swaps | 400 | **301** |
+| 70 % offers made / accepted | 368 / 102 | 281 / 18 |
+| minutes waited for a full pack | 3,614 | 3,883 (+7 %) |
+| alternative-station offers made / accepted (load moved) | — | 179 / 61 |
+| swap-before-rush offers made / accepted | — | 10,417 / 4,110 |
+| drivers asked / skipped as unresponsive | — | 1,825 / 53 |
+| nudge coins per driver-day | — | 0.98 |
+| swaps | 30,753 | 31,334 (+1.9 %, early swaps) |
+| wear cut vs baseline | 30.8 % | 30.0 % |
+
+Nudges are a service lever (no one stranded, a quarter fewer partial swaps), not a wear
+lever: early swaps cost 0.8 points of the cut. Rush offers are frequent (~1.5 per driver
+per day of the week); tighten `nudges.rush_soc_margin_pct` if that feels like spam.
