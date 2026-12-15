@@ -35,10 +35,12 @@ S_SHELF = STATE_CODES.index(BatteryState.ON_SHELF)
 S_CHARGING = STATE_CODES.index(BatteryState.CHARGING)
 S_COOLING = STATE_CODES.index(BatteryState.COOLING)
 S_FAULT = STATE_CODES.index(BatteryState.FAULT)
+S_RETIRED = STATE_CODES.index(BatteryState.RETIRED)
 
 # state code -> ageing bucket
 STATE_TO_BUCKET = np.array(
-    [BUCKET_ROAD, BUCKET_SHELF, BUCKET_CHARGER, BUCKET_SHELF, BUCKET_SHELF], dtype=np.int8
+    [BUCKET_ROAD, BUCKET_SHELF, BUCKET_CHARGER, BUCKET_SHELF, BUCKET_SHELF, BUCKET_SHELF],
+    dtype=np.int8,
 )
 STATE_NAMES = [s.value for s in STATE_CODES]
 
@@ -69,6 +71,8 @@ class Counters:
     offers_declined_took_best: int = 0
     offer_wait_min: float = 0.0
     offer_prorata_sum: float = 0.0
+    commissioned: int = 0  # packs added at runtime (bg.sim.fleet)
+    retired: int = 0  # packs pulled for service / retired at runtime
     calibration_blocked: int = 0  # offers withheld: pack due its calibration full charge
 
 
@@ -281,6 +285,15 @@ class World:
         pack_wh = float(p("battery.nominal_kwh")) * 1000.0
         self._drain_pct_h = self.drivers.avg_speed_kmh * self.drivers.wh_per_km / pack_wh * 100
 
+        # Dynamic fleet (bg.sim.fleet): retired packs keep their history, stop everything else
+        self.active = np.ones(n, dtype=bool)
+        self.pull_flag = np.zeros(n, dtype=bool)  # PULL_FOR_SERVICE, pulled on next return
+        self.fleet_events: list[dict[str, Any]] = []
+        self.retired_now: list[int] = []  # retired since the last publish (one last reading)
+        self._rng_fleet = np.random.default_rng((self.seed, 9006))
+        self.fleet_on = bool(p("fleet.enabled"))
+        self._fleet_day = self.now.date()
+
     # ------------------------------------------------------------------ time
 
     def local_hour(self, ts: datetime) -> float:
@@ -322,10 +335,16 @@ class World:
             self.current,
             STATE_TO_BUCKET[self.state],
             dt_s,
+            None if self.active.all() else self.active,
         )
         self.last_wear = d_cal + d_cyc  # % SoH points this tick (evaluation only)
         self.fec += np.abs(self.current) * dt_s / 3600.0 / (2.0 * self.spec.capacity_ah)
         self._swaps(ev)
+        if self.fleet_on and self.now.date() != self._fleet_day:
+            from bg.sim import fleet
+
+            self._fleet_day = self.now.date()
+            fleet.daily(self)
         for b in self.policy.pause_charging(self, self.now):
             ev.sessions.append(self.stop_charging(b))
         for cmd in self.policy.plan_charging(self, self.now):
@@ -552,6 +571,10 @@ class World:
         self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
         if self.loyalty is not None:
             self.loyalty.on_swap(self, drv, s, self.now)
+        if self.pull_flag[b_in]:
+            from bg.sim import fleet
+
+            fleet.retire(self, b_in, "PULL_FOR_SERVICE: pulled on return")
         self.attempts.append(
             (elapsed_s(self), s, float(self.soc[b_in]), int(soc_out < self.full_soc))
         )
@@ -644,7 +667,11 @@ class World:
         phase = self.report_phase * interval_s
         k_now = np.floor((elapsed_s - phase) / interval_s)
         k_prev = np.floor((elapsed_prev_s - phase) / interval_s)
-        return np.nonzero(k_now > k_prev)[0]
+        due = np.nonzero((k_now > k_prev) & self.active)[0]
+        if self.retired_now:  # one last reading (state RETIRED) so live views drop them
+            due = np.union1d(due, self.retired_now)
+            self.retired_now.clear()
+        return due
 
     def bms_soh(self, idx: np.ndarray) -> np.ndarray:
         noise = self.rng.normal(0, self.bms_noise, idx.size)

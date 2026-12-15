@@ -354,6 +354,8 @@ def main() -> None:
                 "offers_accepted",
                 "offers_declined_waited",
                 "offers_declined_took_best",
+                "commissioned",
+                "retired",
                 "offer_wait_min",
                 "offer_prorata_sum",
                 "calibration_blocked",

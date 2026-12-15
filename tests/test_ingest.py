@@ -90,6 +90,9 @@ class FakePipe:
     def hdel(self, key, field):
         self.ops.append(("srem", key, field))  # same effect on the fake store
 
+    def delete(self, key):
+        self.ops.append(("delete", key, None))
+
     async def execute(self):
         out = []
         for op, key, arg in self.ops:
@@ -110,6 +113,9 @@ class FakePipe:
                 out.append(1)
             elif op == "srem":
                 self.store.get(key, {}).pop(arg, None)
+                out.append(1)
+            elif op == "delete":
+                self.store.pop(key, None)
                 out.append(1)
         self.ops = []
         return out

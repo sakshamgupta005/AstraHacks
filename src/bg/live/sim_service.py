@@ -54,6 +54,11 @@ async def amain(a: argparse.Namespace) -> None:
     pc = cfg["producer"]
     sink = KafkaSink(st.kafka_bootstrap, pc["linger_ms"], pc["max_batch_size"])
     await sink.start()
+    import asyncpg
+
+    from bg.fleet import registry
+
+    pool = await asyncpg.create_pool(st.pg_dsn, min_size=1, max_size=2)
     await r.hsetnx(CLOCK, "speed", 1)
     await r.hsetnx(CLOCK, "paused", 0)
     log.info(
@@ -100,6 +105,7 @@ async def amain(a: argparse.Namespace) -> None:
             if el_live >= target:
                 await asyncio.sleep(min((el_live - target) / speed, 0.2))
                 continue
+            await registry.drain(r, world)  # company fleet commands, applied by the one writer
             ev = world.step(tick)
             due = world.due_for_report(el + el_live, el + el_live + tick, REPORT_S)
             el_live += tick
@@ -107,6 +113,7 @@ async def amain(a: argparse.Namespace) -> None:
             await sink.flush()
             now = time.monotonic()
             if now - last_stat >= 1.0:
+                await registry.persist(pool, world)
                 await r.hset(
                     CLOCK,
                     mapping={
@@ -119,6 +126,8 @@ async def amain(a: argparse.Namespace) -> None:
                 )
                 last_stat, sent0, el0 = now, sink.sent, el_live
     finally:
+        await registry.persist(pool, world)
+        await pool.close()
         await sink.stop()
         await r.aclose()
 

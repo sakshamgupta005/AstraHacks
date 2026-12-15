@@ -8,7 +8,13 @@ from typing import Any
 
 import numpy as np
 
-from bg.common.schemas import AT_STATION_STATES, BatteryTelemetry, ChargeSession, SwapEvent
+from bg.common.schemas import (
+    AT_STATION_STATES,
+    BatteryState,
+    BatteryTelemetry,
+    ChargeSession,
+    SwapEvent,
+)
 
 TELEMETRY_COLUMNS = (
     "battery_id",
@@ -186,6 +192,16 @@ class RedisLiveWriter:
             prev_ts = self.last_ts.get(b)
             if prev_ts is not None and r.ts <= prev_ts:
                 continue  # stale or duplicate reading
+            if r.state == BatteryState.RETIRED:  # off every live view; history stays in PG
+                if self.last_station.get(b):
+                    pipe.zrem(f"station:{self.last_station[b]}:shelf", b)
+                if self.last_district.get(b):
+                    pipe.srem(f"district:{self.last_district.pop(b)}:batteries", b)
+                pipe.delete(f"battery:{b}")
+                self.last_station[b] = None
+                self.last_ts[b] = r.ts
+                applied += 1
+                continue
             pipe.hset(f"battery:{b}", mapping=live_fields(r))
             new_stn = r.station_id if r.state in AT_STATION_STATES else None
             old_stn = self.last_station.get(b)

@@ -185,6 +185,7 @@ class AgingTruth:
         current_a: np.ndarray,
         bucket: np.ndarray,
         dt_s: float,
+        active: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Advance all packs by dt (pack current, > 0 discharging). Returns (d_cal, d_cyc)."""
         ap = self.ap
@@ -205,6 +206,8 @@ class AgingTruth:
         )
         self.tau, self.phi_tot, self.phi_ch = tau1, tot1, ch1
         d_cal, d_cyc = 100.0 * d_cal, 100.0 * d_cyc
+        if active is not None:  # retired packs stop ageing in the evaluation
+            d_cal, d_cyc = d_cal * active, d_cyc * active
 
         self.cal_by_bucket[bucket, self._idx] += d_cal
         self.cyc_by_bucket[bucket, self._idx] += d_cyc

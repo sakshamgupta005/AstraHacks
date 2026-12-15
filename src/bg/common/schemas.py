@@ -25,6 +25,7 @@ class BatteryState(StrEnum):
     CHARGING = "CHARGING"
     COOLING = "COOLING"
     FAULT = "FAULT"
+    RETIRED = "RETIRED"  # pulled for service / end of life; sends one last reading
 
 
 # Integer codes used inside the simulator's numpy arrays.

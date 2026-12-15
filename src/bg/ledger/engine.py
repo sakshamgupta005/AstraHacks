@@ -35,8 +35,10 @@ STATE_INDEX = {s.value: i for i, s in enumerate(BatteryState)}
 _ON_VEHICLE = STATE_INDEX["ON_VEHICLE"]
 _CHARGING = STATE_INDEX["CHARGING"]
 # state index -> bucket (same order as BatteryState)
-_STATE_BUCKET = np.array([BUCKET_ROAD, BUCKET_SHELF, BUCKET_CHARGER, BUCKET_SHELF, BUCKET_SHELF])
-_SHELF_STATES = np.array([False, True, False, True, False])  # ON_SHELF, COOLING
+_STATE_BUCKET = np.array(
+    [BUCKET_ROAD, BUCKET_SHELF, BUCKET_CHARGER, BUCKET_SHELF, BUCKET_SHELF, BUCKET_SHELF]
+)
+_SHELF_STATES = np.array([False, True, False, True, False, False])  # ON_SHELF, COOLING
 MAX_ROAD_KMH = 60.0  # odometer deltas faster than this are a vehicle change, not driving
 
 

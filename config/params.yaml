@@ -755,3 +755,21 @@ views:
     value: [90, 80]
     unit: "% SoH: A >= first, B >= second, else C"
     source: "assumption: plain-language health bands for drivers"
+
+fleet:
+  enabled:
+    value: 0
+    unit: "0/1"
+    source: "assumption (Day 4 review): sim-generated fleet events (new packs, PULL_FOR_SERVICE) are off unless a run asks for them, so headline numbers stay comparable"
+  new_pack_soc_pct:
+    value: 50.0
+    unit: "%"
+    source: "assumption: new LFP packs ship at about half charge"
+  new_packs_per_station_day:
+    value: 0.05
+    unit: "packs per station-day (Poisson mean)"
+    source: "assumption: slow fleet growth, about one new pack per station every 20 days"
+  fault_rate_per_pack_day:
+    value: 0.00005
+    unit: "per pack-day"
+    source: "assumption: random faults pull about 1 in 20,000 packs a day for service"

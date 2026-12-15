@@ -173,15 +173,19 @@ class LedgerWorker:
         self.weather = Weather(params, cfg["world"]["timezone_offset_hours"])
         self.v_nom = float(params("ledger.reference.pack_nominal_v"))
         self._registry: dict[str, Any] | None = None
+        self._fleet_rev = -1  # fleet_events count the registry was loaded at
         self.stats = {"windows": 0, "telemetry_rows": 0, "ledger_rows": 0, "seconds": 0.0}
 
     # ------------------------------------------------------------------ setup
 
     async def _load_registry(self) -> dict[str, Any]:
-        if self._registry is None:
+        # Reload when the fleet changed (packs commissioned or retired at runtime).
+        rev = await self.pool.fetchval("SELECT count(*) FROM fleet_events")
+        if self._registry is None or rev != self._fleet_rev:
+            self._fleet_rev = rev
             async with self.pool.acquire() as c:
                 bats = await c.fetch(
-                    "SELECT battery_id, commissioned_at, nominal_kwh FROM batteries "
+                    "SELECT battery_id, commissioned_at, nominal_kwh, retired_at FROM batteries "
                     "WHERE battery_id LIKE $1 ORDER BY battery_id",
                     self.prefix + "%",
                 )
@@ -190,6 +194,9 @@ class LedgerWorker:
                 "battery_ids": [r["battery_id"] for r in bats],
                 "commissioned": {r["battery_id"]: r["commissioned_at"].timestamp() for r in bats},
                 "nominal_kwh": {r["battery_id"]: r["nominal_kwh"] for r in bats},
+                "retired": {
+                    r["battery_id"]: r["retired_at"].timestamp() for r in bats if r["retired_at"]
+                },
                 "segment": {r["driver_id"]: r["segment"] for r in drivers},
             }
         return self._registry
@@ -218,7 +225,12 @@ class LedgerWorker:
                     [(self.ns, i, ids[ch[0]], ids[ch[-1]], start) for i, ch in enumerate(chunks)],
                 )
                 return await self.ensure_partitions()
-        return [Partition(r[0], r[1], r[2], r[3]) for r in rows]
+        parts = [Partition(r[0], r[1], r[2], r[3]) for r in rows]
+        if parts:  # the last partition is open-ended: packs commissioned later land there
+            parts[-1] = Partition(
+                parts[-1].partition_id, parts[-1].lo, "\uffff", parts[-1].processed_until
+            )
+        return parts
 
     async def safe_until(self) -> datetime | None:
         """Telemetry is treated as complete up to the latest ts minus the allowed lateness."""
@@ -262,7 +274,12 @@ class LedgerWorker:
     ) -> None:
         t0 = time.monotonic()
         reg = await self._load_registry()
-        ids = [b for b in reg["battery_ids"] if p.lo <= b <= p.hi]
+        retired = reg["retired"]
+        ids = [
+            b
+            for b in reg["battery_ids"]
+            if p.lo <= b <= p.hi and retired.get(b, float("inf")) > a.timestamp()
+        ]
         engine = LedgerEngine(
             self.params,
             self.weather.ambient_at,
