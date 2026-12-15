@@ -201,6 +201,31 @@ from `bg.common.weather`, which stands in for a public weather feed.
 
 ## 2. Data flow for one reading
 
+### System overview (Day 4 review)
+
+```mermaid
+flowchart LR
+    subgraph Sim["Simulator (one writer of the world)"]
+        W[World: drivers, packs, stations] --> F[Fleet events: commission / PULL_FOR_SERVICE / retire]
+        W --> N[Nudges + partial-pack offer]
+        W --> P[Planner bg.scheduler.core]
+    end
+    W -- telemetry, swaps, sessions --> K[(Redpanda)]
+    K --> I[Ingest workers]
+    I --> T[(TimescaleDB)]
+    I --> R[(Redis live state)]
+    T --> L[Wear ledger hourly] --> T
+    R --> A[FastAPI /v1]
+    T --> A
+    A -- fleet commands --> R -- fleet:commands --> W
+    W -- fleet_events, batteries.status --> T
+    A --> WS[Live map WS: compact district frames]
+    A --> V[Driver / shop / company views + capacity advisor]
+    P -. same planner .- A
+```
+
+### One reading
+
 ```mermaid
 sequenceDiagram
     participant B as Battery (sim)
