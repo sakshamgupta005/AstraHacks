@@ -1,0 +1,763 @@
+"""Simulation v2 world: driver and shop bots on an OpenStreetMap city.
+
+Keeps v1's battery physics, ageing truth, station inventory, policies and telemetry; replaces
+the city (config/cities/<name>.yaml), the drivers (personalities, corridors, homes, pairs,
+trust, logit choices), the shops and the weather (hourly CSV). Policies see the world only
+through `guard.WorldView` (hidden-truth wall). Design: docs/sim_design.md, ADR 009.
+"""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timedelta
+from typing import Any
+
+import numpy as np
+import yaml
+
+from bg.common import ids
+from bg.common.config import Params, project_root
+from bg.common.weather import HourlyWeather
+from bg.sim import battery_physics as phys
+from bg.sim.drivers import on_shift
+from bg.sim.policies.base import ChargingPolicy
+from bg.sim.stations import StationInventory, StationsStatic, build_stations
+from bg.sim.v2.city import load_city
+from bg.sim.v2.drivers import ERICK, DriversV2, build_drivers_v2
+from bg.sim.v2.events import Event, affected
+from bg.sim.v2.guard import GuardedPolicy
+from bg.sim.v2.shops import Shops, build_shops
+from bg.sim.v2.sources import S
+from bg.sim.v2.story import Story
+from bg.sim.world import S_SHELF, S_VEHICLE, TickEvents, World, elapsed_s, iso
+
+DECIDE_EVERY_S = 900.0  # drivers reconsider "swap now?" every 15 min
+N_CAND = 4  # stations a driver considers (nearest open)
+TOW_S = 90 * 60.0  # ran out on the road: towed / helped to the nearest station
+LOW_POOR_SOC = 60.0  # a handed pack below this is a poor visit
+
+
+class WorldV2(World):
+    def __init__(
+        self,
+        city: str,
+        sim_cfg: dict[str, Any],
+        params: Params,
+        policy: ChargingPolicy,
+        start_ts: datetime,
+        n_batteries: int | None = None,
+        seed: int | None = None,
+        story: bool = True,
+    ):
+        self.city = load_city(city)
+        seed_ = int(seed if seed is not None else sim_cfg["seed"])
+        self.cor = self.city.corridors(
+            seed_,
+            S("trips.corridor_km_min"),
+            S("trips.corridor_km_max"),
+            S("trips.corridor_popularity_alpha"),
+        )
+        cfg = copy.deepcopy(sim_cfg)
+        cfg["world"]["bbox"] = dict(self.city.cfg["bbox"])
+        cfg["world"]["timezone_offset_hours"] = self.city.tz_h
+        # Pairs: the same share of packs sits in vehicles as in v1 (see docs/sim_design.md)
+        n = int(n_batteries or cfg["world"]["n_batteries"])
+        pair_share = S("segments.share_erickshaw")
+        cfg["world"]["drivers_per_battery"] = cfg["world"]["drivers_per_battery"] / (1 + pair_share)
+        self.story = Story() if story else None
+        self.events: list[Event] = []
+        super().__init__(cfg, params, policy, start_ts, n, seed_, None)
+        self.policy = GuardedPolicy(policy, self)
+        self.guardian = policy
+        self._init_v2()
+
+    # ------------------------------------------------------------------ construction hooks
+
+    def _make_weather(self, params: Params, w: dict[str, Any]):
+        return HourlyWeather(project_root() / self.city.cfg["weather"]["csv"], self.city.tz_h)
+
+    def _make_stations(self, n_stn: int, params: Params) -> StationsStatic:
+        c = self.city
+        bbox = {
+            "lat_min": float(np.percentile(c.node_lat, 3)),
+            "lat_max": float(np.percentile(c.node_lat, 97)),
+            "lon_min": float(np.percentile(c.node_lon, 3)),
+            "lon_max": float(np.percentile(c.node_lon, 97)),
+        }
+        st = build_stations(n_stn, bbox, self.rng, params)  # draws (zone, offsets, weights)
+        st.lat, st.lon = self._grid_sites(n_stn, bbox)
+        for i in range(n_stn):  # on the road graph
+            k = c.nearest_node(st.lat[i], st.lon[i])
+            st.lat[i], st.lon[i] = c.node_lat[k], c.node_lon[k]
+        mf = project_root() / c.cfg["stations"]["manual_file"]
+        if mf.exists():
+            for e in (yaml.safe_load(mf.read_text(encoding="utf-8")) or {}).get("stations") or []:
+                if not e.get("source"):
+                    raise ValueError(f"{mf.name}: {e.get('id')} has no source")
+                i = int(str(e["id"]).removeprefix("STN"))
+                if i < n_stn:
+                    st.lat[i], st.lon[i] = float(e["lat"]), float(e["lon"])
+        d2 = (st.lat[:, None] - st.lat[None, :]) ** 2 + (st.lon[:, None] - st.lon[None, :]) ** 2
+        np.fill_diagonal(d2, np.inf)
+        st.nearest_other = np.argmin(d2, axis=1).astype(np.int32)
+        # demand: corridor popularity around each station
+        d_c = np.hypot(
+            st.lat[:, None] - self.cor.mid_lat[None, :], st.lon[:, None] - self.cor.mid_lon[None, :]
+        )
+        near = d_c.argmin(axis=0)
+        st.demand_weight = np.bincount(near, weights=self.cor.weight, minlength=n_stn) + 0.02
+        return st
+
+    def _grid_sites(self, n: int, bbox: dict) -> tuple[np.ndarray, np.ndarray]:
+        """Synthetic grid: the finest square grid whose cells holding corridor traffic number
+        at least n; the n busiest cells get a station (cell centre of corridor points)."""
+        cor = self.cor
+        owner = np.repeat(np.arange(cor.n), np.diff(cor.off))
+        w = cor.weight[owner] / np.diff(cor.off)[owner]
+        best = None
+        for cell_km in np.arange(0.6, 12.0, 0.2):
+            dlat, dlon = cell_km / 111.0, cell_km / (111.0 * np.cos(np.radians(cor.lat.mean())))
+            r = np.floor((cor.lat - bbox["lat_min"]) / dlat).astype(np.int64)
+            q = np.floor((cor.lon - bbox["lon_min"]) / dlon).astype(np.int64)
+            key = r * 100000 + q
+            uk, inv = np.unique(key, return_inverse=True)
+            if uk.size < n:
+                break
+            best = (inv, uk.size)
+        inv, m = best if best is not None else (np.zeros(cor.lat.size, dtype=np.int64), 1)
+        tot = np.bincount(inv, weights=w, minlength=m)
+        top = np.argsort(-tot)[:n]
+        lat = np.bincount(inv, weights=w * cor.lat, minlength=m)[top] / tot[top]
+        lon = np.bincount(inv, weights=w * cor.lon, minlength=m)[top] / tot[top]
+        if lat.size < n:  # tiny worlds: repeat with jitter
+            k = n - lat.size
+            lat = np.concatenate([lat, lat[np.arange(k) % lat.size] + 0.002])
+            lon = np.concatenate([lon, lon[np.arange(k) % lon.size] + 0.002])
+        return lat, lon
+
+    def _make_drivers(self, n_drv: int, params: Params) -> DriversV2:
+        return build_drivers_v2(
+            n_drv,
+            self.city,
+            self.cor,
+            self.stations.lat,
+            self.stations.lon,
+            np.random.default_rng((self.seed, 7200)),
+            params,
+        )
+
+    def _init_hours(self, seed: int) -> None:
+        n_s = self.stations.n
+        rng = np.random.default_rng((seed, 9002))
+        is24 = np.zeros(n_s, dtype=bool)
+        is24[rng.choice(n_s, size=int(round(S("stations.share_24h") * n_s)), replace=False)] = True
+        self.open_h = np.where(is24, 0.0, S("stations.open_h"))
+        self.close_h = np.where(is24, 24.0, S("stations.close_h"))
+        for sid, (o, c) in (self.city.cfg["stations"].get("hours_overrides") or {}).items():
+            i = int(str(sid).removeprefix("STN"))
+            if i < n_s:
+                self.open_h[i], self.close_h[i] = float(o), float(c)
+                is24[i] = o <= 0 and c >= 24
+        self.is24 = is24
+        self.nearest_24h = np.full(n_s, -1, dtype=np.int32)
+        if is24.any():
+            c24 = np.nonzero(is24)[0]
+            d = np.hypot(
+                self.stations.lat[:, None] - self.stations.lat[c24][None, :],
+                self.stations.lon[:, None] - self.stations.lon[c24][None, :],
+            )
+            self.nearest_24h = c24[d.argmin(axis=1)].astype(np.int32)
+
+    def _init_batteries(self) -> None:
+        super()._init_batteries()
+        d, n_s = self.drivers, self.stations.n
+        rng = np.random.default_rng((self.seed, 7203))
+        self.shops: Shops = build_shops(n_s, self.seed)
+        # second pack for e-rickshaws, from the shelf packs
+        self.driver_batt2 = np.full(d.n, -1, dtype=np.int32)
+        shelf = np.nonzero(self.state == S_SHELF)[0]
+        pairs = np.nonzero(d.packs == 2)[0]
+        if pairs.size > shelf.size:
+            raise ValueError("not enough packs for the e-rickshaw pairs")
+        take = rng.choice(shelf, size=pairs.size, replace=False)
+        self.driver_batt2[pairs] = take
+        self.state[take] = S_VEHICLE
+        self.station[take] = -1
+        self.driver_of[take] = pairs
+        self.soc[take] = self.soc[self.driver_batt[pairs]]
+        # restock the rest by demand x the shop's stock level, rebuild the inventory
+        rest = np.nonzero(self.state == S_SHELF)[0]
+        demand = np.bincount(d.home, weights=d.packs.astype(float), minlength=n_s) + 1.0
+        w = demand * self.shops.stock_mult
+        self.station[rest] = rng.choice(n_s, size=rest.size, p=w / w.sum())
+        amb = self.weather.ambient_c(self.start_ts)
+        self.temp[rest] = amb + self.stations.shelf_offset_c[self.station[rest]]
+        stock = np.bincount(self.station[rest], minlength=n_s)
+        p = self.p
+        self.stations.n_chargers = np.maximum(
+            2, np.round(stock * p("stations.chargers_per_pack"))
+        ).astype(np.int32)
+        self.stations.n_slots = np.ceil(stock * p("stations.slots_per_pack")).astype(np.int32)
+        self.inventory = StationInventory(n_s, self.stations.n_chargers)
+        for b in rest:
+            s = int(self.station[b])
+            g = self.inventory.ready if self.soc[b] >= self.full_soc else self.inventory.waiting
+            g[s][int(b)] = None
+        pack_wh = float(p("battery.nominal_kwh")) * 1000.0
+        self._drain_pct_h = d.avg_speed_kmh * d.wh_per_km / d.packs / pack_wh * 100
+
+    def _init_v2(self) -> None:
+        d, n_s = self.drivers, self.stations.n
+        self.pack_wh = float(self.p("battery.nominal_kwh")) * 1000.0
+        self.trust = np.full((d.n, n_s), S("trust.prior"), dtype=np.float32)
+        self.cur_cor = d.corridor[:, 0].copy()
+        rng = np.random.default_rng((self.seed, 7204))
+        self.pos_km = rng.uniform(0, self.cor.length_km[self.cur_cor])
+        self.dir = np.where(rng.random(d.n) < 0.5, 1.0, -1.0)
+        self.off_today = np.zeros(d.n, dtype=bool)
+        self.det_lat = np.zeros(d.n)
+        self.det_lon = np.zeros(d.n)
+        self.next_decide = np.zeros(d.n)
+        self.tow_until = np.full(d.n, np.inf)
+        self.was_on = np.zeros(d.n, dtype=bool)
+        self.park_soc = np.full(d.n, np.nan)
+        self.park_t = np.full(d.n, np.nan)
+        self.visits_month = np.zeros(d.n, dtype=np.int32)
+        self.km_today = np.zeros(d.n)
+        self.km_factor = np.ones(d.n)
+        self.speed_factor = np.ones(d.n)
+        self.cor_mates = {
+            int(c): np.nonzero(d.corridor[:, 0] == c)[0] for c in np.unique(d.corridor[:, 0])
+        }
+        self.drv_lat = d.res_lat.copy()
+        self.drv_lon = d.res_lon.copy()
+        self._day = None
+        self._month = None
+        self._hour = None
+        self.v2 = {  # sim-side measurements (hidden; validation only)
+            "visits": 0,
+            "packs_moved": 0,
+            "ran_out_road": 0,
+            "stranded_station": 0,
+            "trust_switches": 0,
+            "habit_swaps": 0,
+            "poor_visits": 0,
+            "travel_min": 0.0,
+            "forced_safety": 0,
+            "wasted_trips": 0,
+            "blocked_no_open": 0,
+        }
+        self.day_km: list[np.ndarray] = []
+        self.visit_log: list[tuple] = []  # (elapsed s, drv, station, soc_in, packs, reason, poor)
+        self.evening: list[tuple] = []  # (drv, local day, soc at parking, hours parked)
+        self.rng_v2 = np.random.default_rng((self.seed, 7205))
+        self.wom = S("trust.word_of_mouth_share")
+        self.k_safety = S("choice.safety_rupees_per_pct")
+        self.noise = S("choice.noise_scale_rupees")
+        self.w_trust = S("trust.weight_rupees")
+        self.circ = S("choice.circuity")
+        self.travel_kmh = np.where(
+            d.seg3 == ERICK, S("choice.travel_speed_erickshaw_kmh"), S("choice.travel_speed_2w_kmh")
+        )
+
+    # ------------------------------------------------------------------ helpers
+
+    def _ld(self, ts: datetime | None = None) -> int:
+        return int(((ts or self.now) + self.tz).toordinal())
+
+    def _log(
+        self,
+        drv: int,
+        event: str,
+        reason: str,
+        station: int = -1,
+        soc: float = float("nan"),
+        value: float = float("nan"),
+    ) -> None:
+        if self.story is not None:
+            loc = self.now + self.tz
+            self.story.add(
+                loc.date().isoformat(),
+                iso(self.now),
+                "driver",
+                self.driver_ids[drv],
+                event,
+                reason,
+                self.station_ids[station] if station >= 0 else "",
+                round(float(soc), 2),
+                float(value),
+            )
+
+    def _log_shop(self, s: int, event: str, reason: str) -> None:
+        if self.story is not None:
+            loc = self.now + self.tz
+            self.story.add(
+                loc.date().isoformat(),
+                iso(self.now),
+                "shop",
+                self.station_ids[s],
+                event,
+                reason,
+                self.station_ids[s],
+            )
+
+    def add_event(self, ev: Event) -> dict:
+        """Register an event; returns its affected set."""
+        self.events.append(ev)
+        if ev.kind == "shop_closure":
+            self.closures.append(
+                {
+                    "station": ev.station,
+                    "start": ev.start,
+                    "end": ev.end,
+                    "announced_at": ev.announced_at if ev.planned else None,
+                }
+            )
+        return affected(self, ev)
+
+    def open_mask(self, ts: datetime | None = None) -> np.ndarray:
+        m = super().open_mask(ts)
+        if not hasattr(self, "shops"):
+            return m
+        return m & self.shops.available(
+            self.local_hour(ts or self.now), self.open_h, self.close_h, self.is24
+        )
+
+    def _powered_off(self) -> set[int]:
+        return {e.station for e in self.events if e.kind == "power_cut" and e.active(self.now)}
+
+    def start_charging(self, b: int, c_rate: float, target_soc: float) -> bool:
+        s = int(self.station[b])
+        if s >= 0:
+            if s in self._powered_off():
+                return False
+            if self.rng_v2.random() > self.shops.compliance[s]:  # shop ignored this command
+                return False
+        return super().start_charging(b, c_rate, target_soc)
+
+    def _shift_h(self) -> np.ndarray:
+        d = self.drivers
+        return (self.local_hour(self.now) - d.shift_start_h) % 24.0
+
+    def _on_shift(self) -> np.ndarray:
+        d = self.drivers
+        return (
+            on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
+            & ~self.off_today
+            & (self.blocked_until <= elapsed_s(self))
+        )
+
+    def _on_duty(self) -> np.ndarray:
+        """Driving: on shift, not on the break, not waiting for a tow."""
+        d = self.drivers
+        h = self._shift_h()
+        brk = (h >= d.break_at_h) & (h < d.break_at_h + d.break_len_h)
+        return self._on_shift() & ~brk & (self.tow_until == np.inf)
+
+    # ------------------------------------------------------------------ daily
+
+    def _new_day(self, day: int) -> None:
+        d = self.drivers
+        if self._day is not None:
+            self.day_km.append(self.km_today.copy())
+        self.km_today[:] = 0.0
+        self._day = day
+        rng = np.random.default_rng((self.seed, 7206, day))
+        self.shops.new_day(day, self.seed)
+        for s in np.nonzero(self.shops.closed_today)[0]:
+            self._log_shop(int(s), "closed_day", "shop closed today (unannounced)")
+        self.off_today = rng.random(d.n) < S("subscription.days_off_per_month") / 30.0
+        backup = rng.random(d.n) < S("trips.backup_corridor_prob")
+        which = rng.integers(1, 3, d.n)
+        self.cur_cor = np.where(backup, d.corridor[np.arange(d.n), which], d.corridor[:, 0])
+        self.pos_km = np.minimum(self.pos_km, self.cor.length_km[self.cur_cor])
+        ang = rng.uniform(0, 2 * np.pi, d.n)
+        self.det_lat = d.detour_km * np.sin(ang) / 111.0
+        self.det_lon = (
+            d.detour_km
+            * np.cos(ang)
+            / (111.0 * np.cos(np.radians(self.city.cfg["weather"]["lat"])))
+        )
+        # old bad experiences fade back towards the prior
+        prior = S("trust.prior")
+        k = 1.0 - 0.5 ** (1.0 / S("trust.recovery_half_life_days"))
+        low = self.trust < prior
+        self.trust[low] += (prior - self.trust[low]) * k
+        if self.story is not None:
+            for i in np.nonzero(self.off_today)[0][:]:
+                self._log(int(i), "day_off", "subscription day off")
+            for i in np.nonzero(backup & ~self.off_today)[0]:
+                self._log(int(i), "backup_corridor", "works a backup corridor today")
+        month = (self.now + self.tz).month
+        if month != self._month:
+            self._month = month
+            self.visits_month[:] = 0
+
+    def _apply_events(self) -> None:
+        self.km_factor[:] = 1.0
+        self.speed_factor[:] = 1.0
+        for e in self.events:
+            if not e.active(self.now) or e.kind in ("shop_closure", "power_cut"):
+                continue
+            hit = affected(self, e)["drivers"]
+            if e.kind == "road_jam":
+                self.speed_factor[hit] = e.magnitude
+            elif e.kind == "demand_surge":
+                self.km_factor[hit] = e.magnitude
+            elif e.kind == "road_blockage":
+                d = self.drivers
+                self.cur_cor[hit] = d.corridor[hit, 1]
+        for s in self._powered_off():
+            for b in list(self.inventory.charging[s]):
+                self.stop_charging(int(b))
+
+    # ------------------------------------------------------------------ step
+
+    def step(self, dt_s: float) -> TickEvents:
+        nxt = self.now + timedelta(seconds=dt_s)
+        day = self._ld(nxt)
+        if day != self._day:
+            self.now, prev = nxt, self.now
+            self._new_day(day)
+            self.now = prev
+        hour = int(self.local_hour(nxt))
+        if hour != self._hour:
+            self._hour = hour
+            self.now, prev = nxt, self.now
+            if self.events:
+                self._apply_events()
+            self._shop_reports()
+            self.now = prev
+        return super().step(dt_s)
+
+    def _shop_reports(self) -> None:
+        m = self.open_mask()
+        inv = self.inventory
+        for s in np.nonzero(m)[0]:
+            s = int(s)
+            if not any(self.soc[b] >= 50.0 for b in (*inv.ready[s], *inv.charging[s])):
+                self.shops.report(
+                    s, s, "no_stock", iso(self.now), "no pack above 50 % on the shelf"
+                )
+                self._log_shop(s, "report", "no_stock")
+
+    def _drive(self, dt_s: float) -> None:
+        d = self.drivers
+        on = self._on_shift()
+        work = self._on_duty()
+        # shift transitions: evening pack log (data only)
+        ended = self.was_on & ~on & ~self.off_today
+        started = ~self.was_on & on
+        el = elapsed_s(self)
+        for i in np.nonzero(ended)[0]:
+            self.park_soc[i], self.park_t[i] = self.soc[self.driver_batt[i]], el
+            self._log(int(i), "parked_for_night", "shift ended", soc=self.park_soc[i])
+        for i in np.nonzero(started & ~np.isnan(self.park_t))[0]:
+            h = (el - self.park_t[i]) / 3600.0
+            self.evening.append((int(i), self._day, float(self.park_soc[i]), float(h)))
+            self._log(
+                int(i), "left_home", "shift started", soc=self.soc[self.driver_batt[i]], value=h
+            )
+            self.park_t[i] = np.nan
+        self.was_on = on
+
+        b1, b2 = self.driver_batt, self.driver_batt2
+        two = b2 >= 0
+        soc = self.soc[b1]
+        noise = 1.0 + self.speed_noise * self.rng.standard_normal(d.n)
+        speed = np.maximum(d.avg_speed_kmh * noise * self.km_factor * self.speed_factor, 0.0)
+        km = np.where(work & (soc > 0), speed * dt_s / 3600.0, 0.0)
+        e_pack = km * d.wh_per_km / d.packs
+        volts = phys.ocv(soc, self.spec)
+        cur = e_pack / (dt_s / 3600.0) / volts
+        self.soc[b1] = phys.discharge(soc, e_pack, self.spec)
+        self.current[b1] = cur
+        if two.any():
+            s2 = self.soc[b2[two]]
+            self.soc[b2[two]] = phys.discharge(s2, e_pack[two], self.spec)
+            self.current[b2[two]] = cur[two]
+        self.odo += km
+        self.km_today += km
+
+        # ran out on the road (battery empty while working)
+        out = np.nonzero(work & (self.soc[b1] <= 0.5) & (soc > 0.5))[0]
+        for i in out:
+            self.v2["ran_out_road"] += 1
+            self.tow_until[i] = el + TOW_S
+            self._log(int(i), "ran_out_on_road", "battery empty while working", soc=self.soc[b1[i]])
+
+        # position: commute legs at the ends of the shift, the corridor in between
+        h = self._shift_h()
+        com_h = d.commute_km / np.maximum(d.avg_speed_kmh, 1.0)
+        self.pos_km = self.pos_km + self.dir * np.where(work, km, 0.0)
+        L = self.cor.length_km[self.cur_cor]
+        over, under = self.pos_km > L, self.pos_km < 0
+        self.pos_km = np.where(
+            over, 2 * L - self.pos_km, np.where(under, -self.pos_km, self.pos_km)
+        )
+        self.dir = np.where(over, -1.0, np.where(under, 1.0, self.dir))
+        self.pos_km = np.clip(self.pos_km, 0.0, L)
+        clat, clon = self.cor.position(self.cur_cor, self.pos_km)
+        clat, clon = clat + self.det_lat, clon + self.det_lon
+        f_in = np.clip(h / np.maximum(com_h, 1e-6), 0, 1)
+        f_out = np.clip((d.shift_len_h - h) / np.maximum(com_h, 1e-6), 0, 1)
+        f = np.where(on, np.minimum(f_in, f_out), 0.0)
+        self.drv_lat = d.res_lat + f * (clat - d.res_lat)
+        self.drv_lon = d.res_lon + f * (clon - d.res_lon)
+
+    # ------------------------------------------------------------------ swaps
+
+    def _travel(self, drv: int, s: int) -> tuple[float, float]:
+        """(road km, minutes) from the driver to station s."""
+        dk = (
+            float(
+                np.hypot(
+                    self.drv_lat[drv] - self.stations.lat[s],
+                    (self.drv_lon[drv] - self.stations.lon[s]) * 0.877,
+                )
+            )
+            * 111.0
+        )
+        km = dk * self.circ
+        return km, km / float(self.travel_kmh[drv]) * 60.0
+
+    def _candidates(self, drv: int, is_open: np.ndarray) -> list[int]:
+        st = self.stations
+        dd = np.hypot(st.lat - self.drv_lat[drv], (st.lon - self.drv_lon[drv]) * 0.877)
+        dd = np.where(is_open, dd, np.inf)
+        k = min(N_CAND, int(np.isfinite(dd).sum()))
+        if k == 0:
+            return []
+        idx = np.argpartition(dd, k - 1)[:k]
+        return [int(x) for x in idx[np.argsort(dd[idx])]]
+
+    def _need_soc(self, drv: int, km: float) -> float:
+        d = self.drivers
+        return km * float(d.wh_per_km[drv]) / float(d.packs[drv]) / self.pack_wh * 100.0
+
+    def _in_peak(self, h: float) -> bool:
+        return (S("swaps.peak_morning_start_h") <= h < S("swaps.peak_morning_end_h")) or (
+            S("swaps.peak_evening_start_h") <= h < S("swaps.peak_evening_end_h")
+        )
+
+    def _swaps(self, ev: TickEvents) -> None:
+        d = self.drivers
+        el = elapsed_s(self)
+        on = self._on_shift()
+        soc = self.soc[self.driver_batt]
+        h = self.local_hour(self.now)
+        is_open = self.open_mask()
+        # what drivers expect: the usual hours (lunch breaks, closed days and surprise
+        # closures are found on arrival); announced closures for drivers who know
+        expect = (self.open_h <= h) & (h < self.close_h)
+        known = np.zeros_like(expect)
+        for c in self.known_closures(self.now):
+            if c["start"] <= self.now < c["end"]:
+                known[c["station"]] = True
+        # towed drivers: swap at the nearest open station once help arrives
+        for drv in np.nonzero(self.tow_until <= el)[0]:
+            drv = int(drv)
+            self.tow_until[drv] = np.inf
+            c = self._candidates(drv, is_open)
+            if c:
+                self._visit(drv, [c[0]], ev, "tow", el)
+        dom = (self.now + self.tz).day
+        behind = d.min_chaser & (self.visits_month < S("subscription.swaps_per_month") * dom / 30.0)
+        thr = d.threshold_soc + np.where(behind, 15.0, 0.0)
+        band = thr + 20.0
+        cand = np.nonzero(
+            on
+            & (self.tow_until == np.inf)
+            & (soc <= band)
+            & (self.next_swap_ok <= el)
+            & (self.next_decide <= el)
+        )[0]
+        if cand.size == 0:
+            return
+        in_win = S("swaps.preferred_window_start_h") <= h < S("swaps.preferred_window_end_h")
+        peak = self._in_peak(h)
+        working = self._on_duty()
+        for drv in cand:
+            drv = int(drv)
+            self.next_decide[drv] = el + DECIDE_EVERY_S
+            cands = self._candidates(
+                drv, expect & ~known if self.closure_aware[drv] or not known.any() else expect
+            )
+            if not cands:
+                if soc[drv] <= thr[drv]:
+                    self.v2["blocked_no_open"] += 1
+                    self.counters.blocked_by_closure += 1
+                    left = (d.shift_start_h[drv] + d.shift_len_h[drv] - h) % 24
+                    self.blocked_until[drv] = el + float(left) * 3600.0
+                    self._log(drv, "shift_ended", "no station open within reach", soc=soc[drv])
+                continue
+            km0, min0 = self._travel(drv, cands[0])
+            reserve = self._need_soc(drv, km0) + 3.0
+            if soc[drv] <= reserve:
+                self.v2["forced_safety"] += 1
+                self._visit(drv, cands, ev, "safety", el)
+                continue
+            vot = float(d.vot[drv])
+            u = self.k_safety * (thr[drv] - soc[drv]) - min0 * vot
+            if d.window_pref[drv] and in_win:
+                u += S("choice.window_bonus_rupees")
+            if peak and working[drv]:
+                u -= S("choice.peak_stop_penalty_rupees")
+            if behind[drv]:
+                u += 20.0
+            p_now = 1.0 / (1.0 + np.exp(-u / self.noise))
+            if self.rng_v2.random() < p_now:
+                why = (
+                    "below threshold"
+                    if soc[drv] <= d.threshold_soc[drv]
+                    else "plan minimum"
+                    if behind[drv]
+                    else "preferred window"
+                    if (d.window_pref[drv] and in_win)
+                    else "topping up"
+                )
+                self._visit(drv, cands, ev, why, el)
+
+    def _choose(self, drv: int, cands: list[int]) -> list[int]:
+        """Logit choice over candidate stations: time cost, trust, noise (Gumbel)."""
+        vot = float(self.drivers.vot[drv])
+        u = np.array(
+            [
+                -self._travel(drv, s)[1] * vot + self.w_trust * float(self.trust[drv, s])
+                for s in cands
+            ]
+        )
+        u = u + self.noise * self.rng_v2.gumbel(size=u.size)
+        order = np.argsort(-u)
+        return [cands[i] for i in order]
+
+    def _take(self, s: int, k: int, soc_in: float) -> list[int] | None:
+        """k useful packs at s (policy's handout order), or None."""
+        inv = self.inventory
+        got: list[tuple[int, dict]] = []
+        for _ in range(k):
+            b = self.policy.pick_handout(self, s)
+            if b is None or self.soc[b] < soc_in + self.min_gain:
+                break
+            grp = next(g for g in (inv.ready[s], inv.charging[s], inv.waiting[s]) if b in g)
+            grp.pop(b)
+            got.append((b, grp))
+        for b, grp in got:  # put back; the caller commits through _do_swap
+            grp[b] = None
+        return [b for b, _ in got] if len(got) == k else None
+
+    def _bad(self, drv: int, s: int, why: str) -> None:
+        drop = S("trust.bad_drop")
+        self.trust[drv, s] = max(0.0, float(self.trust[drv, s]) - drop)
+        mates = self.cor_mates.get(int(self.drivers.corridor[drv, 0]))
+        if mates is not None and mates.size > 1:
+            t = self.trust[mates, s]
+            self.trust[mates, s] = np.maximum(0.0, t - self.wom * drop)
+            self.trust[drv, s] = max(0.0, float(self.trust[drv, s]))
+        self._log(drv, "bad_experience", why, station=s)
+
+    def _visit(self, drv: int, cands: list[int], ev: TickEvents, why: str, el: float) -> None:
+        d = self.drivers
+        order = self._choose(drv, cands) if why not in ("tow",) else cands
+        habit = int(d.home[drv])
+        k = int(d.packs[drv])
+        tried = 0
+        for s in order[:2]:
+            tried += 1
+            km, mins = self._travel(drv, s)
+            self.v2["travel_min"] += mins
+            e = self._need_soc(drv, km)
+            for b in (self.driver_batt[drv], self.driver_batt2[drv]):
+                if b >= 0:
+                    self.soc[b] = max(0.0, float(self.soc[b]) - e)
+            self.drv_lat[drv], self.drv_lon[drv] = self.stations.lat[s], self.stations.lon[s]
+            b_in = int(self.driver_batt[drv])
+            soc_in = float(self.soc[b_in])
+            if not self.open_mask()[s]:  # found it shut (lunch, closed day, closure)
+                if any(
+                    c["station"] == s and c["start"] <= self.now < c["end"] for c in self.closures
+                ):
+                    self.closure_aware[drv] = True
+                self.counters.closure_wasted_trips += 1
+                self.v2["wasted_trips"] += 1
+                self._bad(drv, s, "station closed")
+                continue
+            outs = self._take(s, k, soc_in)
+            if outs is None:
+                self._bad(drv, s, "no full pack")
+                self.attempts.append((el, s, soc_in, 2))
+                continue
+            if k == 1 and self.offer.enabled and self.soc[outs[0]] < self.full_soc:
+                got = self._partial_offer(drv, s, outs[0], int(self.offer_waiting[drv]) >= 0)
+                if got is None:
+                    self._log(
+                        drv, "waits_for_full", "declined the partial offer", station=s, soc=soc_in
+                    )
+                    return
+                outs = [got]
+            self.offer_waiting[drv] = -1
+            soc_outs = [float(self.soc[b]) for b in outs]
+            for slot, out in enumerate(outs):
+                b_in = int((self.driver_batt if slot == 0 else self.driver_batt2)[drv])
+                self._do_swap(drv, s, out, b_in, ev, slot)
+                self.returned_at[b_in] += float(self.shops.plugin_delay_s[s])
+            self.next_swap_ok[drv] = el + self.swap_cooldown_s
+            self.v2["visits"] += 1
+            self.v2["packs_moved"] += k
+            self.visits_month[drv] += 1
+            poor = min(soc_outs) < LOW_POOR_SOC
+            if poor:
+                self.v2["poor_visits"] += 1
+                self._bad(drv, s, "poor pack")
+            else:
+                self.trust[drv, s] = min(1.0, float(self.trust[drv, s]) + S("trust.good_gain"))
+            if s != habit and float(self.trust[drv, habit]) < S("trust.prior") - 0.1:
+                self.v2["trust_switches"] += 1
+            if s == habit:
+                self.v2["habit_swaps"] += 1
+            self.visit_log.append((el, drv, s, soc_in, k, why, int(poor)))
+            self._log(drv, "swap", why, station=s, soc=soc_in, value=min(soc_outs))
+            return
+        self.counters.stranded += 1
+        self.v2["stranded_station"] += 1
+        self.offer_waiting[drv] = -1
+        self.next_swap_ok[drv] = el + self.swap_cooldown_s
+        self._log(
+            drv,
+            "stranded_at_station",
+            f"no useful pack at {tried} station(s)",
+            station=order[0],
+            soc=float(self.soc[self.driver_batt[drv]]),
+        )
+
+    def _accepts_offer(self, drv: int, off: dict[str, Any], p_acc: float) -> bool:
+        """The driver's own logit: coins vs the extra visit a partial pack means, scaled by
+        the hidden rigidity (Guardian's estimate p_acc is not used)."""
+        d = self.drivers
+        b_in = int(self.driver_batt[drv])
+        gap = (self.full_soc - float(off["soc"])) / max(self.full_soc - float(self.soc[b_in]), 1.0)
+        cost = float(d.rigidity[drv]) * float(d.vot[drv]) * 10.0 * gap
+        u = self.offer.coins * S("economics.coin_value_rupees") - cost
+        ok = bool(self.rng_v2.random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
+        self._log(
+            drv,
+            "offer_accepted" if ok else "offer_ignored",
+            "partial pack offer",
+            soc=float(off["soc"]),
+            value=float(self.offer.coins),
+        )
+        return ok
+
+    # ------------------------------------------------------------------ outputs
+
+    def answer_key_v2(self) -> dict[str, Any]:
+        return {"fraud_shops": [self.station_ids[i] for i in np.nonzero(self.shops.fraud)[0]]}
+
+
+def make_world_v2(
+    city: str, sim_cfg, params, policy, start: datetime, n: int, seed: int, story: bool = True
+) -> WorldV2:
+    return WorldV2(city, sim_cfg, params, policy, start, n, seed, story)
+
+
+__all__ = ["WorldV2", "make_world_v2", "ids", "ERICK"]

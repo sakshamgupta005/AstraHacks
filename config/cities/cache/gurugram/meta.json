@@ -1,0 +1,17 @@
+{
+ "city": "gurugram",
+ "downloaded": "2026-12-16",
+ "source": "OpenStreetMap via osmnx (Overpass API, Nominatim)",
+ "licence": "ODbL 1.0, (c) OpenStreetMap contributors",
+ "road_filter": "[\"highway\"~\"trunk|primary|secondary|tertiary|unclassified\"]",
+ "nodes": 3566,
+ "edges": 5392,
+ "road_km": 2154.3,
+ "anchors": {
+  "metro": 19,
+  "rail": 12,
+  "bus_terminal": 1,
+  "market": 83
+ },
+ "residential_areas": 676
+}

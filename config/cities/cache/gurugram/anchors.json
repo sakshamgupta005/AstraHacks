@@ -1,0 +1,692 @@
+[
+{
+"name": "DLF Galleria",
+"kind": "market",
+"lat": 28.467302,
+"lon": 77.082049
+},
+{
+"name": "Gurgaon Central Mall",
+"kind": "market",
+"lat": 28.479575,
+"lon": 77.075751
+},
+{
+"name": "AKD Tower",
+"kind": "market",
+"lat": 28.476758,
+"lon": 77.045962
+},
+{
+"name": "Sikanderpur",
+"kind": "metro",
+"lat": 28.481272,
+"lon": 77.093002
+},
+{
+"name": "MGF Metropolitan",
+"kind": "metro",
+"lat": 28.480727,
+"lon": 77.080245
+},
+{
+"name": "Gurgaon",
+"kind": "rail",
+"lat": 28.489087,
+"lon": 77.011157
+},
+{
+"name": "Inchhapuri",
+"kind": "rail",
+"lat": 28.320093,
+"lon": 76.718855
+},
+{
+"name": "Belvedere Towers",
+"kind": "metro",
+"lat": 28.491702,
+"lon": 77.088132
+},
+{
+"name": "DLF Phase 2",
+"kind": "metro",
+"lat": 28.48756,
+"lon": 77.092991
+},
+{
+"name": "Sikanderpur RMRG Station",
+"kind": "metro",
+"lat": 28.480997,
+"lon": 77.094437
+},
+{
+"name": "Garhi Harsaru Junction",
+"kind": "rail",
+"lat": 28.438298,
+"lon": 76.930725
+},
+{
+"name": "Moulsari Avenue Station",
+"kind": "metro",
+"lat": 28.500778,
+"lon": 77.094631
+},
+{
+"name": "Phase 3 Station",
+"kind": "metro",
+"lat": 28.493568,
+"lon": 77.093661
+},
+{
+"name": "Hong Kong Bazaar Mall",
+"kind": "market",
+"lat": 28.420956,
+"lon": 77.090457
+},
+{
+"name": "the shopping mall",
+"kind": "market",
+"lat": 28.466522,
+"lon": 77.099261
+},
+{
+"name": "Sector 54 Chowk",
+"kind": "metro",
+"lat": 28.432977,
+"lon": 77.104897
+},
+{
+"name": "Sector 53-54",
+"kind": "metro",
+"lat": 28.446383,
+"lon": 77.100463
+},
+{
+"name": "Sector 42-43",
+"kind": "metro",
+"lat": 28.457425,
+"lon": 77.096953
+},
+{
+"name": "Sultanpur Kaliawas",
+"kind": "rail",
+"lat": 28.460456,
+"lon": 76.869675
+},
+{
+"name": "Farrukhnagar",
+"kind": "rail",
+"lat": 28.467225,
+"lon": 76.825366
+},
+{
+"name": "Palam Vihar",
+"kind": "rail",
+"lat": 28.516466,
+"lon": 77.03397
+},
+{
+"name": "DLF Phase 1",
+"kind": "metro",
+"lat": 28.471426,
+"lon": 77.093961
+},
+{
+"name": "Sector 55–56",
+"kind": "metro",
+"lat": 28.423356,
+"lon": 77.105133
+},
+{
+"name": "HUDA Sector 23 Market",
+"kind": "market",
+"lat": 28.511193,
+"lon": 77.04857
+},
+{
+"name": "Palam Vihar Vyapar kendra",
+"kind": "market",
+"lat": 28.508653,
+"lon": 77.031191
+},
+{
+"name": "Palam triangle",
+"kind": "market",
+"lat": 28.505237,
+"lon": 77.038149
+},
+{
+"name": "Raheja Mall",
+"kind": "market",
+"lat": 28.423551,
+"lon": 77.039506
+},
+{
+"name": "Basai Dhankot",
+"kind": "rail",
+"lat": 28.464584,
+"lon": 76.982817
+},
+{
+"name": "Pataudi Road",
+"kind": "rail",
+"lat": 28.347879,
+"lon": 76.752238
+},
+{
+"name": "Khalilpur",
+"kind": "rail",
+"lat": 28.275323,
+"lon": 76.678358
+},
+{
+"name": "Patli",
+"kind": "rail",
+"lat": 28.401077,
+"lon": 76.857079
+},
+{
+"name": "Jataula Jauri Sampka",
+"kind": "rail",
+"lat": 28.372814,
+"lon": 76.799424
+},
+{
+"name": "Tajnagar",
+"kind": "rail",
+"lat": 28.385564,
+"lon": 76.825925
+},
+{
+"name": "Guru Dronacharya",
+"kind": "metro",
+"lat": 28.482021,
+"lon": 77.102268
+},
+{
+"name": "M G Road",
+"kind": "metro",
+"lat": 28.479554,
+"lon": 77.079893
+},
+{
+"name": "IFFCO Chowk",
+"kind": "metro",
+"lat": 28.472328,
+"lon": 77.072422
+},
+{
+"name": "Millennium City Centre Gurugram",
+"kind": "metro",
+"lat": 28.459343,
+"lon": 77.072657
+},
+{
+"name": "Shopping Complex",
+"kind": "market",
+"lat": 28.513664,
+"lon": 77.026854
+},
+{
+"name": "Ambience Mall, Gurugram",
+"kind": "market",
+"lat": 28.504202,
+"lon": 77.096954
+},
+{
+"name": "Patanjali Store",
+"kind": "market",
+"lat": 28.447213,
+"lon": 77.073666
+},
+{
+"name": "M3M Corner Walk",
+"kind": "market",
+"lat": 28.401489,
+"lon": 77.007643
+},
+{
+"name": "Satya The Hive",
+"kind": "market",
+"lat": 28.471482,
+"lon": 76.963199
+},
+{
+"name": "Banjara Market",
+"kind": "market",
+"lat": 28.38023,
+"lon": 77.031795
+},
+{
+"name": "Cyber City",
+"kind": "metro",
+"lat": 28.49807,
+"lon": 77.089257
+},
+{
+"name": "Sipla Vihar",
+"kind": "market",
+"lat": 28.417322,
+"lon": 77.041153
+},
+{
+"name": "Croma store",
+"kind": "market",
+"lat": 28.415937,
+"lon": 77.040344
+},
+{
+"name": "Universal trade center",
+"kind": "market",
+"lat": 28.414596,
+"lon": 77.041389
+},
+{
+"name": "Huda Market Sector 56",
+"kind": "market",
+"lat": 28.424979,
+"lon": 77.102655
+},
+{
+"name": "Gurugram Bus Stand",
+"kind": "bus_terminal",
+"lat": 28.465278,
+"lon": 77.032232
+},
+{
+"name": "17B Market",
+"kind": "market",
+"lat": 28.478125,
+"lon": 77.060305
+},
+{
+"name": "Block B Market",
+"kind": "market",
+"lat": 28.417062,
+"lon": 77.046651
+},
+{
+"name": "Block D Market",
+"kind": "market",
+"lat": 28.417321,
+"lon": 77.051063
+},
+{
+"name": "Qutub Plaza",
+"kind": "market",
+"lat": 28.471838,
+"lon": 77.101937
+},
+{
+"name": "Pink Town Market",
+"kind": "market",
+"lat": 28.494282,
+"lon": 77.099984
+},
+{
+"name": "MGF Metropolitan Mall",
+"kind": "metro",
+"lat": 28.480808,
+"lon": 77.080251
+},
+{
+"name": "Sahara Mall",
+"kind": "market",
+"lat": 28.47957,
+"lon": 77.086823
+},
+{
+"name": "DLF Mega Mall",
+"kind": "market",
+"lat": 28.475919,
+"lon": 77.093119
+},
+{
+"name": "JMD Regent Plaza",
+"kind": "market",
+"lat": 28.479737,
+"lon": 77.088541
+},
+{
+"name": "Star Mall",
+"kind": "market",
+"lat": 28.461308,
+"lon": 77.052681
+},
+{
+"name": "DLF Galleria Market",
+"kind": "market",
+"lat": 28.467265,
+"lon": 77.081749
+},
+{
+"name": "Super Mart I",
+"kind": "market",
+"lat": 28.462427,
+"lon": 77.087378
+},
+{
+"name": "Central Plaza Mall",
+"kind": "market",
+"lat": 28.442833,
+"lon": 77.100853
+},
+{
+"name": "South Point Mall",
+"kind": "market",
+"lat": 28.447799,
+"lon": 77.099207
+},
+{
+"name": "marble market",
+"kind": "market",
+"lat": 28.480839,
+"lon": 77.112037
+},
+{
+"name": "Grand Mall",
+"kind": "market",
+"lat": 28.47986,
+"lon": 77.090066
+},
+{
+"name": "MGF Mega City",
+"kind": "market",
+"lat": 28.479709,
+"lon": 77.089376
+},
+{
+"name": "JMD Empire Square",
+"kind": "market",
+"lat": 28.479331,
+"lon": 77.09073
+},
+{
+"name": "DT City Center",
+"kind": "market",
+"lat": 28.478807,
+"lon": 77.080642
+},
+{
+"name": "MGF Megapolis Mall",
+"kind": "market",
+"lat": 28.47869,
+"lon": 77.082135
+},
+{
+"name": "Gurgaon Central",
+"kind": "market",
+"lat": 28.479585,
+"lon": 77.075747
+},
+{
+"name": "Ansal Plaza",
+"kind": "market",
+"lat": 28.511357,
+"lon": 77.04167
+},
+{
+"name": "HUDA Market",
+"kind": "market",
+"lat": 28.425061,
+"lon": 77.09909
+},
+{
+"name": "Plaza Mall",
+"kind": "market",
+"lat": 28.477677,
+"lon": 77.07312
+},
+{
+"name": "Super Mart II",
+"kind": "market",
+"lat": 28.461522,
+"lon": 77.08799
+},
+{
+"name": "Gold Souk",
+"kind": "market",
+"lat": 28.450755,
+"lon": 77.078678
+},
+{
+"name": "Vyapar Kendra",
+"kind": "market",
+"lat": 28.460232,
+"lon": 77.083722
+},
+{
+"name": "Ambience Mall",
+"kind": "market",
+"lat": 28.50405,
+"lon": 77.09702
+},
+{
+"name": "Omaxe Mall",
+"kind": "market",
+"lat": 28.411095,
+"lon": 77.043259
+},
+{
+"name": "Scottish Mall",
+"kind": "market",
+"lat": 28.411,
+"lon": 77.041065
+},
+{
+"name": "Tech Park",
+"kind": "market",
+"lat": 28.418365,
+"lon": 77.038429
+},
+{
+"name": "JSS Realty Infratech",
+"kind": "market",
+"lat": 28.419312,
+"lon": 77.038018
+},
+{
+"name": "JMD Galleria",
+"kind": "market",
+"lat": 28.420795,
+"lon": 77.038352
+},
+{
+"name": "Time Centre",
+"kind": "market",
+"lat": 28.435358,
+"lon": 77.104802
+},
+{
+"name": "Ardee Mall",
+"kind": "market",
+"lat": 28.445123,
+"lon": 77.080803
+},
+{
+"name": "Bikanerwala",
+"kind": "market",
+"lat": 28.416187,
+"lon": 77.084727
+},
+{
+"name": "AIPL Joy Street",
+"kind": "market",
+"lat": 28.392104,
+"lon": 77.059229
+},
+{
+"name": "Arrow Mall",
+"kind": "market",
+"lat": 28.375298,
+"lon": 76.962897
+},
+{
+"name": "Spaze Corporate Park",
+"kind": "market",
+"lat": 28.395016,
+"lon": 77.031729
+},
+{
+"name": "Tristaar",
+"kind": "market",
+"lat": 28.412045,
+"lon": 76.91005
+},
+{
+"name": "Element One",
+"kind": "market",
+"lat": 28.42062,
+"lon": 77.050269
+},
+{
+"name": "The Spa Space",
+"kind": "market",
+"lat": 28.47352,
+"lon": 77.04766
+},
+{
+"name": "B-block",
+"kind": "market",
+"lat": 28.425106,
+"lon": 77.057152
+},
+{
+"name": "Baani Square",
+"kind": "market",
+"lat": 28.425353,
+"lon": 77.057507
+},
+{
+"name": "B-block Mayfield Garden",
+"kind": "market",
+"lat": 28.425139,
+"lon": 77.057951
+},
+{
+"name": "Mall Fifty One",
+"kind": "market",
+"lat": 28.434984,
+"lon": 77.068351
+},
+{
+"name": "Earth Centre",
+"kind": "market",
+"lat": 28.421448,
+"lon": 77.053319
+},
+{
+"name": "Saphhire Mall",
+"kind": "market",
+"lat": 28.411773,
+"lon": 77.048734
+},
+{
+"name": "ILD Mall",
+"kind": "market",
+"lat": 28.424921,
+"lon": 77.039114
+},
+{
+"name": "Easyday Club",
+"kind": "market",
+"lat": 28.441458,
+"lon": 77.076078
+},
+{
+"name": "Rodeo Drive",
+"kind": "market",
+"lat": 28.420096,
+"lon": 77.051707
+},
+{
+"name": "Ocus Quantum",
+"kind": "market",
+"lat": 28.425078,
+"lon": 77.068285
+},
+{
+"name": "Supermart",
+"kind": "market",
+"lat": 28.468345,
+"lon": 76.995022
+},
+{
+"name": "Nirvana Courtyard",
+"kind": "market",
+"lat": 28.414032,
+"lon": 77.065693
+},
+{
+"name": "Lykli Gurugram",
+"kind": "market",
+"lat": 28.432872,
+"lon": 77.049154
+},
+{
+"name": "The Esplanade Mall",
+"kind": "market",
+"lat": 28.453573,
+"lon": 76.992323
+},
+{
+"name": "Sapphire 57",
+"kind": "market",
+"lat": 28.429109,
+"lon": 77.075203
+},
+{
+"name": "Sector 53/54 Metro Station",
+"kind": "metro",
+"lat": 28.446484,
+"lon": 77.100355
+},
+{
+"name": "DLF Cyber Hub",
+"kind": "market",
+"lat": 28.49503,
+"lon": 77.088715
+},
+{
+"name": "Paradise Mall",
+"kind": "market",
+"lat": 28.411953,
+"lon": 77.05072
+},
+{
+"name": "Maruti Kunj Market",
+"kind": "market",
+"lat": 28.360846,
+"lon": 77.079089
+},
+{
+"name": "HighStreet 52",
+"kind": "market",
+"lat": 28.434553,
+"lon": 77.07183
+},
+{
+"name": "AIPL Joy Central",
+"kind": "market",
+"lat": 28.405044,
+"lon": 77.060709
+},
+{
+"name": "Good Earth Sixty 9",
+"kind": "market",
+"lat": 28.390666,
+"lon": 77.031633
+},
+{
+"name": "Harijan Market",
+"kind": "market",
+"lat": 28.450616,
+"lon": 77.091219
+},
+{
+"name": "ROF Portico",
+"kind": "market",
+"lat": 28.453123,
+"lon": 77.082169
+}
+]

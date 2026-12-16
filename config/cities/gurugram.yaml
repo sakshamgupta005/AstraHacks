@@ -1,0 +1,25 @@
+# Simulation v2 city: Gurugram (second city).
+name: gurugram
+label: "Gurugram"
+osm_place: "Gurugram, Haryana, India"
+road_filter: '["highway"~"trunk|primary|secondary|tertiary|unclassified"]'
+cache_dir: config/cities/cache/gurugram
+bbox: {lat_min: 28.38, lat_max: 28.53, lon_min: 76.95, lon_max: 77.12}
+timezone_offset_hours: 5.5
+weather:
+  lat: 28.46
+  lon: 77.03
+  csv: config/weather/gurugram.csv
+dates:
+  default_start: "2027-02-01"
+  season_start: "2027-05-01"
+stations:
+  manual_file: config/cities/gurugram_stations_manual.yaml
+  hours_overrides: {}
+corridors:
+  per_anchor: 4
+anchors:
+  metro: 3.0
+  rail: 2.5
+  bus_terminal: 2.0
+  market: 1.5

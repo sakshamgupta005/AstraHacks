@@ -1,0 +1,17 @@
+{
+ "city": "delhi",
+ "downloaded": "2026-12-16",
+ "source": "OpenStreetMap via osmnx (Overpass API, Nominatim)",
+ "licence": "ODbL 1.0, (c) OpenStreetMap contributors",
+ "road_filter": "[\"highway\"~\"trunk|primary|secondary|tertiary|unclassified\"]",
+ "nodes": 9975,
+ "edges": 15399,
+ "road_km": 4240.1,
+ "anchors": {
+  "metro": 204,
+  "rail": 43,
+  "bus_terminal": 46,
+  "market": 190
+ },
+ "residential_areas": 2890
+}

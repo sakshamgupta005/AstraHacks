@@ -28,3 +28,27 @@ override any station with coordinates typed in by hand; every entry needs a `sou
 
 `profiles/*.yaml` for `make demo-replay`. Each field has `source: field-measured |
 assumption`. `profiles/field_template.yaml` is all assumptions (simulator defaults).
+
+## Simulation v2 cities: OpenStreetMap roads, anchors, residential areas (ODbL)
+
+- **What:** drivable road graph (trunk/primary/secondary/tertiary/unclassified, simplified,
+  largest connected component), anchors (metro and rail stations, bus terminals, markets
+  and malls from OSM tags) and residential land-use areas for Delhi and Gurugram.
+- **How:** `scripts/build_city.py <city>` with osmnx 2.2 (Overpass API + Nominatim), run
+  once on **2026-12-16**; cached in `config/cities/cache/<city>/` (roads.npz, anchors.json,
+  residential.npy, meta.json with counts and the download date) so the simulator runs offline.
+- **Licence:** ODbL 1.0, "© OpenStreetMap contributors". Derived data stays under ODbL.
+
+## Simulation v2 weather: Open-Meteo historical API (CC BY 4.0)
+
+- Hourly 2 m temperature for Delhi (28.61, 77.21) and Gurugram (28.46, 77.03), 15 Jan to
+  15 Jun **2026**, downloaded 2026-12-16 from `archive-api.open-meteo.com` (no key) into
+  `config/weather/<city>.csv`. 2027 dates (the February demo window, the May window) use the
+  same month-day and hour of 2026: an assumption, since 2027 has not happened yet.
+
+## Simulation v2 behaviour sources
+
+Every behavioural parameter is in `config/sources.yaml` with value, unit, source URL or
+`assumption: true`, and a one-line note. Station positions stay synthetic unless entered by
+hand in `config/cities/<city>_stations_manual.yaml` (source "noted manually from app map");
+nothing is scraped.

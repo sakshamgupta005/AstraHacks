@@ -1,0 +1,27 @@
+# Simulation v2 city: Delhi (main). Adding a city = adding a file like this one.
+name: delhi
+label: "Delhi (NCT)"
+osm_place: "Delhi, India"
+# simplified drivable graph: roads e-rickshaws and riders use between neighbourhoods
+road_filter: '["highway"~"trunk|primary|secondary|tertiary|unclassified"]'
+cache_dir: config/cities/cache/delhi      # built once by scripts/build_city.py (ODbL)
+bbox: {lat_min: 28.40, lat_max: 28.88, lon_min: 76.84, lon_max: 77.35}
+timezone_offset_hours: 5.5
+weather:
+  lat: 28.61
+  lon: 77.21
+  csv: config/weather/delhi.csv           # hourly 2 m temperature, Open-Meteo archive
+dates:
+  default_start: "2027-02-01"             # demo window (final is 6-7 Feb 2027)
+  season_start: "2027-05-01"              # May window for the season comparison
+stations:
+  manual_file: config/cities/delhi_stations_manual.yaml   # optional, noted by hand from the app map
+  hours_overrides: {}                     # e.g. {STN0003: [7, 23]}
+corridors:
+  per_anchor: 4
+anchors:
+  # importance weight per anchor kind (metro rush feeds e-rickshaw corridors)
+  metro: 3.0
+  rail: 2.5
+  bus_terminal: 2.0
+  market: 1.5

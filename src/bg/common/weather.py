@@ -72,3 +72,41 @@ class Weather:
         uniq, inv = np.unique(days, return_inverse=True)
         anom = np.array([self.anomaly_c(int(d) + _EPOCH_DAY0) for d in uniq])
         return clim + anom[inv]
+
+
+class HourlyWeather:
+    """Hourly temperatures from a bundled CSV (Simulation v2 cities; Open-Meteo archive).
+
+    Rows are local time. The CSV covers one stand-in year: any date is mapped to the same
+    month-day and hour in that year (2026 values stand in for 2027), linear in between.
+    Same interface as `Weather`.
+    """
+
+    def __init__(self, csv_path, tz_offset_hours: float):
+        rows = [
+            ln.split(",")
+            for ln in open(csv_path, encoding="utf-8").read().splitlines()
+            if ln and not ln.startswith("#") and not ln.startswith("time_local")
+        ]
+        t = np.array([np.datetime64(r[0]) for r in rows]).astype("datetime64[m]")
+        self.year = int(str(t[0])[:4])
+        self.t0 = t[0].astype(np.int64)  # minutes since epoch (local)
+        self.temp = np.array([float(r[1]) for r in rows])
+        self.tz_s = tz_offset_hours * 3600.0
+        self.tz = timedelta(hours=tz_offset_hours)
+
+    def _local_minutes(self, epoch_s: np.ndarray) -> np.ndarray:
+        local = (np.asarray(epoch_s, dtype=float) + self.tz_s).astype("datetime64[s]")
+        md = local - local.astype("datetime64[Y]")
+        base = np.datetime64(f"{self.year}-01-01", "s")
+        shifted = base + md
+        return (shifted.astype("datetime64[s]").astype(np.int64) / 60.0) - self.t0
+
+    def ambient_at(self, epoch_s: np.ndarray) -> np.ndarray:
+        m = self._local_minutes(epoch_s) / 60.0  # hours since the first row
+        i = np.clip(np.floor(m).astype(np.int64), 0, self.temp.size - 2)
+        f = np.clip(m - i, 0.0, 1.0)
+        return self.temp[i] * (1 - f) + self.temp[i + 1] * f
+
+    def ambient_c(self, ts: datetime) -> float:
+        return float(self.ambient_at(np.array([ts.timestamp()]))[0])

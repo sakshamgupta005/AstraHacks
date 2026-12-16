@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from bg.api.auth import require
 from bg.api.routes import batteries, health, ledger, planning, stations, stats
-from bg.api.v1 import company, demo, driver, live, login, shop
+from bg.api.v1 import company, demo, driver, live, login, shop, sim_story
 from bg.common.config import settings
 
 
@@ -73,5 +73,6 @@ app.include_router(shop.router)
 app.include_router(driver.router)
 app.include_router(company.router)
 app.include_router(live.router)
+app.include_router(sim_story.router)  # sim_only
 for r in (batteries.router, stations.router, ledger.router, planning.router):
     app.include_router(r, prefix="/v1", tags=["v1: data"], dependencies=[require("company")])

@@ -1,0 +1,4 @@
+# Station coordinates noted by hand from Battery Smart's app map (no scraping).
+# Empty = the synthetic grid is used. Format:
+# - {id: STN0000, lat: 28.6, lon: 77.2, source: "noted manually from app map"}
+stations: []

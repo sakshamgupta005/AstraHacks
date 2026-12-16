@@ -1,0 +1,144 @@
+"""Hidden-truth wall: bot personalities, trust, shop traits, the fraud key, story logs and
+ageing truth live only in src/bg/sim/. Guardian reads swap records, telemetry, offers and
+reports. Static import/attribute check plus runtime guards."""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "bg"
+HIDDEN_MODULES = ("bg.sim.v2", "bg.sim.aging_truth")
+HIDDEN_ATTRS = {
+    "truth",
+    "answer_key",
+    "last_wear",
+    "initial_soh",
+    "mfg_soh_offset",
+    "threshold_soc",
+    "load_factor",
+    "daily_km",
+    "wh_per_km",
+    "rigidity",
+    "vot",
+    "trust",
+    "story",
+    "seg3",
+    "min_chaser",
+    "window_pref",
+    "res_lat",
+    "res_lon",
+    "corridor",
+    "shops",
+    "fraud",
+}
+# Files outside src/bg/sim that may touch hidden truth, and why (wall debt is listed too).
+ALLOWED = {
+    "api/v1/sim_story.py": "sim_only endpoint (story log); never called by Guardian",
+    "demo/record.py": "evaluation harness: scores both sides against the truth",
+    "live/sim_service.py": "runs the simulator",
+    "fleet/registry.py": "initial SoH at commissioning = the maker's test record",
+    "loyalty/sim.py": "v1 loyalty driver-response simulation (wall debt; unused by v2)",
+}
+
+
+def _files():
+    for p in SRC.rglob("*.py"):
+        rel = p.relative_to(SRC).as_posix()
+        if not rel.startswith("sim/"):
+            yield rel, ast.parse(p.read_text(encoding="utf-8"))
+
+
+def test_no_hidden_imports_outside_sim():
+    bad = []
+    for rel, tree in _files():
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            for n in names:
+                if n.startswith(HIDDEN_MODULES) and rel not in ALLOWED:
+                    bad.append(f"{rel}: imports {n}")
+    assert not bad, bad
+
+
+def test_no_hidden_attribute_reads_outside_sim():
+    bad = []
+    for rel, tree in _files():
+        if rel in ALLOWED:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in HIDDEN_ATTRS:
+                bad.append(f"{rel}:{node.lineno} .{node.attr}")
+    assert not bad, bad
+
+
+def test_guardian_never_calls_sim_only_routes():
+    bad = []
+    for p in SRC.rglob("*.py"):
+        rel = p.relative_to(SRC).as_posix()
+        if rel.startswith("sim/") or rel in ("api/v1/sim_story.py", "api/main.py"):
+            continue
+        txt = p.read_text(encoding="utf-8")
+        if "/v1/sim/bots" in txt or "sim_story" in txt:
+            bad.append(rel)
+    assert not bad, bad
+
+
+def test_guardian_imports_do_not_load_hidden_modules():
+    code = (
+        "import sys; import bg.scheduler.core, bg.scheduler.offer, bg.forecast.model, "
+        "bg.loyalty.nudges, bg.ledger.engine, bg.sim.policies.scheduler; "
+        "bad=[m for m in sys.modules if m.startswith(('bg.sim.v2','bg.sim.aging_truth'))]; "
+        "print(bad); sys.exit(1 if bad else 0)"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_runtime_guard_blocks_policy_reads():
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.v2.guard import HiddenTruthError, WorldView
+    from bg.sim.v2.world import WorldV2
+
+    cfg, p = load_sim_config(), load_params()
+    w = WorldV2("gurugram", cfg, p, BaselinePolicy(p), datetime(2027, 2, 1, tzinfo=UTC), 600, 3)
+    v = WorldView(w)
+    assert v.drivers.home is w.drivers.home and v.soc is w.soc
+    for name in ("truth", "trust", "shops", "story", "answer_key", "last_wear"):
+        with pytest.raises(HiddenTruthError):
+            getattr(v, name)
+    for name in ("threshold_soc", "vot", "rigidity", "corridor", "daily_km"):
+        with pytest.raises(HiddenTruthError):
+            getattr(v.drivers, name)
+
+
+def test_scheduler_runs_behind_the_wall():
+    """Guardian (OvernightScheduler) plans a v2 day through the guard without touching
+    hidden truth (a HiddenTruthError would fail the run)."""
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.scheduler import OvernightScheduler
+    from bg.sim.v2.world import WorldV2
+
+    cfg, p = load_sim_config(), load_params()
+    w = WorldV2(
+        "gurugram",
+        cfg,
+        p,
+        OvernightScheduler(p),
+        datetime(2027, 2, 1, tzinfo=UTC),
+        800,
+        5,
+        story=False,
+    )
+    for _ in range(int(86400 / 120)):
+        w.step(120)
+    assert w.counters.swaps > 0

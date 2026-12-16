@@ -1,0 +1,371 @@
+# Source registry for Simulation v2 behaviour (bots live in src/bg/sim/v2).
+# Every leaf: value, unit, source_url OR assumption: true, and a one-line note.
+# tests/test_sources.py checks the shape; scripts/sim_v2_validate.py reports sourced vs assumed.
+
+segments:
+  share_erickshaw:
+    value: 0.85
+    unit: share of drivers
+    source_url: https://www.autocarpro.in/feature/battery-smart-targets-new-customers-and-cities-81417
+    assumption: true
+    note: "3W share of Battery Smart swaps ~85 % (older article); used as the driver share, assumption until confirmed"
+  share_delivery_2w:
+    value: 0.10
+    unit: share of drivers
+    assumption: true
+    note: "split of the remaining 15 % between delivery and ride-hailing two-wheelers"
+  share_ridehail_2w:
+    value: 0.05
+    unit: share of drivers
+    assumption: true
+    note: "see share_delivery_2w"
+
+daily_km:
+  erickshaw_low:
+    value: 37.2
+    unit: km/day
+    source_url: https://evautoindia.co.in/is-electric-auto-rickshaw-profitable-india-earnings-maths
+    note: "37.2 km/day in a 2026 study (secondary report); lower end of the e-rickshaw range"
+  erickshaw_typical:
+    value: 58.0
+    unit: km/day
+    source_url: https://shaktifoundation.in/wp-content/uploads/2019/07/Handbook-ERickshaw-deployment-in-Indian-Cities.pdf
+    note: "~14 trips x ~4 km per day"
+  erickshaw_high:
+    value: 123.0
+    unit: km/day
+    source_url: https://aeee.in/wp-content/uploads/2023/04/catalysing-the-market-transformation-of-electric-three-wheelers-in-India.pdf
+    note: "123 km over 9+ hours, upper end"
+  erickshaw_bses:
+    value: 110.0
+    unit: km/day
+    source_url: https://www.bsesdelhi.com/documents/55701/1364780682/BSES_EV_consumer_insights.pdf
+    note: "~110 km/day for e-rickshaw/auto in Delhi (BSES consumer insights)"
+  delivery_low:
+    value: 90.0
+    unit: km/day
+    source_url: https://theprint.in/opinion/delhi-govts-newest-push-toward-evs-burdens-intermediaries-gig-workers-learn-from-china/1805960/
+    note: "delivery riders 90-100 km/day"
+  delivery_high:
+    value: 100.0
+    unit: km/day
+    source_url: https://theprint.in/opinion/delhi-govts-newest-push-toward-evs-burdens-intermediaries-gig-workers-learn-from-china/1805960/
+    note: "see delivery_low"
+  ridehail_typical:
+    value: 80.0
+    unit: km/day
+    source_url: https://www.bsesdelhi.com/documents/55701/1364780682/BSES_EV_consumer_insights.pdf
+    note: "~80 km/day for 2W (BSES consumer insights)"
+
+trips:
+  erickshaw_trip_km:
+    value: 4.0
+    unit: km
+    source_url: https://shaktifoundation.in/wp-content/uploads/2019/07/Handbook-ERickshaw-deployment-in-Indian-Cities.pdf
+    note: "typical e-rickshaw trip ~4 km (corridors are 3-5 km)"
+  erickshaw_metro_feeder:
+    value: 1
+    unit: "0/1"
+    source_url: https://doi.org/10.1061/9780784482582.016
+    note: "e-rickshaws act as metro last-mile links: corridors start at metro stations, bus terminals and markets"
+  corridor_km_min:
+    value: 3.0
+    unit: km
+    assumption: true
+    note: "corridor length range drawn around the ~4 km trip"
+  corridor_km_max:
+    value: 5.0
+    unit: km
+    assumption: true
+    note: "see corridor_km_min"
+  corridor_popularity_alpha:
+    value: 0.7
+    unit: Zipf exponent
+    assumption: true
+    note: "a few corridors are busy, many quiet"
+  detour_m_max:
+    value: 200.0
+    unit: m
+    assumption: true
+    note: "daily end-point detours of 100-200 m into side streets"
+  backup_corridor_prob:
+    value: 0.1
+    unit: per driver-day
+    assumption: true
+    note: "chance a driver works a backup corridor that day"
+  home_min_km:
+    value: 1.5
+    unit: km
+    assumption: true
+    note: "homes are in residential areas at least this far from the corridor (lower-cost housing away from main roads)"
+  home_max_km:
+    value: 6.0
+    unit: km
+    assumption: true
+    note: "upper bound of the home-to-corridor commute"
+
+swaps:
+  preferred_window_share:
+    value: 0.86
+    unit: share of drivers
+    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
+    note: "86 % of Delhi drivers prefer charging 11:00-17:00"
+  preferred_window_start_h:
+    value: 11
+    unit: h (local time)
+    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
+    note: "start of the preferred window"
+  preferred_window_end_h:
+    value: 17
+    unit: h (local time)
+    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
+    note: "end of the preferred window"
+  rider_swaps_per_day_low:
+    value: 3
+    unit: swaps/day
+    source_url: https://www.thecore.in/business/two-wheeler-battery-swapping-isnt-working-beyond-gig-workers-heres-why-874162
+    note: "2W riders swap 3-5 times a day, mostly at partial charge"
+  rider_swaps_per_day_high:
+    value: 5
+    unit: swaps/day
+    source_url: https://www.thecore.in/business/two-wheeler-battery-swapping-isnt-working-beyond-gig-workers-heres-why-874162
+    note: "see rider_swaps_per_day_low"
+  threshold_soc_low:
+    value: 5.0
+    unit: "% SoC"
+    assumption: true
+    note: "the most daring drivers swap at 5 %"
+  threshold_soc_high:
+    value: 40.0
+    unit: "% SoC"
+    assumption: true
+    note: "the most careful drivers swap at 40 % (2W riders often higher, partial-charge swaps)"
+  packs_per_swap_erickshaw:
+    value: 2
+    unit: packs
+    assumption: true
+    note: "e-rickshaw swaps a pair of packs"
+  packs_per_swap_2w:
+    value: 1
+    unit: packs
+    assumption: true
+    note: "two-wheelers swap one pack"
+  peak_morning_start_h:
+    value: 8.5
+    unit: h (local time)
+    assumption: true
+    note: "office/metro rush when drivers avoid stopping (08:30-10:30)"
+  peak_morning_end_h:
+    value: 10.5
+    unit: h (local time)
+    assumption: true
+    note: "see peak_morning_start_h"
+  peak_evening_start_h:
+    value: 17.5
+    unit: h (local time)
+    assumption: true
+    note: "evening rush (17:30-20:00)"
+  peak_evening_end_h:
+    value: 20.0
+    unit: h (local time)
+    assumption: true
+    note: "see peak_evening_start_h"
+
+subscription:
+  swaps_per_month:
+    value: 26
+    unit: swaps/month
+    source_url: https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
+    assumption: true
+    note: "one review mentions a 26-swap monthly plan with 4 days off; assumption until confirmed"
+  days_off_per_month:
+    value: 4
+    unit: days
+    source_url: https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
+    assumption: true
+    note: "see swaps_per_month (single review)"
+  min_chaser_share:
+    value: 0.15
+    unit: share of drivers
+    assumption: true
+    note: "drivers who sometimes swap early to stay above the plan minimum"
+
+economics:
+  value_of_time_rupees_per_min:
+    value: 2.0
+    unit: INR/min
+    source_url: https://evautoindia.co.in/is-electric-auto-rickshaw-profitable-india-earnings-maths
+    note: "~INR 1,100/day gross over 9+ h of work ~ INR 2 per working minute"
+  value_of_time_cv:
+    value: 0.3
+    unit: coefficient of variation
+    assumption: true
+    note: "per-driver spread of the value of time"
+  coin_value_rupees:
+    value: 1.0
+    unit: INR/coin
+    assumption: true
+    note: "one coin is worth INR 1 of partner discount"
+  first_swap_rupees:
+    value: 150
+    unit: INR
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "INR 150 for the first swap of the day"
+  later_swap_rupees:
+    value: 70
+    unit: INR
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "INR 70 for later swaps"
+  operator_share_rupees:
+    value: 55
+    unit: INR/swap
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "partner operator's share per swap"
+  operator_pairs:
+    value: 25
+    unit: pairs per station
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "a partner station holds ~25 pairs"
+  operator_hours:
+    value: 12
+    unit: h/day
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "a partner station runs ~12 h/day"
+  operator_swaps_per_day:
+    value: 40
+    unit: swaps/day
+    source_url: https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+    note: "~40 swaps/day at a partner station"
+  electricity_rupees_per_kwh:
+    value: 9.0
+    unit: INR/kWh
+    assumption: true
+    note: "commercial tariff paid by the shop"
+
+stations:
+  open_h:
+    value: 8
+    unit: h (local time)
+    source_url: https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
+    note: "stations closing 8-10 pm (single reviews); default 08:00-22:00"
+  close_h:
+    value: 22
+    unit: h (local time)
+    source_url: https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
+    note: "see open_h"
+  share_24h:
+    value: 0.10
+    unit: share of stations
+    assumption: true
+    note: "share of stations open around the clock"
+
+trust:
+  prior:
+    value: 0.7
+    unit: "0-1"
+    assumption: true
+    note: "trust in a station a driver has no experience of"
+  bad_drop:
+    value: 0.35
+    unit: "0-1 per bad visit"
+    assumption: true
+    note: "no full pack or a long wait drops trust sharply"
+  good_gain:
+    value: 0.03
+    unit: "0-1 per good visit"
+    assumption: true
+    note: "good visits raise trust slowly"
+  long_wait_min:
+    value: 15
+    unit: min
+    assumption: true
+    note: "a wait longer than this is a bad experience"
+  recovery_half_life_days:
+    value: 10
+    unit: days
+    assumption: true
+    note: "old bad experiences decay towards the prior"
+  word_of_mouth_share:
+    value: 0.2
+    unit: share of a bad experience
+    assumption: true
+    note: "corridor mates take on this fraction of a bad experience"
+  weight_rupees:
+    value: 30.0
+    unit: INR per unit of trust
+    assumption: true
+    note: "logit weight that turns trust into rupee-equivalent utility"
+
+choice:
+  noise_scale_rupees:
+    value: 10.0
+    unit: INR (Gumbel scale)
+    assumption: true
+    note: "spread of the logit noise"
+  rigidity_sigma:
+    value: 0.8
+    unit: lognormal sigma
+    assumption: true
+    note: "hidden nudge responsiveness: offer must exceed lost time x rigidity; a few drivers need very large offers"
+  safety_rupees_per_pct:
+    value: 4.0
+    unit: INR per % SoC below threshold
+    assumption: true
+    note: "battery-safety term: the lower the charge, the stronger the pull to swap now"
+  peak_stop_penalty_rupees:
+    value: 60.0
+    unit: INR
+    assumption: true
+    note: "lost fares from stopping in a passenger peak"
+  window_bonus_rupees:
+    value: 25.0
+    unit: INR
+    assumption: true
+    note: "preference for swapping in the 11:00-17:00 window (for the 86 % who prefer it)"
+  travel_speed_erickshaw_kmh:
+    value: 15
+    unit: km/h
+    assumption: true
+    note: "driving speed to a station (e-rickshaws are limited to 25 km/h; city traffic)"
+  travel_speed_2w_kmh:
+    value: 22
+    unit: km/h
+    assumption: true
+    note: "driving speed to a station for two-wheelers"
+  circuity:
+    value: 1.3
+    unit: road km per straight-line km
+    assumption: true
+    note: "detour factor from straight-line distance to road distance for station trips"
+
+shops:
+  lunch_break_share:
+    value: 0.3
+    unit: share of shops
+    assumption: true
+    note: "shops that close for a ~45 min lunch break"
+  closed_day_prob:
+    value: 0.02
+    unit: per shop-day
+    assumption: true
+    note: "occasional unannounced closed days"
+  open_jitter_min:
+    value: 20
+    unit: min (sd)
+    assumption: true
+    note: "day-to-day variation of opening and closing times"
+  plugin_delay_min_mean:
+    value: 8
+    unit: min
+    assumption: true
+    note: "mean delay before a returned pack is plugged in"
+  stock_cv:
+    value: 0.25
+    unit: coefficient of variation
+    assumption: true
+    note: "spread of stock level (packs vs daily swaps) across shops"
+  fraud_share:
+    value: 0.02
+    unit: share of shops
+    assumption: true
+    note: "planted shops with fraud propensity (hidden answer key only)"

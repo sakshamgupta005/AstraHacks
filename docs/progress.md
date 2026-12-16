@@ -965,3 +965,27 @@ Closure: STN0046 on day 2 (57 habitual drivers), neighbour STN0058. Wall time pe
 | seed1042_h5_dec_baseline | 2725.4 | — | 513 | 7781 |
 | seed1042_h5_dec_scheduler | 1809.3 | 33.6 % | 426 | 6908 |
 | seed1042_h5_scheduler | 2702.1 | 34.6 % | 426 | 6908 |
+
+## Session 6: Simulation v2 (world and agents), 16 Dec 2026
+
+Built `src/bg/sim/v2/` (hidden truth): OSM cities as config (Delhi, Gurugram), corridors,
+homes, driver bots (3 segments, trait-category personalities, pairs on e-rickshaws, trust +
+word of mouth, logit choices, safety, evening pack log), shop bots, events framework with
+affected sets, Parquet story log + `/v1/sim/bots/{id}/story` (sim_only), runtime + static
+hidden-truth wall. Design: `docs/sim_design.md`, ADR 009. Sources: `config/sources.yaml`
+(69 parameters: 23 sourced, 46 assumed).
+
+### Validation (Delhi, 5k packs x 7 d, seed 42, from 2027-02-01, baseline)
+1,001 drivers, 30 stations. Table: `docs/figures/sim_v2/validation.md`; figures alongside.
+Main gaps against sources: visits in 11-17 are 56 % (86 % *prefer* it); 2W riders make
+1.3-1.5 visits/day (sources say 3-5: with a 2.56 kWh pack at 28 Wh/km that needs swaps at
+~70 % charge); median 22 visits / 40 packs per station-day (operator article ~40 swaps).
+
+### v1 -> v2, baseline vs Guardian (5k x 7 d, seed 42, February 2027, same wear metric)
+
+| world | wear baseline | wear Guardian | cut | stranded b/G | partial b/G | ran out on road b/G |
+|---|---|---|---|---|---|---|
+| v1 (bbox, random walk) | 376.9 | 264.6 | 29.8 % | 0 / 0 | 56 / 131 | n/a |
+| v2 (Delhi, bots) | 316.7 | 203.2 | 35.8 % | 66 / 66 | 59 / 229 | 3 / 5 |
+
+Runs: `data/sim_v2/{v1_baseline,v1_scheduler,v2_delhi_baseline_s42,v2_delhi_scheduler_s42}`.

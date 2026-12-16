@@ -103,15 +103,13 @@ class World:
 
         self.tz = timedelta(hours=w["timezone_offset_hours"])
         self.bbox = w["bbox"]
-        self.weather = Weather(params, w["timezone_offset_hours"])
+        self.weather = self._make_weather(params, w)
         self.spec = phys.PackSpec.from_params(params)
         self.start_ts = start_ts
         self.now = start_ts
 
-        self.stations: StationsStatic = build_stations(n_stn, self.bbox, self.rng, params)
-        self.drivers: DriversStatic = build_drivers(
-            n_drv, self.stations.demand_weight, self.rng, params
-        )
+        self.stations: StationsStatic = self._make_stations(n_stn, params)
+        self.drivers: DriversStatic = self._make_drivers(n_drv, params)
         self.n = n
         self.plug_rest_s = np.full(n_stn, float(params("charging.baseline_rest_min")) * 60.0)
         self.answer_key = self._plant_bad_actors(bad_actors)
@@ -140,6 +138,16 @@ class World:
         self.chg_energy = np.zeros(n)
 
     # ------------------------------------------------------------------ setup
+    # Hooks: Simulation v2 (bg.sim.v2.world.WorldV2) replaces the city, drivers and weather.
+
+    def _make_weather(self, params: Params, w: dict[str, Any]):
+        return Weather(params, w["timezone_offset_hours"])
+
+    def _make_stations(self, n_stn: int, params: Params) -> StationsStatic:
+        return build_stations(n_stn, self.bbox, self.rng, params)
+
+    def _make_drivers(self, n_drv: int, params: Params) -> DriversStatic:
+        return build_drivers(n_drv, self.stations.demand_weight, self.rng, params)
 
     def _init_hours(self, seed: int) -> None:
         """Per-station opening hours; a share of stations is open 24 h (own RNG stream, so
@@ -618,6 +626,13 @@ class World:
         if not is_open[first] and not is_open[second]:
             self.counters.after_hours_24h_swaps += 1  # swapped at a 24-hour station
 
+        self._do_swap(drv, s, out, b_in, ev)
+
+    def _do_swap(
+        self, drv: int, s: int, out: int, b_in: int, ev: TickEvents, slot: int = 0
+    ) -> None:
+        """Hand pack `out` from station s to the driver, take back `b_in` (vehicle slot
+        0 or 1: Simulation v2 e-rickshaws carry a pair). One swap record per pack."""
         inv = self.inventory
         if self.state[out] == S_CHARGING:
             ev.sessions.append(self._end_charging(out))
@@ -640,7 +655,7 @@ class World:
         self.station[out] = -1
         self.driver_of[out] = drv
         self.current[out] = 0.0
-        self.driver_batt[drv] = out
+        (self.driver_batt if slot == 0 else self.driver_batt2)[drv] = out
         self.drv_lat[drv] = self.stations.lat[s]
         self.drv_lon[drv] = self.stations.lon[s]
 
@@ -671,6 +686,9 @@ class World:
             }
         )
         self.counters.swaps += 1
+
+    def _accepts_offer(self, drv: int, off: dict[str, Any], p_acc: float) -> bool:
+        return bool(self._rng_offer.random() < p_acc)
 
     def _partial_offer(self, drv: int, s: int, best: int, waited: bool) -> int | None:
         """No full pack at s: offer a >= min-SoC pack now (+ coins) or a wait for a full one.
@@ -709,7 +727,7 @@ class World:
         rick = SEGMENTS[int(d.segment[drv])] == SEGMENTS[0]  # E_RICKSHAW
         p_acc = accept_prob(off["soc"], float(d.threshold_soc[drv]), need, rick, self.offer)
         b_in = int(self.driver_batt[drv])
-        if self._rng_offer.random() < p_acc:
+        if self._accepts_offer(drv, off, p_acc):
             self.counters.offers_accepted += 1
             self.counters.offer_prorata_sum += prorata_fraction(
                 off["soc"], float(self.soc[b_in]), self.full_soc
