@@ -60,3 +60,20 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 - **Criteria (mean over 5 seeds, against the frozen planner on the same seeds):** partial
   swaps per 1k pair-swaps <= frozen planner; stranded <= frozen planner + 5 %; wear cut >=
   frozen planner - 1 point. Pauses per station-day reported.
+
+## Results on fresh seeds 16042-20042 (frozen at 96a4799; Delhi v2 with busy days, 5k x 7 d)
+| run set | wear cut, mean (range) | partial per 1k pairs | stranded |
+|---|---|---|---|
+| baseline | - | 6.14 (0.74-12.7) | 16.0 (6-24) |
+| frozen planner | 31.3 % (30.7-32.3) | 8.35 (2.6-11.9) | 15.8 (7-22) |
+| T1 live-drain arrivals | 30.9 % (30.4-31.7) | 6.02 (1.3-10.3) | 13.4 (5-18) |
+| T2 stepped charging (0.5 / 0.3) | 26.9 % (26.6-27.2) | 35.4 (30.4-42.7) | 13.6 (10-20) |
+
+- **T1: PASS.** Busy-day arrival error 129 -> 53 min (all swaps 100 -> 66); partial swaps
+  6.02 <= 8.35; stranded 13.4 <= 16.6; wear cut 30.9 % >= 30.3 %. Better than the frozen
+  planner on partial swaps on 4 of 5 seeds. On the tuning seeds T1 showed no gain
+  (21.6 vs 21.4 per 1k, stranded 139 vs 134), so the fresh-set gain is within seed noise
+  of zero-to-positive.
+- **T2: FAIL.** Partial swaps 4x the frozen planner (35.4 vs 8.35) and wear cut 4.4 points
+  lower; 6.9 pauses per station-day. With the cover at P90 + 1 pair, spares are rarely
+  "likely needed" within one charge, so they start late; the threshold does not matter.
