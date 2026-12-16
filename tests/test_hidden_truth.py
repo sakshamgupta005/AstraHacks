@@ -36,6 +36,8 @@ HIDDEN_ATTRS = {
     "corridor",
     "shops",
     "fraud",
+    "day_mult",
+    "day_mult_log",
 }
 # Files outside src/bg/sim that may touch hidden truth, and why (wall debt is listed too).
 ALLOWED = {

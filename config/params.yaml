@@ -334,6 +334,22 @@ scheduler:
     value: true
     unit: bool
     source: "assumption (ADR 012): only packs beyond the P90 cover of the next charge window wait"
+  t1_live_arrivals:
+    value: false
+    unit: bool
+    source: "assumption (ADR 014, T1): move a driver's expected arrival earlier when today's drain is well above his normal"
+  t1_busy_ratio:
+    value: 1.25
+    unit: today's drain / normal drain
+    source: "assumption (ADR 014, T1): 'well above normal'"
+  t2_start:
+    value: 0.0
+    unit: probability (0 = off)
+    source: "assumption (ADR 014, T2): start a spare pack once P(needed within its charge time) reaches this"
+  t2_gap:
+    value: 0.2
+    unit: probability
+    source: "assumption (ADR 014, T2): stop threshold = start - gap (hysteresis)"
   service_first_margin:
     value: 1
     unit: pairs (singles where 2W dominate)

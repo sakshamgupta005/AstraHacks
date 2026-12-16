@@ -15,6 +15,7 @@ function runs on the simulator's arrays and on live state read from Redis.
 from __future__ import annotations
 
 import heapq
+import math
 from collections.abc import Hashable
 from dataclasses import dataclass, field
 
@@ -63,6 +64,8 @@ class SchedulerConfig:
     hours_from: np.ndarray = field(repr=False)
     service_first: bool = True  # ADR 012: only spare packs wait
     service_margin: int = 1  # cover margin, in pairs (singles where 2W dominate)
+    t2_start: float = 0.0  # T2: start a spare pack when P(needed within its charge) >= this
+    t2_stop: float = 0.0  # T2: pause a charging spare when that probability < this
 
     @classmethod
     def from_params(cls, params: Params) -> SchedulerConfig:
@@ -78,6 +81,8 @@ class SchedulerConfig:
             hours_from=hours_to_full_table(params, c_rate, target),
             service_first=bool(params("scheduler.service_first")),
             service_margin=int(params("scheduler.service_first_margin")),
+            t2_start=float(params("scheduler.t2_start")),
+            t2_stop=max(float(params("scheduler.t2_start")) - float(params("scheduler.t2_gap")), 0),
         )
 
     def hours_to_full(self, soc: float) -> float:
@@ -180,6 +185,39 @@ def must_charge_now(
     return out, cover, ready
 
 
+def need_prob(prof: np.ndarray, window_h: float, rank: int, cfg: SchedulerConfig) -> float:
+    """T2: probability that demand over the next `window_h` hours reaches `rank` packs
+    (over-dispersed Poisson, normal approximation with a continuity correction)."""
+    k = int(np.floor(window_h))
+    mu = float(np.sum(prof[:k]) + (window_h - k) * (prof[k] if k < len(prof) else 0.0))
+    sd = float(np.sqrt(cfg.phi * mu + cfg.phi0))
+    z = (rank - 0.5 - mu) / max(sd, 1e-9)
+    return float(0.5 * (1.0 - math.erf(z / math.sqrt(2.0))))
+
+
+def plan_station_t2(
+    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
+) -> StationPlan:
+    """T2 (ADR 014): cover packs charge now (ADR 012, unchanged); each spare pack, fullest
+    first, starts now once the chance that a driver needs it within its own charge time
+    reaches `t2_start`. Spares below that wait and are looked at again next refresh."""
+    now_keys, cover, ready = must_charge_now(st, prof, cfg, pair_share)
+    t_now = st.now_ts - cfg.margin_h * 3600.0
+    starts = [(t_now, k) for k in now_keys]
+    taken = set(now_keys)
+    rank = ready
+    for key, soc in sorted(st.waiting, key=lambda kv: -kv[1]):
+        if key in taken:
+            continue
+        rank += 1
+        if need_prob(np.asarray(prof, float), cfg.hours_to_full(soc), rank, cfg) < cfg.t2_start:
+            break  # later spares are needed even less
+        starts.append((t_now, key))
+    z = np.zeros(len(prof))
+    mode = "baseline" if len(starts) == len(st.waiting) and now_keys else "t2"
+    return StationPlan(mode, starts, z, z, False, f"cover {cover}, {len(starts)} start now")
+
+
 def plan_station(
     st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
 ) -> StationPlan:
@@ -190,6 +228,8 @@ def plan_station(
     Service first (ADR 012): the packs needed to cover P90 demand over the next charge
     window charge now, exactly as baseline would; only the packs beyond that cover are
     planned just in time. With no spare packs the station runs like baseline."""
+    if cfg.t2_start > 0 and cfg.service_first and st.waiting:
+        return plan_station_t2(st, prof, cfg, pair_share)
     if not cfg.service_first or not st.waiting:
         return _plan_jit(st, prof, cfg, pair_share)
     now_keys, cover, ready = must_charge_now(st, prof, cfg, pair_share)

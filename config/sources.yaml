@@ -58,6 +58,11 @@ daily_km:
     note: "~80 km/day for 2W (BSES consumer insights)"
 
 trips:
+  day_to_day_sd:
+    value: 0.25
+    unit: lognormal sigma of a driver's daily trip volume
+    assumption: true
+    note: "busy and quiet days (T1, ADR 014): about 1 day in 6 is 25 %+ above the driver's normal"
   erickshaw_trip_km:
     value: 4.0
     unit: km

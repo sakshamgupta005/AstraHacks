@@ -262,6 +262,8 @@ class WorldV2(World):
         self.visits_month = np.zeros(d.n, dtype=np.int32)
         self.km_today = np.zeros(d.n)
         self.km_factor = np.ones(d.n)
+        self.day_mult = np.ones(d.n)  # today's trip volume vs normal (hidden)
+        self.day_mult_log: list[np.ndarray] = []
         self.speed_factor = np.ones(d.n)
         self.cor_mates = {
             int(c): np.nonzero(d.corridor[:, 0] == c)[0] for c in np.unique(d.corridor[:, 0])
@@ -425,6 +427,12 @@ class WorldV2(World):
         for s in np.nonzero(self.shops.closed_today)[0]:
             self._log_shop(int(s), "closed_day", "shop closed today (unannounced)")
         self.off_today = rng.random(d.n) < S("subscription.days_off_per_month") / 30.0
+        # Busy and quiet days (T1 realism, ADR 014): more or fewer trips today, so faster or
+        # slower drain. Own random stream, so every other daily draw is unchanged.
+        sd = S("trips.day_to_day_sd")
+        r2 = np.random.default_rng((self.seed, 7207, day))
+        self.day_mult = np.exp(r2.normal(-0.5 * sd * sd, sd, d.n)) if sd > 0 else np.ones(d.n)
+        self.day_mult_log.append(self.day_mult.copy())
         backup = rng.random(d.n) < S("trips.backup_corridor_prob")
         which = rng.integers(1, 3, d.n)
         self.cur_cor = np.where(backup, d.corridor[np.arange(d.n), which], d.corridor[:, 0])
@@ -525,7 +533,8 @@ class WorldV2(World):
         two = b2 >= 0
         soc = self.soc[b1]
         noise = 1.0 + self.speed_noise * self.rng.standard_normal(d.n)
-        speed = np.maximum(d.avg_speed_kmh * noise * self.km_factor * self.speed_factor, 0.0)
+        speed = d.avg_speed_kmh * noise * self.km_factor * self.speed_factor * self.day_mult
+        speed = np.maximum(speed, 0.0)
         km = np.where(work & (soc > 0), speed * dt_s / 3600.0, 0.0)
         e_pack = km * d.wh_per_km * self.e_scale / d.packs
         volts = phys.ocv(soc, self.spec)

@@ -24,6 +24,8 @@ HIDDEN = frozenset(
         "initial_soh",
         "mfg_soh_offset",
         "_hidden",
+        "day_mult",
+        "day_mult_log",
     }
 )
 DRIVER_VISIBLE = frozenset({"n", "home", "segment"})  # registration records

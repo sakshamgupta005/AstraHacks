@@ -173,3 +173,41 @@ def test_spare_packs_wait(params):
     p = plan_station(st, np.full(12, 1.0), cfg, pair_share=0.9)
     started_now = [k for t, k in p.starts if t <= now]
     assert 0 < len(started_now) < 40
+
+
+def test_t2_starts_spares_by_need_probability(params):
+    """T2: cover packs start now; a spare starts only once it is likely to be needed. With
+    the cover at P90 + 1 pair, the next spare's chance within one charge is small, so at
+    start thresholds of 0.3-0.7 only the cover charges."""
+    from bg.scheduler.core import must_charge_now, need_prob, plan_station_t2
+
+    cfg = _cfg(params)
+    prof = np.full(12, 3.0)
+    assert need_prob(prof, 2.0, 2, cfg) > need_prob(prof, 2.0, 8, cfg)
+    now = 1_800_000_000.0
+    st = StationState(now, 40, 4, [], [(f"W{i}", 20.0) for i in range(30)])
+    cover_now = must_charge_now(st, prof, cfg, 0.9)[0]
+    for start in (0.3, 0.5, 0.7):
+        c = cfg.__class__(**{**cfg.__dict__, "t2_start": start, "t2_stop": start - 0.2})
+        assert c.t2_stop < c.t2_start  # hysteresis: two thresholds
+        assert len(plan_station_t2(st, prof, c, 0.9).starts) == len(cover_now)
+    tiny = cfg.__class__(**{**cfg.__dict__, "t2_start": 1e-9, "t2_stop": 0.0})
+    assert len(plan_station_t2(st, prof, tiny, 0.9).starts) > len(cover_now)
+
+
+def test_live_drain_moves_arrival_earlier():
+    """T1: a vehicle draining faster than its normal is expected sooner."""
+    from bg.common.config import load_params
+    from bg.forecast.model import FleetForecaster, ForecastParams
+
+    fc = FleetForecaster(2, [0, 0], [0, 0], [24, 24], ForecastParams.from_params(load_params()))
+    soc = np.array([90.0, 90.0])
+    for i in range(1, 60):  # a normal day: 5 %/h for both
+        soc = soc - 5.0 * 0.25
+        fc.observe(i * 900.0, soc)
+    for i in range(60, 70):  # today driver 1 drains at 15 %/h
+        soc = soc - np.array([5.0, 15.0]) * 0.25
+        fc.observe(i * 900.0, soc)
+    habit, live, ratio = fc.arrivals(np.array([60.0, 60.0]))
+    assert ratio[1] > 1.25 > ratio[0] * 0.9
+    assert live[1] < habit[1]

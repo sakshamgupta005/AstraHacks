@@ -46,3 +46,17 @@ Attempt 2 FAIL (one seed, 9042, at 2.0x); frozen by decision at 434bee0 with
 `service_first_margin` = +1. No further planner tuning; service handled by nudges and stock
 moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh seeds 11042,
 12042, 13042, 14042, 15042; tuning on 43-52.
+
+## Attempt T1: live-drain arrivals (ADR 014) - criteria registered before the fresh runs
+- **Commit:** see the freeze commit below. Busy/quiet days realism fix applies to all.
+- **Tuned on:** 43-52. **Fresh seeds:** 16042, 17042, 18042, 19042, 20042.
+- **Criteria (mean over 5 seeds, against the frozen planner on the same seeds):**
+  arrival-time error on busy days lower with live drain; partial swaps per 1k pair-swaps
+  <= frozen planner; stranded <= frozen planner + 5 %; wear cut >= frozen planner - 1 point.
+
+## Attempt T2: charging in steps, start 0.5, stop 0.3 (ADR 014) - criteria registered
+- **Tuned on:** 43-52 (start 0.3 / 0.5 / 0.7 gave the same results). **Fresh seeds:**
+  16042-20042.
+- **Criteria (mean over 5 seeds, against the frozen planner on the same seeds):** partial
+  swaps per 1k pair-swaps <= frozen planner; stranded <= frozen planner + 5 %; wear cut >=
+  frozen planner - 1 point. Pauses per station-day reported.

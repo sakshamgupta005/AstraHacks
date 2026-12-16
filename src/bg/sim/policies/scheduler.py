@@ -35,12 +35,14 @@ import numpy as np
 
 from bg.common.config import Params
 from bg.forecast.model import FleetForecaster, ForecastParams
-from bg.scheduler.core import (  # noqa: F401  (re-exported for older imports)
+from bg.scheduler.core import (  # noqa: F401 (re-exports used by tests)
     Z90,
     SchedulerConfig,
     StationState,
+    cover_packs,
     hours_to_full_table,
     latest_starts,
+    need_prob,  # noqa: F401  (re-exported for older imports)
     plan_station,
     valve_needed,
 )
@@ -90,6 +92,15 @@ class OvernightScheduler(BaselinePolicy):
         self.fallback_now_hours: set[tuple[int, int, int]] = set()  # bound in the first hour
         self._fc_log: list[tuple[float, np.ndarray]] = []  # (elapsed s, P50 next hour)
         self._swap_log: list[tuple[float, int]] = []  # (elapsed s, station)
+        self.t1 = bool(params("scheduler.t1_live_arrivals"))
+        self.t1_ratio = float(params("scheduler.t1_busy_ratio"))
+        self.t1_moves = 0
+        self.arrival_log: list[tuple] = []  # hourly (elapsed s, drivers, habit h, live h)
+        self._arr_hour = -1
+        self._pause: list[int] = []
+        self.t2_pauses: list[tuple[float, int]] = []  # (elapsed s, station)
+        self._paused_at: dict[int, float] = {}
+        self.t2_pause_min = 0.0  # minutes paused packs waited before restarting
 
     # ---------------------------------------------------------------- helpers
 
@@ -164,6 +175,26 @@ class OvernightScheduler(BaselinePolicy):
             else None
         )
         clean = self.fc.hourly(world.local_hour(now), self.lookahead, vsoc, intents)
+        hab, live, ratio = self.fc.arrivals(vsoc)
+        hr = int(el // 3600)
+        if hr != self._arr_hour:  # hourly arrival log (evaluation of T1)
+            self._arr_hour = hr
+            idx = np.nonzero(np.isfinite(hab))[0]
+            self.arrival_log.append(
+                (el, idx, hab[idx].astype(np.float32), live[idx].astype(np.float32))
+            )
+        if self.t1:  # T1: a driver draining fast today arrives earlier than his habit says
+            L = clean.shape[1]
+            for d in np.nonzero(np.nan_to_num(ratio) > self.t1_ratio)[0]:
+                sl, sh = int(live[d]), int(hab[d])
+                if sl < 1 or sl >= min(sh, L):
+                    continue
+                s = int(self.fc.station[d])
+                amt = 1.0 + self.pair_share(s)
+                clean[s, sl] += amt
+                if sh < L:
+                    clean[s, sh] = max(clean[s, sh] - amt, 0.0)
+                self.t1_moves += 1
         for c in world.known_closures(now):  # pre-charge the neighbour of a closed station
             s, nb = c["station"], int(world.stations.nearest_other[c["station"]])
             for k in range(clean.shape[1]):
@@ -196,6 +227,34 @@ class OvernightScheduler(BaselinePolicy):
         self._queue = {
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
+        if self.cfg.t2_start > 0:
+            self._t2_pauses(world, now, prof)
+
+    def _t2_pauses(self, world: World, now: datetime, prof: np.ndarray) -> None:
+        """T2: a charging spare (beyond the cover) whose chance of being needed within its
+        remaining charge time has fallen below the stop threshold is paused."""
+        inv = world.inventory
+        el = (now - world.start_ts).total_seconds()
+        is_open = world.open_mask(now)
+        W = self.cfg.hours_to_full(self.cfg.typical_return_soc)
+        for s in np.nonzero(is_open)[0]:
+            ch = sorted(
+                (b for b in inv.charging[s] if b in self._planned and self.complies(b)),
+                key=lambda b: -float(world.soc[b]),
+            )
+            if not ch:
+                continue
+            cover = cover_packs(prof[s], W, self.pair_share(s), self.cfg)
+            rank = len(inv.ready[s]) + len(inv.charging[s]) - len(ch)
+            for b in ch:
+                rank += 1
+                if rank <= cover:
+                    continue
+                h = self.cfg.hours_to_full(float(world.soc[b]))
+                if need_prob(prof[s], h, rank, self.cfg) < self.cfg.t2_stop:
+                    self._pause.append(b)
+                    self._paused_at[b] = el
+                    self.t2_pauses.append((el, int(s)))
 
     def _valve(self, world: World, now: datetime, prof: np.ndarray) -> None:
         """Look one charge time ahead: packs full now or finishing within a charge time
@@ -366,6 +425,10 @@ class OvernightScheduler(BaselinePolicy):
             for b in inv.charging[s]:
                 if b not in self._planned and self.complies(b):
                     out.append(b)
+        if self._pause:
+            ch = world.inventory.charging
+            out += [b for b in self._pause if world.station[b] >= 0 and b in ch[world.station[b]]]
+            self._pause = []
         return out
 
     def plan_charging(self, world: World, now: datetime) -> list[ChargeCommand]:
@@ -397,6 +460,10 @@ class OvernightScheduler(BaselinePolicy):
                     continue
                 cmds.append(ChargeCommand(b, self.c_rate, self.target))
                 self._planned.add(b)
+                if b in self._paused_at:
+                    self.t2_pause_min += (
+                        t - world.start_ts.timestamp() - self._paused_at.pop(b)
+                    ) / 60.0
                 free -= 1
             if self.staging and free > 0:
                 cmds += self._stage(world, s, free, t, q, cmds)

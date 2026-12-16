@@ -201,6 +201,7 @@ class FleetForecaster:
         self.st_counts: list[dict[int, int]] = [{} for _ in range(n_d)]
         self.station = self.home.copy()
         self.drain = np.full(n_d, np.nan)
+        self.drain_norm = np.full(n_d, np.nan)  # his normal drain, slow average over days
         self.active = np.zeros(n_d, dtype=bool)
         self._last_soc: np.ndarray | None = None
         self._last_t = 0.0
@@ -241,8 +242,24 @@ class FleetForecaster:
             self.drain = np.where(
                 moving, np.where(np.isnan(self.drain), r, 0.7 * self.drain + 0.3 * r), self.drain
             )
+            a = min(dt_h / 30.0, 1.0)  # ~3 working days (30 driving hours) of memory
+            self.drain_norm = np.where(
+                moving,
+                np.where(np.isnan(self.drain_norm), r, (1 - a) * self.drain_norm + a * r),
+                self.drain_norm,
+            )
             self.active = moving
         self._last_soc, self._last_t = soc.copy(), elapsed_s
+
+    def arrivals(self, vehicle_soc: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Hours until each driving vehicle reaches its usual swap charge: at his normal
+        drain (habit) and at today's drain (live). NaN when unknown or not driving."""
+        sw = np.where(np.isnan(self.swap_soc), self.fleet_swap_soc, self.swap_soc)
+        left = np.maximum(np.asarray(vehicle_soc, float) - sw, 0.0)
+        ok = self.active & np.isfinite(self.drain) & np.isfinite(self.drain_norm)
+        habit = np.where(ok, left / np.maximum(self.drain_norm, 1e-6), np.nan)
+        live = np.where(ok, left / np.maximum(self.drain, 1e-6), np.nan)
+        return habit, live, np.where(ok, self.drain / np.maximum(self.drain_norm, 1e-6), np.nan)
 
     # ---------------------------------------------------------------- prediction
 

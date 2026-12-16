@@ -145,6 +145,10 @@ def run(
         meta["stranded_0600_0830"] = int(((sh >= 6.0) & (sh < 8.5)).sum())
         if policy == "scheduler":
             meta["evening_notices"] = len(pol.notices)
+            meta["t1_moves"] = pol.t1_moves
+            meta["t2_pauses"] = len(pol.t2_pauses)
+            meta["t2_pause_min"] = round(pol.t2_pause_min, 1)
+            meta["t2_pauses_per_station_day"] = round(len(pol.t2_pauses) / (w.stations.n * days), 3)
     if eng is not None:
         meta["nudges"] = eng.summary()
         meta["nudges"]["evening_packs"] = w.v2.get("evening_packs", 0)
@@ -199,6 +203,17 @@ def run(
                 tz_s=w.tz.total_seconds(),
                 start=t0.timestamp(),
             )
+            if policy == "scheduler" and pol.arrival_log:  # T1 evaluation (Guardian log)
+                al = pol.arrival_log
+                np.savez_compressed(
+                    out / "arrivals.npz",
+                    t=np.concatenate([np.full(len(x[1]), x[0]) for x in al]),
+                    drv=np.concatenate([x[1] for x in al]),
+                    habit_h=np.concatenate([x[2] for x in al]),
+                    live_h=np.concatenate([x[3] for x in al]),
+                )
+            if w.day_mult_log:  # truth: busy / quiet days (evaluation only)
+                np.save(out / "day_mult.npy", np.array(w.day_mult_log, dtype=np.float32))
             (out / "answer_key.json").write_text(json.dumps(w.answer_key_v2()), encoding="utf-8")
     return meta
 
