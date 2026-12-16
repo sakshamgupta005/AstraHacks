@@ -1035,3 +1035,22 @@ Service-first planner frozen at 434bee0. Fresh seeds 6042-10042: partial swaps p
 wear cut 31.0 %. Margins +2/+3 did not help. Setting to be chosen together.
 
 Backlog: queueing at stations (real waits instead of travel minutes) -> Session 8, live engine.
+
+## Session 7, Part B start (B1-B4) and A1 close-out
+- **A1 closed:** frozen at 434bee0, margin +1 (docs/acceptance_log.md). Seed 9042
+  (understanding only): Guardian 87 partial swaps vs baseline 46; chargers were not
+  saturated at peak (29-63 % busy at 11-15 h at the top stations), so spare packs were not
+  crowding out cover packs. The excess is "planned too late" at STN0024 (+25, 24-hour, 19
+  chargers) and STN0000 (+15): the midday peak ran above the forecast cover. STN0029: +1.
+- **Data:** tuning seeds 43-52, Delhi 5k x 21 d, Guardian + learning nudges + telemetry
+  (`data/sim_v2/partb`). Held-out = last week (offers: last 30 %, see below).
+- **B1:** `scripts/learn_b1.py`; demand and next-swap time beat their baselines; next
+  station ties, acceptance and remaining life do not, so their baselines stay in use.
+- **B2:** figure `docs/figures/b2_price_learning.png`; price error barely moves (0.55 ->
+  0.53 median |log| error) because a driver gets 5-7 answers in 3 weeks and offers stop
+  around day 9-12 when the coin budget is spent. The week-3 drop in testing spend is the
+  budget, not learning.
+- **B3/B4:** `src/bg/learn/` (toolkit, guardrails, coins, spend sheets), ADR 013,
+  tests/test_learn.py.
+- **Next session:** B5 (with partial swaps and stranding), B6, B7 stock-move advisor;
+  Part B acceptance on fresh seeds 11042-15042.

@@ -73,7 +73,40 @@ class WorldV2(World):
         super().__init__(cfg, params, policy, start_ts, n, seed_, None)
         self.policy = GuardedPolicy(policy, self)
         self.guardian = policy
+        self.nudger: Any = None  # Part B nudge engine, attached with attach_nudger
+        self.offer_log: list[tuple] = []  # (el, drv, kind, coins, minutes_true, accepted)
         self._init_v2()
+
+    def attach_nudger(self, engine: Any) -> None:
+        """Part B (outside the sim) sees the world through the guard, like the policy."""
+        self.nudger = GuardedPolicy(engine, self)
+        self.nudger_raw = engine
+
+    def _respond(self, drv: int, coins: int, minutes_true: float) -> bool:
+        """Hidden truth: the driver says yes if the coins (at their swap-redemption value)
+        beat his inconvenience (minutes x value of time x hidden rigidity), with noise."""
+        d = self.drivers
+        v = 1.0 / float(self.p("coins.swap_redeem_coins_per_rupee"))
+        u = coins * v - float(d.rigidity[drv]) * float(d.vot[drv]) * minutes_true
+        return bool(self.rng_v2.random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
+
+    def true_price(self) -> np.ndarray:
+        """Evaluation only: each driver's price in coins per minute of inconvenience."""
+        d = self.drivers
+        return d.rigidity * d.vot * float(self.p("coins.swap_redeem_coins_per_rupee"))
+
+    def _ask(self, drv: int, s: int, off: dict, minutes_true: float, el: float) -> bool:
+        ok = self._respond(drv, int(off["coins"]), minutes_true)
+        self.offer_log.append((el, drv, off["kind"], int(off["coins"]), minutes_true, int(ok)))
+        self.nudger.result(self, drv, off, ok)
+        self._log(
+            drv,
+            "offer_accepted" if ok else "offer_ignored",
+            off["kind"],
+            station=s,
+            value=float(off["coins"]),
+        )
+        return ok
 
     # ------------------------------------------------------------------ construction hooks
 
@@ -452,6 +485,8 @@ class WorldV2(World):
             if self.events:
                 self._apply_events()
             self._shop_reports()
+            if self.nudger is not None:
+                self.nudger.hourly(self)
             self.now = prev
         return super().step(dt_s)
 
@@ -719,6 +754,17 @@ class WorldV2(World):
         order = self._choose(drv, cands) if why not in ("tow",) else cands
         habit = int(d.home[drv])
         k = int(d.packs[drv])
+        if self.nudger is not None and why != "tow" and order:
+            soc0 = float(self.soc[self.driver_batt[drv]])
+            off = self.nudger.propose(
+                self, drv, "redirect", {"order": order, "k": k, "soc_in": soc0}
+            )
+            if off is not None:
+                s1 = int(off["target"])
+                extra = self._travel(drv, s1)[1] - self._travel(drv, order[0])[1]
+                if self._ask(drv, order[0], off, max(extra, 0.0) + 2.0, el):
+                    order = [s1] + [x for x in order if x != s1]
+                    self.v2["redirects"] = self.v2.get("redirects", 0) + 1
         tried = 0
         for s in order[:2]:
             tried += 1
@@ -757,16 +803,38 @@ class WorldV2(World):
             soc_outs = [float(self.soc[b]) for b in outs]
             if min(soc_outs) < self.full_soc:
                 self._diag_partial(drv, s, outs, k, el)
+            evening = False
+            if self.nudger is not None and min(soc_outs) >= self.full_soc:
+                off = self.nudger.propose(
+                    self, drv, "evening", {"station": s, "k": k, "soc_in": soc_in}
+                )
+                if off is not None:
+                    inv = self.inventory
+                    light = [
+                        b
+                        for b in off["packs"]
+                        if any(b in g for g in (inv.ready[s], inv.charging[s], inv.waiting[s]))
+                    ]
+                    light = light if len(light) == k else None
+                    if light is not None:
+                        lo = min(float(self.soc[b]) for b in light)
+                        gap = (self.full_soc - lo) / max(self.full_soc - soc_in, 1.0)
+                        if self._ask(drv, s, off, 10.0 * gap, el):
+                            outs, evening = light, True
+                            soc_outs = [float(self.soc[b]) for b in outs]
+                            self.v2["evening_packs"] = self.v2.get("evening_packs", 0) + k
+            self._light_by_choice = evening
             for slot, out in enumerate(outs):
                 b_in = int((self.driver_batt if slot == 0 else self.driver_batt2)[drv])
                 self._do_swap(drv, s, out, b_in, ev, slot)
                 self.returned_at[b_in] += float(self.shops.plugin_delay_s[s])
                 self.ret_soc[b_in] = soc_in
+            self._light_by_choice = False
             self.next_swap_ok[drv] = el + self.swap_cooldown_s
             self.v2["visits"] += 1
             self.v2["packs_moved"] += k
             self.visits_month[drv] += 1
-            poor = min(soc_outs) < LOW_POOR_SOC
+            poor = min(soc_outs) < LOW_POOR_SOC and not evening
             if poor:
                 self.v2["poor_visits"] += 1
                 self._bad(drv, s, "poor pack")

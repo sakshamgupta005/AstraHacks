@@ -843,3 +843,144 @@ nudges:
     value: 3.0
     unit: "-"
     source: "assumption (simulator only): see true_accept_a"
+
+# Session 7 Part B: nudge price learning, toolkit guardrails (ADR 013)
+nudge:
+  prior_rupees_per_min:
+    value: 2.0
+    unit: INR per minute of inconvenience
+    source: "assumption (ADR 013): population prior centred on the published value of time (~INR 2/working minute)"
+  prior_sd_log:
+    value: 1.0
+    unit: sd of log price
+    source: "assumption (ADR 013): wide prior, a factor ~2.7 either way"
+  noise_rupees:
+    value: 10.0
+    unit: INR (logistic scale)
+    source: "assumption (ADR 013): how noisy a yes/no is around the driver's price"
+  p_target:
+    value: 0.7
+    unit: probability
+    source: "assumption (ADR 013): offers aim for a 70 % yes at the sampled price"
+  explore_sd_log:
+    value: 0.5
+    unit: sd of log price
+    source: "assumption (ADR 013): an offer counts as testing while the belief is wider than this"
+  naive_coins:
+    value: 150
+    unit: coins
+    source: "assumption (B5 naive reference): one fixed offer for everyone"
+  max_offers_per_driver_day:
+    value: 2
+    unit: offers
+    source: "assumption (B3 guardrail): at most two offers per driver per day"
+  reserve_pct:
+    value: 15.0
+    unit: "%"
+    source: "assumption (brief B3): never below a 15 % on-road reserve after the ask"
+  anti_farm_soc_pct:
+    value: 60.0
+    unit: "%"
+    source: "assumption (brief B3): no coins when the returned pack is above ~60 %"
+  max_coins_per_offer:
+    value: 900
+    unit: coins
+    source: "assumption (B3 guardrail): cap per offer (INR 100 of swap credit)"
+  start_budget_rupees:
+    value: 2000.0
+    unit: INR
+    source: "assumption (B3 guardrail): opening coin budget; grows only with estimated wear savings"
+  redirect_max_km:
+    value: 3.0
+    unit: km
+    source: "assumption (B3): redirect only to a station within 3 km of the first choice"
+  road_circuity:
+    value: 1.3
+    unit: road km per straight km
+    source: "assumption: typical urban road circuity"
+  speed_erickshaw_kmh:
+    value: 15.0
+    unit: km/h
+    source: "assumption: e-rickshaw urban speed (Guardian's estimate)"
+  speed_2w_kmh:
+    value: 22.0
+    unit: km/h
+    source: "assumption: two-wheeler urban speed (Guardian's estimate)"
+  pct_per_km_erickshaw:
+    value: 1.0
+    unit: "% of a pack per km"
+    source: "assumption: Guardian's fleet estimate from telemetry drain vs GPS distance"
+  pct_per_km_2w:
+    value: 1.5
+    unit: "% of a pack per km"
+    source: "assumption: Guardian's fleet estimate from telemetry drain vs GPS distance"
+  minutes_per_lost_range:
+    value: 10.0
+    unit: minutes per full pack of range given up
+    source: "assumption: same scale as the partial-pack offer (an extra stop ~10 min)"
+  evening_from_hour:
+    value: 14.0
+    unit: local hour
+    source: "assumption (B3): evening pack only at a driver's last swap of the day, from 14:00 (most e-rickshaw drivers swap 1-2 times a day)"
+  evening_min_soc:
+    value: 60.0
+    unit: "%"
+    source: "assumption (B3): an evening pack holds at least 60 %"
+  evening_default_need_pct:
+    value: 35.0
+    unit: "%"
+    source: "assumption: ride-home need before the driver's own telemetry has two nights"
+  value_redirect_rupees:
+    value: 40.0
+    unit: INR per accepted redirect
+    source: "assumption (ADR 013): a partial swap or stranding avoided, Guardian's estimate"
+  value_evening_rupees_per_pack:
+    value: 3.0
+    unit: INR per pack-night
+    source: "assumption (ADR 013): wear avoided by a lighter pack overnight, Guardian's estimate; the harness measures the truth in B5"
+
+coins:
+  swap_redeem_coins_per_rupee:
+    value: 9.0
+    unit: coins per INR off a swap
+    source: "assumption (brief B4): swap redemption slightly better than cash-out"
+  cashout_coins_per_rupee:
+    value: 10.0
+    unit: coins per INR cash
+    source: "assumption (brief B4): default 10 coins = INR 1"
+  cashout_share:
+    value: 0.1
+    unit: share of redemptions
+    source: "assumption (B4): most drivers redeem against swaps"
+  swap_marginal_cost_rupees:
+    value: 30.0
+    unit: INR per swap
+    source: "assumption (B4): electricity (~2.6 kWh x INR 9) + handling; company cost of a swap paid in coins"
+  first_swap_rupees:
+    value: 150.0
+    unit: INR
+    source: "assumption (B3): same for every driver (evreporter partner figures, sources.yaml economics.first_swap_rupees)"
+  later_swap_rupees:
+    value: 70.0
+    unit: INR
+    source: "assumption (B3): same for every driver (evreporter partner figures, sources.yaml economics.later_swap_rupees)"
+  shop_points_plan:
+    value: 20.0
+    unit: points per shop-day at full plan compliance
+    source: "assumption (B3): shop points for following the charging plan"
+  shop_points_notice:
+    value: 30.0
+    unit: points
+    source: "assumption (B3): shop points for announcing a closure early"
+  shop_notice_min_h:
+    value: 12.0
+    unit: h
+    source: "assumption (B3): early = at least 12 h before"
+  shop_points_cool:
+    value: 10.0
+    unit: points per shop-day
+    source: "assumption (B3): shelf kept cool"
+  fleet_points_per_smooth_swap:
+    value: 1.0
+    unit: points
+    source: "assumption (B3): fleet-owner points per smooth swap by their drivers"

@@ -36,6 +36,8 @@ def run(
     early_fix: bool = True,
     sets: list[str] | None = None,
     pack_2w: float | None = None,
+    nudges: str = "off",
+    telemetry: bool = False,
 ) -> dict:
     cfg, params = load_sim_config(), load_params()
     for kv in sets or []:
@@ -60,13 +62,41 @@ def run(
         )
     else:
         w = World(cfg, params, pol, t0, n, seed)
+    eng = None
+    if nudges != "off":
+        from bg.learn.nudge import NudgeEngine
+
+        eng = NudgeEngine(params, nudges, seed)
+        w.attach_nudger(eng)
     tick = float(cfg["modes"]["fast_forward"]["tick_s"])
     steps = int(round(days * 86400 / tick))
     wear = 0.0
     wall = time.time()
+    tel: dict[str, list] = {k: [] for k in ("bms", "fec", "soc", "temp", "true_soh", "day_wear")}
+    acc_soc = np.zeros(w.n) if telemetry else None
+    acc_t, n_acc, day_wear = np.zeros(w.n), 0, np.zeros(w.n)
+    last_day, last_hour = w._ld(), int(w.local_hour(w.now))
     for _ in range(steps):
         w.step(tick)
         wear += float(w.last_wear.sum())
+        if telemetry:
+            day_wear += w.last_wear
+            h = int(w.local_hour(w.now))
+            if h != last_hour:  # hourly telemetry sample (charge, temperature)
+                last_hour = h
+                acc_soc += w.soc
+                acc_t += w.temp
+                n_acc += 1
+            if w._ld() != last_day:  # daily: BMS SoH (noisy), cycles; truth kept apart
+                last_day = w._ld()
+                idx = np.arange(w.n)
+                tel["bms"].append(w.bms_soh(idx))
+                tel["fec"].append(w.fec.copy())
+                tel["soc"].append(acc_soc / max(n_acc, 1))
+                tel["temp"].append(acc_t / max(n_acc, 1))
+                tel["true_soh"].append(100.0 - w.truth.total_loss + w.mfg_soh_offset)
+                tel["day_wear"].append(day_wear.copy())
+                acc_soc[:], acc_t[:], n_acc, day_wear[:] = 0.0, 0.0, 0, 0.0
     c = w.counters
     meta = {
         "world": world_kind,
@@ -115,8 +145,41 @@ def run(
         meta["stranded_0600_0830"] = int(((sh >= 6.0) & (sh < 8.5)).sum())
         if policy == "scheduler":
             meta["evening_notices"] = len(pol.notices)
+    if eng is not None:
+        meta["nudges"] = eng.summary()
+        meta["nudges"]["evening_packs"] = w.v2.get("evening_packs", 0)
+        meta["nudges"]["redirects"] = w.v2.get("redirects", 0)
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
+        if eng is not None:
+            import csv
+
+            (out / "offers.jsonl").write_text(
+                "\n".join(json.dumps(o) for o in eng.log), encoding="utf-8"
+            )
+            if eng.daily:
+                np.savez_compressed(
+                    out / "belief_daily.npz",
+                    **{k: np.array([x[k] for x in eng.daily]) for k in eng.daily[0]},
+                )
+            np.save(out / "truth_price.npy", w.true_price())  # evaluation only
+            rows = eng.book.rows()
+            if rows:
+                keys = sorted({k for r in rows for k in r}, key=lambda k: (k != "driver", k))
+                with (out / "spend_sheet.csv").open("w", newline="", encoding="utf-8") as f:
+                    cw = csv.DictWriter(f, fieldnames=keys)
+                    cw.writeheader()
+                    cw.writerows(rows)
+        if telemetry and tel["bms"]:
+            np.savez_compressed(
+                out / "obs_packs.npz",
+                **{k: np.array(tel[k], dtype=np.float32) for k in ("bms", "fec", "soc", "temp")},
+            )
+            np.savez_compressed(  # evaluation only
+                out / "truth_packs.npz",
+                true_soh=np.array(tel["true_soh"], dtype=np.float32),
+                day_wear=np.array(tel["day_wear"], dtype=np.float32),
+            )
         (out / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
         if world_kind == "v2":
             if w.story is not None:
@@ -154,6 +217,8 @@ def main() -> None:
     ap.add_argument("--no-early-fix", action="store_true", help="v2: drivers ignore opening hours")
     ap.add_argument("--set", action="append", default=[], help="param=value")
     ap.add_argument("--pack-2w", type=float, default=None, help="v2: 2W pack kWh")
+    ap.add_argument("--nudges", choices=["off", "learn", "naive"], default="off")
+    ap.add_argument("--telemetry", action="store_true", help="daily pack telemetry export")
     a = ap.parse_args()
     out = (
         Path(a.out)
@@ -176,6 +241,8 @@ def main() -> None:
         not a.no_early_fix,
         a.set,
         a.pack_2w,
+        a.nudges,
+        a.telemetry,
     )
     print(json.dumps(m))
 

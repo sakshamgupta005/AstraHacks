@@ -660,6 +660,8 @@ class World:
         self.drv_lon[drv] = self.stations.lon[s]
 
         self.policy.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
+        if getattr(self, "nudger", None) is not None:
+            self.nudger.on_swap(self, s, self.now, drv, float(self.soc[b_in]), b_in)
         if self.loyalty is not None:
             self.loyalty.on_swap(self, drv, s, self.now)
         if self.pull_flag[b_in]:
@@ -669,8 +671,8 @@ class World:
         self.attempts.append(
             (elapsed_s(self), s, float(self.soc[b_in]), int(soc_out < self.full_soc))
         )
-        if soc_out < self.full_soc:
-            self.counters.partial_swaps += 1
+        if soc_out < self.full_soc and not getattr(self, "_light_by_choice", False):
+            self.counters.partial_swaps += 1  # an accepted evening pack is not a partial
         ev.swaps.append(
             {
                 "schema_version": 1,

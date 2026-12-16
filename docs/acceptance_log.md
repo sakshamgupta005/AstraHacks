@@ -40,3 +40,9 @@ for acceptance become "seen" afterwards and are never used for tuning.
 - **Why:** a bigger cover did not help, so the remaining excess is not reserve size. Four of
   five fresh seeds are at or below baseline +27 %; seed 9042 alone doubles. Excess on the
   tuning seeds was "planned too late" 52 %, stock-out 31 %, pair split 17 %.
+
+## Decision after attempt 2
+Attempt 2 FAIL (one seed, 9042, at 2.0x); frozen by decision at 434bee0 with
+`service_first_margin` = +1. No further planner tuning; service handled by nudges and stock
+moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh seeds 11042,
+12042, 13042, 14042, 15042; tuning on 43-52.
