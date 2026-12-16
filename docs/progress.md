@@ -930,7 +930,15 @@ per day of the week); tighten `nudges.rush_soc_margin_pct` if that feels like sp
 - **Dead code:** no unreferenced functions in `src/`; the intent-forecast and coin paths are
   flag-guarded and referenced by the docs, so they stay.
 
-## Overnight chain results
+## Overnight chain results = v1 final baseline (Session 5 chain, 15 Dec 2026)
+
+Status: **finished** (17:23 → 22:33 IST, exit 0; `data/overnight.log`). Twin demo 9 min 50 s
+(sides in parallel), headline 6 runs 5 h. Headline published to `/v1/experiments/latest`
+(`3fb139d87fd2`, day4-review-headline); twin demo to `experiments` as `twin-demo`.
+Recording size: `demo/recordings/full` 472 KB (3 gzipped sides + meta).
+v1 headline: wear cut May 34.6 % (advisory 60 % 31.2 %), Dec 33.6 % (30.5 %); stranded 426
+(advisory 398) vs baseline 513; partial swaps 6,908 (7,016) vs 7,781. The v1 world is
+replaced by Simulation v2 from Session 6; these numbers stay as the v1 reference.
 
 ### Twin demo recording (20,000 packs, seed 2026, 14-day warm-up from 2026-04-20, demo from 2026-05-04) — measured
 Closure: STN0046 on day 2 (57 habitual drivers), neighbour STN0058. Wall time per side (s): {'baseline': 336.5, 'guardian': 579.9, 'guardian_no_notify': 577.6}.
