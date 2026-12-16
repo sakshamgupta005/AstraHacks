@@ -1006,3 +1006,25 @@ Morning stranding: Guardian 7-8 vs baseline 5-7; the floor did not move it.
 A3: all source URLs match the Session 6 list (config/verified_sources.txt + test); the
 11-17 window values are now assumptions (A5). A4 sweep in docs/questions_for_mentors.md.
 A6: .venv rebuilt from `uv sync --all-groups`; suite passes.
+
+## Session 7, A1 follow-up: partial swaps (frozen at 8d7c7e1)
+
+Noise and diagnosis on tuning seeds 43-47 (`data/sim_v2/noise/report_final.md`): baseline
+18.0 partial swaps per 1k pair-swaps (3.8-29.9); Guardian 28.7 before -> 22.0 after
+(5.5-36.5). Excess causes before the fix: planned too late 75 %, stock-out 15 %, pair split
+9 %, reserve 0 % (pair-share error 0.02). Fix: ADR 011.
+
+Report seeds (Delhi, 5k x 7 d, Feb 2027):
+
+| seed | wear cut | partial b (per 1k pairs) | partial G (per 1k pairs) | stranded b / G | 06:00-08:30 b / G | travel min/visit b / G | valve on-switches |
+|---|---|---|---|---|---|---|---|
+| 1042 | 32.2 % | 23 (4.37) | 15 (2.85) | 9 / 7 | 7 / 4 | 12.3 / 12.2 | 68 |
+| 2042 | 31.8 % | 13 (2.50) | 12 (2.31) | 13 / 7 | 11 / 5 | 13.8 / 13.7 | 48 |
+| 3042 | 30.8 % | 593 (105.1) | 846 (147.2) | 235 / 412 | 11 / 12 | 15.0 / 16.3 | 60 |
+| 4042 | 32.0 % | 57 (10.35) | 77 (13.96) | 20 / 28 | 7 / 10 | 13.2 / 13.3 | 45 |
+| 5042 | 31.4 % | 143 (25.78) | 174 (31.33) | 36 / 32 | 25 / 18 | 17.2 / 17.0 | 86 |
+
+Mean wear cut 31.6 % (30.8-32.2). Per 1k pairs: baseline 29.6, Guardian 39.5 (limit 32.6)
+-> **fails**; worst seed 1.40x baseline (limit 1.5x) -> passes. Stranded: baseline 62.6,
+Guardian 97.2 -> **fails**, driven by seed 3042 (a stock-starved world: baseline itself has
+593 partials). Valve: 6.4-12.3 on-switches per day.
