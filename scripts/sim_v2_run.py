@@ -46,8 +46,18 @@ def run(
     if world_kind == "v2":
         from bg.sim.v2.world import WorldV2
 
-        w = WorldV2(city, cfg, params, pol, t0, n, seed, story=story, early_start_fix=early_fix,
-                    pack_kwh_2w=pack_2w)
+        w = WorldV2(
+            city,
+            cfg,
+            params,
+            pol,
+            t0,
+            n,
+            seed,
+            story=story,
+            early_start_fix=early_fix,
+            pack_kwh_2w=pack_2w,
+        )
     else:
         w = World(cfg, params, pol, t0, n, seed)
     tick = float(cfg["modes"]["fast_forward"]["tick_s"])
@@ -80,6 +90,25 @@ def run(
     if world_kind == "v2":
         meta["v2"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in w.v2.items()}
         meta["shop_reports"] = len(w.shops.reports)
+        meta["pair_visits"] = int(w.v2["packs_moved"] - w.v2["visits"])
+        meta["partial_per_1k_pairs"] = round(
+            1000 * c.partial_swaps / max(meta["pair_visits"], 1), 2
+        )
+        meta["partial_diag"] = w.partial_diag
+        pv = np.array([v[4] for v in w.visit_log]) if w.visit_log else np.zeros(0)
+        st_v = np.array([v[2] for v in w.visit_log], dtype=int) if w.visit_log else np.zeros(0, int)
+        meta["pair_share_true"] = [
+            round(float((pv[st_v == x] == 2).sum() * 2 / max(pv[st_v == x].sum(), 1)), 3)
+            for x in range(w.stations.n)
+        ]
+        if policy == "scheduler":
+            meta["pair_share_est"] = [round(pol.pair_share(x), 3) for x in range(w.stations.n)]
+            meta["valve_switches_on"] = sum(1 for v in pol.valve_log if v["valve"] == "on")
+            days_on: dict = {}
+            for v in pol.valve_log:
+                if v["valve"] == "on":
+                    days_on[v["ts"][:10]] = days_on.get(v["ts"][:10], 0) + 1
+            meta["valve_on_per_day"] = days_on
         sh = np.array(w.stranded_hours)
         meta["stranded_0600_0830"] = int(((sh >= 6.0) & (sh < 8.5)).sum())
         if policy == "scheduler":
@@ -132,8 +161,20 @@ def main() -> None:
         / "sim_v2"
         / (f"{a.world}_{a.city}_{a.policy}_s{a.seed}_{a.batteries}x{a.days:g}")
     )
-    m = run(a.world, a.city, a.batteries, a.days, a.seed, a.policy, a.start, out,
-          not a.no_story, not a.no_early_fix, a.set, a.pack_2w)
+    m = run(
+        a.world,
+        a.city,
+        a.batteries,
+        a.days,
+        a.seed,
+        a.policy,
+        a.start,
+        out,
+        not a.no_story,
+        not a.no_early_fix,
+        a.set,
+        a.pack_2w,
+    )
     print(json.dumps(m))
 
 

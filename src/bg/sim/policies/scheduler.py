@@ -42,6 +42,7 @@ from bg.scheduler.core import (  # noqa: F401  (re-exported for older imports)
     hours_to_full_table,
     latest_starts,
     plan_station,
+    valve_needed,
 )
 from bg.sim.policies.base import ChargeCommand
 from bg.sim.policies.baseline import BaselinePolicy
@@ -66,7 +67,10 @@ class OvernightScheduler(BaselinePolicy):
         if self.compliance < 1.0:
             self.name = f"advisory{round(self.compliance * 100)}"
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
+        self.cfg_full = float(params("charging.full_soc_pct"))
         self.morning_floor = bool(params("scheduler.morning_floor"))
+        self.valve_on: set[int] = set()  # stations in charge-everything-now (ADR 011)
+        self.valve_log: list[dict] = []  # each switch with its reason ("because" text)
         self.notice_hour = float(params("scheduler.evening_notice_hour"))
         self._notice_day = -1
         self.notices: list[dict] = []  # evening notices queued (voice in Session 9)
@@ -164,14 +168,50 @@ class OvernightScheduler(BaselinePolicy):
                 if c["start"].timestamp() < t0 + 3600.0 and t0 < c["end"].timestamp():
                     clean[nb, k] += clean[s, k]
                     clean[s, k] = 0.0
+        # Seen shut in its posted hours (closed day, surprise closure): its drivers go to the
+        # neighbour, so plan the neighbour for the next two hours (ADR 011).
+        h = world.local_hour(now)
+        shut = ((world.open_h <= h) & (h < world.close_h)) & ~world.open_mask(now)
+        for s in np.nonzero(shut)[0]:
+            nb = int(world.stations.nearest_other[s])
+            clean[nb, :2] += clean[s, :2]
+            clean[s, :2] = 0.0
         if self.morning_floor:
             self._morning_floor(world, now, clean)
         self._evening_notices(world, now)
         self._fc_log.append((el, clean[:, 0].copy()))
         prof = self._noisy(clean)
+        self._valve(world, now, clean)
         self._queue = {
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
+
+    def _valve(self, world: World, now: datetime, prof: np.ndarray) -> None:
+        """Look one charge time ahead: packs full now or finishing within a charge time
+        (H, from a typical return) must cover P90 arrivals over those H hours plus one;
+        otherwise waiting can no longer catch up, so charge everything now."""
+        inv = world.inventory
+        H = self.cfg.hours_to_full(self.cfg.typical_return_soc)
+        k = max(1, int(np.ceil(H)))
+        for s in range(world.stations.n):
+            full = sum(1 for b in inv.ready[s] if world.soc[b] >= self.cfg_full)
+            soon = sum(
+                1 for b in inv.charging[s] if self.cfg.hours_to_full(float(world.soc[b])) <= H
+            )
+            on, why = valve_needed(
+                full + soon, float(prof[s, :k].sum()), self.pair_share(s), self.cfg
+            )
+            why = why.replace("next hour", f"next {k} h (incl. packs on charge)")
+            if on != (s in self.valve_on):
+                (self.valve_on.add if on else self.valve_on.discard)(s)
+                self.valve_log.append(
+                    {
+                        "ts": now.isoformat(),
+                        "station": world.station_ids[s],
+                        "valve": "on" if on else "off",
+                        "because": why,
+                    }
+                )
 
     MORNING = ((6, 1.0), (7, 1.0), (8, 0.5))  # 06:00-08:30, local
 
@@ -214,12 +254,16 @@ class OvernightScheduler(BaselinePolicy):
             z = int(world.nearest_24h[s])
             if z < 0:
                 continue
-            self.notices.append({
-                "driver": world.driver_ids[drv], "day": day, "kind": "evening_notice",
-                "text": f"{world.station_ids[s]} opens at {int(open_h[s])}. Swap tonight at "
-                        f"{world.station_ids[s]}, or 24-hour station {world.station_ids[z]} "
-                        f"will have {int(target[z])} ready at 6:30.",
-            })
+            self.notices.append(
+                {
+                    "driver": world.driver_ids[drv],
+                    "day": day,
+                    "kind": "evening_notice",
+                    "text": f"{world.station_ids[s]} opens at {int(open_h[s])}. Swap tonight at "
+                    f"{world.station_ids[s]}, or 24-hour station {world.station_ids[z]} "
+                    f"will have {int(target[z])} ready at 6:30.",
+                }
+            )
 
     def _track_early(self, world: World, now: datetime) -> None:
         h = world.local_hour(now)
@@ -329,6 +373,10 @@ class OvernightScheduler(BaselinePolicy):
                 got = self._plug(world, now, s, free, ignored) if ignored else []
                 cmds += got
                 free -= len(got)
+            if s in self.valve_on:  # baseline behaviour (charge everything now) until recovered
+                if is_open[s]:
+                    cmds += self._plug(world, now, s, free)
+                continue
             q = self._queue.get(s, [])
             while q and free > 0 and q[0][0] <= t:
                 _, b = q.pop(0)

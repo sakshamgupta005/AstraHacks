@@ -256,6 +256,8 @@ class WorldV2(World):
         self.visit_log: list[tuple] = []  # (elapsed s, drv, station, soc_in, packs, reason, poor)
         self.evening: list[tuple] = []  # (drv, local day, soc at parking, hours parked)
         self.rng_v2 = np.random.default_rng((self.seed, 7205))
+        self.ret_soc = self.soc.copy()  # charge at return (evaluation diagnostics)
+        self.partial_diag: list[dict] = []
         # 2W pack size (A4 sweep): a smaller 2W pack drains faster; modelled as more energy
         # per km against the common pack model (same chemistry, fewer cells)
         kwh = float(self.p("battery.nominal_kwh"))
@@ -557,8 +559,11 @@ class WorldV2(World):
     def _need_soc(self, drv: int, km: float) -> float:
         d = self.drivers
         return (
-            km * float(d.wh_per_km[drv] * self.e_scale[drv]) / float(d.packs[drv])
-            / self.pack_wh * 100.0
+            km
+            * float(d.wh_per_km[drv] * self.e_scale[drv])
+            / float(d.packs[drv])
+            / self.pack_wh
+            * 100.0
         )
 
     def _in_peak(self, h: float) -> bool:
@@ -578,8 +583,12 @@ class WorldV2(World):
         expect = (self.open_h <= h) & (h < self.close_h)
         if self.early_start_fix:  # regular lunch breaks are known (ADR 010)
             sh = self.shops
-            expect &= ~(sh.lunch & (h >= sh.lunch_start_h) & (h < sh.lunch_start_h + sh.lunch_len_h)
-                        & ~self.is24)
+            expect &= ~(
+                sh.lunch
+                & (h >= sh.lunch_start_h)
+                & (h < sh.lunch_start_h + sh.lunch_len_h)
+                & ~self.is24
+            )
         known = np.zeros_like(expect)
         for c in self.known_closures(self.now):
             if c["start"] <= self.now < c["end"]:
@@ -594,9 +603,14 @@ class WorldV2(World):
         if self.early_start_fix:
             left = (d.shift_start_h + d.shift_len_h - h) % 24.0
             ev_need = np.nonzero(
-                on & self.early & (left <= 2.0) & (soc < self.morning_need)
-                & (self.morning_need <= 95.0) & (self.topped_day != self._day)
-                & (self.next_swap_ok <= el) & (self.tow_until == np.inf)
+                on
+                & self.early
+                & (left <= 2.0)
+                & (soc < self.morning_need)
+                & (self.morning_need <= 95.0)
+                & (self.topped_day != self._day)
+                & (self.next_swap_ok <= el)
+                & (self.tow_until == np.inf)
             )[0]
             for drv in ev_need:
                 drv = int(drv)
@@ -741,10 +755,13 @@ class WorldV2(World):
                 outs = [got]
             self.offer_waiting[drv] = -1
             soc_outs = [float(self.soc[b]) for b in outs]
+            if min(soc_outs) < self.full_soc:
+                self._diag_partial(drv, s, outs, k, el)
             for slot, out in enumerate(outs):
                 b_in = int((self.driver_batt if slot == 0 else self.driver_batt2)[drv])
                 self._do_swap(drv, s, out, b_in, ev, slot)
                 self.returned_at[b_in] += float(self.shops.plugin_delay_s[s])
+                self.ret_soc[b_in] = soc_in
             self.next_swap_ok[drv] = el + self.swap_cooldown_s
             self.v2["visits"] += 1
             self.v2["packs_moved"] += k
@@ -773,6 +790,47 @@ class WorldV2(World):
             f"no useful pack at {tried} station(s)",
             station=order[0],
             soc=float(self.soc[self.driver_batt[drv]]),
+        )
+
+    def _diag_partial(self, drv: int, s: int, outs: list[int], k: int, el: float) -> None:
+        """Evaluation only (ground truth): why was this handout partial?
+        d stock-out: fewer than k packs at s could be full even if every one had been put
+          on charge the moment it came back (baseline with the same stock);
+        b pair split: one pack of the pair full, its partner not;
+        a planned too late: the partial pack was charging or queued to start later;
+        c reserve: the plan did not schedule the pack at all (reserve too small)."""
+        inv = self.inventory
+        packs = [*inv.ready[s], *inv.charging[s], *inv.waiting[s]]
+        htf = self._htf
+        could = sum(
+            1
+            for b in packs
+            if self.soc[b] >= self.full_soc
+            or el - self.returned_at[b]
+            >= 3600.0 * htf[int(np.clip(round(self.ret_soc[b] * 10), 0, 1000))]
+        )
+        full = [self.soc[b] >= self.full_soc for b in outs]
+        bad = [b for b, f in zip(outs, full, strict=True) if not f]
+        g = self.guardian
+        queued = {b for _, b in getattr(g, "_queue", {}).get(s, [])}
+        if could < k:
+            cause = "d"
+        elif k == 2 and any(full):
+            cause = "b"
+        elif any(b in inv.charging[s] or b in queued for b in bad):
+            cause = "a"
+        else:
+            cause = "c"
+        ps = g.pair_share(s) if hasattr(g, "pair_share") and hasattr(g, "_packs_seen") else None
+        self.partial_diag.append(
+            {
+                "t": el,
+                "station": s,
+                "hour": int(self.local_hour(self.now)),
+                "k": k,
+                "cause": cause,
+                "pair_share_est": ps,
+            }
         )
 
     def _accepts_offer(self, drv: int, off: dict[str, Any], p_acc: float) -> bool:

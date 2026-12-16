@@ -118,6 +118,19 @@ def p90_need(cum: np.ndarray, pair_share: float, cfg: SchedulerConfig) -> np.nda
     return need
 
 
+def valve_needed(n_full: int, next_hour_p50: float, pair_share: float, cfg) -> tuple[bool, str]:
+    """Never-worse safety valve (ADR 011): if the full pairs (or full singles) on the shelf
+    are below the P90 arrivals of the next 60 minutes plus one, charge everything now."""
+    if pair_share >= 0.5:
+        mu, have, unit = next_hour_p50 * pair_share / 2.0, n_full // 2, "pairs"
+    else:
+        mu, have, unit = next_hour_p50, n_full, "packs"
+    p90 = float(np.ceil(mu + Z90 * np.sqrt(cfg.phi * mu + cfg.phi0))) if mu > 0 else 0.0
+    if have < p90 + 1:
+        return True, f"{have} full {unit} < P90 next hour {p90:.0f} + 1"
+    return False, f"{have} full {unit} >= P90 next hour {p90:.0f} + 1"
+
+
 def plan_station(
     st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
 ) -> StationPlan:
@@ -134,6 +147,10 @@ def plan_station(
     # supply was counted at the slot start and any one-pack gap in hour 0 forced a
     # charge-everything fallback.
     slot_end = slot_t + 3600.0
+    if pair_share > 0.0:
+        # Pairs (ADR 011): a pack finishing late in the hour misses the pairs arriving
+        # earlier in it, so it counts from the next slot (ready by the slot's start + margin).
+        slot_end = slot_t + cfg.margin_h * 3600.0
     eta = np.array([st.now_ts + cfg.hours_to_full(s) * 3600.0 for s in st.charging_socs])
     supply = st.n_ready + np.array([(eta <= t).sum() for t in slot_end])
     if pair_share >= 0.5:

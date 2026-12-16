@@ -137,3 +137,16 @@ def test_pair_need_counts_pairs():
     assert (p90_need(cum, 0.0, cfg) == v1).all()  # no pairs: v1 unchanged
     pairs = p90_need(cum, 1.0, cfg)
     assert (pairs >= v1).all() and (pairs % 2 == 0).all()  # clumped demand, whole pairs
+
+
+def test_valve_triggers_on_tight_station():
+    from bg.common.config import load_params
+    from bg.scheduler.core import valve_needed
+
+    cfg = SchedulerConfig.from_params(load_params())
+    on, why = valve_needed(2, 6.0, 0.9, cfg)  # 1 full pair, ~2.7 pairs expected
+    assert on and "pairs" in why
+    off, _ = valve_needed(30, 6.0, 0.9, cfg)  # 15 full pairs
+    assert not off
+    on2, why2 = valve_needed(1, 3.0, 0.0, cfg)  # 2W station: singles
+    assert on2 and "packs" in why2
