@@ -82,21 +82,54 @@ class WorldV2(World):
         self.nudger = GuardedPolicy(engine, self)
         self.nudger_raw = engine
 
-    def _respond(self, drv: int, coins: int, minutes_true: float) -> bool:
-        """Hidden truth: the driver says yes if the coins (at their swap-redemption value)
-        beat his inconvenience (minutes x value of time x hidden rigidity), with noise."""
+    def _eff_price(self, drv, kind: str):
+        """Hidden truth (ADR 015): price in coins per minute of inconvenience, today. Base =
+        rigidity x value of time; x drift, disappointment; first offers a little cheaper;
+        detours dearer on his busy days. drv=None: everyone, base + drift + disappointment."""
         d = self.drivers
+        idx = slice(None) if drv is None else drv
+        base = d.rigidity[idx] * d.vot[idx] * float(self.p("coins.swap_redeem_coins_per_rupee"))
+        z = self.will_z[idx] + self.disappoint[idx]
+        if drv is not None:
+            if self.offers_seen[drv] < S("willingness.novelty_offers"):
+                z = z + S("willingness.novelty_log")
+            if kind in ("redirect", "lookahead") and self.day_mult[drv] > S(
+                "willingness.busy_ratio"
+            ):
+                z = z + S("willingness.busy_log")
+        return base * np.exp(z)
+
+    def _respond(self, drv: int, coins: int, minutes_true: float, kind: str = "") -> bool:
+        """Hidden truth: the driver says yes if the coins (at their swap-redemption value)
+        beat his inconvenience (minutes x his price today), with noise."""
         v = 1.0 / float(self.p("coins.swap_redeem_coins_per_rupee"))
-        u = coins * v - float(d.rigidity[drv]) * float(d.vot[drv]) * minutes_true
+        u = (coins - float(self._eff_price(drv, kind)) * minutes_true) * v
+        self.offers_seen[drv] += 1
         return bool(self.rng_v2.random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
 
     def true_price(self) -> np.ndarray:
-        """Evaluation only: each driver's price in coins per minute of inconvenience."""
+        """Evaluation only: each driver's base price in coins per minute of inconvenience."""
         d = self.drivers
         return d.rigidity * d.vot * float(self.p("coins.swap_redeem_coins_per_rupee"))
 
+    def _disappoint(self, drv: int, why: str, s: int) -> None:
+        self.disappoint[drv] += S("willingness.disappoint_log")
+        self._log(drv, "nudge_disappointment", why, station=s)
+
+    def _lookahead_ask(self, drv: int, s1: int, off: dict) -> bool:
+        """Look-ahead offer made ahead of the swap: 'swap at s1 when you need to'."""
+        home = int(self.drivers.home[drv])
+        extra = max(self._travel(drv, s1)[1] - self._travel(drv, home)[1], 0.0) + 2.0
+        el = elapsed_s(self)
+        ok = self._ask(drv, s1, off, extra, el)
+        if ok:
+            self.la_target[drv] = s1
+            self.la_until[drv] = el + 3600.0 * (float(off.get("eta_h", 2.0)) + 2.0)
+            self.la_off[drv] = off
+        return ok
+
     def _ask(self, drv: int, s: int, off: dict, minutes_true: float, el: float) -> bool:
-        ok = self._respond(drv, int(off["coins"]), minutes_true)
+        ok = self._respond(drv, int(off["coins"]), minutes_true, off["kind"])
         self.offer_log.append((el, drv, off["kind"], int(off["coins"]), minutes_true, int(ok)))
         self.nudger.result(self, drv, off, ok)
         self._log(
@@ -263,6 +296,16 @@ class WorldV2(World):
         self.km_today = np.zeros(d.n)
         self.km_factor = np.ones(d.n)
         self.day_mult = np.ones(d.n)  # today's trip volume vs normal (hidden)
+        # ADR 015: willingness changes (hidden)
+        self.will_z = np.zeros(d.n)  # slow drift of the log price
+        self.disappoint = np.zeros(d.n)  # log price added by broken promises, fades
+        self.offers_seen = np.zeros(d.n, dtype=np.int32)
+        self.la_target = np.full(d.n, -1)
+        self.la_until = np.zeros(d.n)
+        self.la_off: dict[int, dict] = {}
+        self.promise: dict[int, tuple] = {}  # drv -> (station, kind, stated min, true min)
+        self.price_daily: list[np.ndarray] = []  # evaluation: his price that day
+        self.nudge_stats = {"broken_promises": 0, "long_detours": 0, "best_time_follow": 0}
         self.day_mult_log: list[np.ndarray] = []
         self.speed_factor = np.ones(d.n)
         self.cor_mates = {
@@ -433,6 +476,11 @@ class WorldV2(World):
         r2 = np.random.default_rng((self.seed, 7207, day))
         self.day_mult = np.exp(r2.normal(-0.5 * sd * sd, sd, d.n)) if sd > 0 else np.ones(d.n)
         self.day_mult_log.append(self.day_mult.copy())
+        rho, sdz = S("willingness.drift_rho"), S("willingness.drift_sd")
+        r3 = np.random.default_rng((self.seed, 7208, day))
+        self.will_z = rho * self.will_z + sdz * np.sqrt(1 - rho * rho) * r3.standard_normal(d.n)
+        self.disappoint *= S("willingness.disappoint_keep")
+        self.price_daily.append(self._eff_price(None, "").astype(np.float32))
         backup = rng.random(d.n) < S("trips.backup_corridor_prob")
         which = rng.integers(1, 3, d.n)
         self.cur_cor = np.where(backup, d.corridor[np.arange(d.n), which], d.corridor[:, 0])
@@ -707,8 +755,15 @@ class WorldV2(World):
                 u -= S("choice.peak_stop_penalty_rupees")
             if behind[drv]:
                 u += 20.0
+            bt = self.nudger is not None and bool(self.nudger.best_time(self, drv))
+            if bt:  # best-time message: worth more to a willing driver
+                u += S("willingness.best_time_bonus_rupees") * float(
+                    np.exp(-(self.will_z[drv] + self.disappoint[drv]))
+                )
             p_now = 1.0 / (1.0 + np.exp(-u / self.noise))
             if self.rng_v2.random() < p_now:
+                if bt:
+                    self.nudge_stats["best_time_follow"] += 1
                 why = (
                     "below threshold"
                     if soc[drv] <= d.threshold_soc[drv]
@@ -773,7 +828,20 @@ class WorldV2(World):
                 extra = self._travel(drv, s1)[1] - self._travel(drv, order[0])[1]
                 if self._ask(drv, order[0], off, max(extra, 0.0) + 2.0, el):
                     order = [s1] + [x for x in order if x != s1]
+                    self.promise[drv] = (s1, "redirect", float(off["minutes_est"]), extra + 2.0)
                     self.v2["redirects"] = self.v2.get("redirects", 0) + 1
+        if self.la_target[drv] >= 0:
+            s1 = int(self.la_target[drv])
+            self.la_target[drv] = -1
+            if el <= self.la_until[drv] and why != "tow":
+                off = self.la_off.pop(drv, {})
+                true_min = self._travel(drv, s1)[1] - (
+                    self._travel(drv, order[0])[1] if order else 0
+                )
+                order = [s1] + [x for x in order if x != s1]
+                est = float(off.get("minutes_est", 0.0))
+                self.promise[drv] = (s1, "lookahead", est, max(true_min, 0.0) + 2.0)
+                self.v2["lookahead_kept"] = self.v2.get("lookahead_kept", 0) + 1
         tried = 0
         for s in order[:2]:
             tried += 1
@@ -796,6 +864,18 @@ class WorldV2(World):
                 self._bad(drv, s, "station closed")
                 continue
             outs = self._take(s, k, soc_in)
+            pr = self.promise.get(drv)
+            if pr is not None and pr[0] == s:
+                self.promise.pop(drv)
+                ready = sum(1 for b in self.inventory.ready[s] if self.soc[b] >= self.full_soc)
+                if ready < k:  # promised packs not ready
+                    self.nudge_stats["broken_promises"] += 1
+                    self._disappoint(drv, "packs not ready as promised", s)
+                    if self.nudger is not None:
+                        self.nudger.broken_promise(self, drv, pr[1], s)
+                if pr[3] > 1.5 * pr[2] + 3.0:  # detour longer than stated
+                    self.nudge_stats["long_detours"] += 1
+                    self._disappoint(drv, "detour longer than stated", s)
             if outs is None:
                 self._bad(drv, s, "no full pack")
                 self.attempts.append((el, s, soc_in, 2))

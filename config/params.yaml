@@ -335,7 +335,7 @@ scheduler:
     unit: bool
     source: "assumption (ADR 012): only packs beyond the P90 cover of the next charge window wait"
   t1_live_arrivals:
-    value: false
+    value: true
     unit: bool
     source: "assumption (ADR 014, T1): move a driver's expected arrival earlier when today's drain is well above his normal"
   t1_busy_ratio:
@@ -907,9 +907,9 @@ nudge:
     unit: INR
     source: "assumption (B3 guardrail): opening coin budget; grows only with estimated wear savings"
   redirect_max_km:
-    value: 3.0
+    value: 5.0
     unit: km
-    source: "assumption (B3): redirect only to a station within 3 km of the first choice"
+    source: "assumption (Session 8): redirect / look-ahead only to a station within 5 km (same radius as the B7 stock moves); at 3 km most Delhi stations have no neighbour"
   road_circuity:
     value: 1.3
     unit: road km per straight km
@@ -950,6 +950,22 @@ nudge:
     value: 40.0
     unit: INR per accepted redirect
     source: "assumption (ADR 013): a partial swap or stranding avoided, Guardian's estimate"
+  grouped_prior:
+    value: true
+    unit: bool
+    source: "assumption (ADR 013 amended): drivers start from their group's price estimate"
+  group_sd_within:
+    value: 0.8
+    unit: sd of log price
+    source: "assumption (ADR 013 amended): spread of prices inside a group; tuned on long seeds 60-61 (0.4/0.6/0.8)"
+  forget_per_day:
+    value: 0.95
+    unit: weight kept per day
+    source: "assumption (ADR 013 amended): recency, an answer two weeks old counts ~half; tuned on long seeds 60-61 (0.8/0.9/0.95/1.0)"
+  evening_budget_share:
+    value: 0.0
+    unit: share
+    source: "assumption (Session 8 decision): evening packs off until B5 measures their wear saving"
   value_evening_rupees_per_pack:
     value: 3.0
     unit: INR per pack-night

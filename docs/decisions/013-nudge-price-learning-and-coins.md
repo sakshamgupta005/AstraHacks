@@ -40,3 +40,20 @@ company's cost of a coin redeemed against a swap is the swap's marginal cost sha
 (INR 30 of INR 70). Per-driver spend sheet: testing coins, regular coins, coins redeemed
 (swap / cash), value returned (Guardian's estimates: wear avoided, stranding avoided,
 minutes saved), testing coins per week.
+
+## Amendments (Session 8)
+- **Grouped prior:** drivers share information within groups: vehicle type x shift (early /
+  mid / late start, learned from telemetry) x registered station (the operator's proxy for
+  the home corridor, which it does not know). Each driver's prior is his group's pooled
+  estimate, widened by the within-group spread (`nudge.group_sd_within`); his own answers
+  move him away from it.
+- **Recency:** every stored answer's weight is multiplied by `nudge.forget_per_day` each
+  day, so the belief follows a driver whose willingness drifts (ADR 015).
+- **Today's context:** the acceptance model (B1) also sees today's drain vs normal, the
+  hour and the offer type; each offer logs them.
+- **Promises kept:** a redirect is offered only to a station with k + 1 full packs now; a
+  look-ahead only when the driver's likely station is short at his expected arrival (T1
+  live arrival, P90 demand) and the target's forecast (P50) leaves k + 1 packs then. Broken
+  promises are counted (and, in the simulator, disappoint the driver).
+- **Evening packs off** (budget share 0) until B5 measures their wear saving. Redirect
+  radius 5 km (3 km left most stations without a neighbour). Best-time suggestions wired in.

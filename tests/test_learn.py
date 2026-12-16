@@ -125,3 +125,34 @@ def test_engine_respects_the_wall():
         w.step(30)
     with pytest.raises(HiddenTruthError):
         w.nudger._view.drivers.rigidity  # noqa: B018
+
+
+def test_grouped_prior_and_recency():
+    """Session 8: a driver with no answers starts from his group's estimate; forgetting
+    lowers the weight of old answers."""
+    b = PriceBelief(3, np.log(18.0), 1.0, 1 / 9, 10.0)
+    for _ in range(40):  # drivers 0 and 1 (same group) say no to generous offers
+        for d in (0, 1):
+            b.update(d, 600, 5.0, False)
+    b.set_group_priors(np.array([1, 1, 2]), 0.6)
+    assert b.mean_log(2) == pytest.approx(np.log(18.0), abs=0.05)  # other group unchanged
+    fresh = PriceBelief(3, np.log(18.0), 1.0, 1 / 9, 10.0)
+    fresh.loglik[:2] = b.loglik[:2]
+    fresh.weight[:2] = b.weight[:2]
+    fresh.set_group_priors(np.array([1, 1, 1]), 0.6)
+    assert fresh.mean_log(2) > np.log(18.0) + 1.0  # driver 2 inherits a high group price
+    w0 = b.weight[0]
+    b.forget(0.9)
+    assert b.weight[0] == pytest.approx(0.9 * w0)
+
+
+def test_willingness_drift_pulls_back(p):
+    """ADR 015: the drift is a slow walk around the driver's own average (AR(1))."""
+    from bg.sim.v2.sources import S
+
+    rho, sd = S("willingness.drift_rho"), S("willingness.drift_sd")
+    rng = np.random.default_rng(0)
+    z = np.full(2000, 1.0)
+    for _ in range(60):
+        z = rho * z + sd * np.sqrt(1 - rho * rho) * rng.standard_normal(z.size)
+    assert abs(z.mean()) < 0.1 and abs(z.std() - sd) < 0.05

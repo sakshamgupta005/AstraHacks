@@ -216,11 +216,19 @@ def next_swap(v: Visits, test_from_day: int, st_lat: np.ndarray, st_lon: np.ndar
         "gap spread",
     ]
     reg = lgb.LGBMRegressor(objective="l1", **LGB).fit(TR[ttr], TL[ttr])
-    lo = lgb.LGBMRegressor(objective="quantile", alpha=0.1, **LGB).fit(TR[ttr], TL[ttr])
-    hi = lgb.LGBMRegressor(objective="quantile", alpha=0.9, **LGB).fit(TR[ttr], TL[ttr])
+    # P10-P90 window, calibrated by split conformal (CQR) on the most recent training
+    # days: quantiles fitted on the earlier days are scored on the last 3 training days and
+    # widened by the 80 % quantile of those misses (recent days, because habits drift)
+    fit_ = ttr & (test_from_day - 3 > TM)
+    cal = ttr & ~fit_
+    lo = lgb.LGBMRegressor(objective="quantile", alpha=0.1, **LGB).fit(TR[fit_], TL[fit_])
+    hi = lgb.LGBMRegressor(objective="quantile", alpha=0.9, **LGB).fit(TR[fit_], TL[fit_])
+    miss = np.maximum(lo.predict(TR[cal]) - TL[cal], TL[cal] - hi.predict(TR[cal]))
+    q = float(np.quantile(miss, 0.8)) if cal.any() else 0.0
+    raw = (TL[tte] >= lo.predict(TR[tte])) & (TL[tte] <= hi.predict(TR[tte]))
     pt = reg.predict(TR[tte])
     bt = np.array([b[2] for b in base])[tte]
-    win = (TL[tte] >= lo.predict(TR[tte])) & (TL[tte] <= hi.predict(TR[tte]))
+    win = (TL[tte] >= lo.predict(TR[tte]) - q) & (TL[tte] <= hi.predict(TR[tte]) + q)
     return {
         "top1": hit1 / n,
         "top3": hit3 / n,
@@ -229,6 +237,8 @@ def next_swap(v: Visits, test_from_day: int, st_lat: np.ndarray, st_lon: np.ndar
         "time_mae_min": float(np.mean(np.abs(pt - TL[tte])) * 60),
         "base_time_mae_min": float(np.mean(np.abs(bt - TL[tte])) * 60),
         "window_cover_p10_p90": float(win.mean()),
+        "window_cover_raw": float(raw.mean()),
+        "window_widen_h": q,
         "n": int(n),
         "importance_station": _imp(names, clf),
         "importance_time": _imp(tnames, reg),
@@ -253,10 +263,12 @@ def offer_acceptance(offers: list[dict], test_from_day: int) -> dict:
                 np.log(o["coins"] / mins),
                 np.log(mins),
                 float(o["kind"] == "redirect"),
+                float(o["kind"] == "lookahead"),
                 float(o["segment"]),
                 o["hour"],
                 np.log1p(h[0] + h[1]),
                 rate,
+                float(o.get("drain_ratio", 1.0)),
             ]
         )
         y.append(int(o["accepted"]))
@@ -293,11 +305,13 @@ def offer_acceptance(offers: list[dict], test_from_day: int) -> dict:
     names = [
         "coins per minute asked",
         "minutes asked",
-        "redirect (vs evening)",
+        "redirect now",
+        "look-ahead",
         "two-wheeler",
         "hour",
         "offers he has seen",
         "his yes rate so far",
+        "today's drain vs normal",
     ]
     return {
         "logloss": ll(p),

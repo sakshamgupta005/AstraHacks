@@ -379,3 +379,51 @@ shops:
     unit: share of shops
     assumption: true
     note: "planted shops with fraud propensity (hidden answer key only)"
+
+willingness:  # ADR 015: drivers' nudge willingness changes (hidden truth)
+  drift_rho:
+    value: 0.9
+    unit: day-to-day persistence of the drift
+    assumption: true
+    note: "slow random walk pulled back to his own average (AR(1) on the log price)"
+  drift_sd:
+    value: 0.3
+    unit: long-run sd of the log-price drift
+    assumption: true
+    note: "how far a driver's willingness wanders from his own average"
+  novelty_offers:
+    value: 3
+    unit: offers
+    assumption: true
+    note: "a little more willing for his first few offers"
+  novelty_log:
+    value: -0.3
+    unit: log price change during novelty
+    assumption: true
+    note: "first offers ~25 % cheaper"
+  disappoint_log:
+    value: 0.5
+    unit: log price rise after a broken promise or a longer detour
+    assumption: true
+    note: "price rises ~65 % right after a bad nudge"
+  disappoint_keep:
+    value: 0.7
+    unit: share of the disappointment kept per day
+    assumption: true
+    note: "the disappointment fades over a few days"
+  busy_log:
+    value: 0.4
+    unit: log price rise for detours on a busy day
+    assumption: true
+    note: "detours ~50 % dearer on busy days"
+  busy_ratio:
+    value: 1.2
+    unit: today's trip volume vs normal
+    assumption: true
+    note: "a busy day = 20 %+ more trips than normal"
+  best_time_bonus_rupees:
+    value: 15.0
+    unit: INR of utility from a best-time message (scaled by willingness)
+    assumption: true
+    note: "worth of a 'your station is quiet now' message to a driver"
+

@@ -77,3 +77,16 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 - **T2: FAIL.** Partial swaps 4x the frozen planner (35.4 vs 8.35) and wear cut 4.4 points
   lower; 6.9 pauses per station-day. With the cover at P90 + 1 pair, spares are rarely
   "likely needed" within one charge, so they start late; the threshold does not matter.
+
+## Session 8 decisions
+- **T1 adopted** (`scheduler.t1_live_arrivals = true`). Its service gain showed on fresh
+  seeds only, so Part B's acceptance on 11042-15042 is the independent check.
+- **T2 dropped** (code kept behind `scheduler.t2_start = 0`, off). Reason: the cover already
+  charges every pack likely to be needed, so pausing spare packs only adds partial swaps.
+- Seeds 16042-20042 are now seen.
+
+## Long-run learning world (Session 8) - frozen before the fresh long seeds
+- Tuned on long seeds 60, 61 (Delhi 5k x 90 d from 2027-02-01; 5k, not 2k: at 2k no two
+  stations are within 5 km, so no redirect is possible and, with evening packs off, no
+  offer is ever made). Replay grid: within-group sd 0.8, forget 0.95/day (best of 12).
+- Fresh long seeds: 21042, 22042, 23042. Reported, not pass/fail (the brief sets no bar).
