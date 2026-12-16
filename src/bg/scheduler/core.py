@@ -61,6 +61,8 @@ class SchedulerConfig:
     phi: float
     phi0: float
     hours_from: np.ndarray = field(repr=False)
+    service_first: bool = True  # ADR 012: only spare packs wait
+    service_margin: int = 1  # cover margin, in pairs (singles where 2W dominate)
 
     @classmethod
     def from_params(cls, params: Params) -> SchedulerConfig:
@@ -74,6 +76,8 @@ class SchedulerConfig:
             phi=float(params("forecast.dispersion_phi")),
             phi0=float(params("forecast.dispersion_phi0")),
             hours_from=hours_to_full_table(params, c_rate, target),
+            service_first=bool(params("scheduler.service_first")),
+            service_margin=int(params("scheduler.service_first_margin")),
         )
 
     def hours_to_full(self, soc: float) -> float:
@@ -131,12 +135,99 @@ def valve_needed(n_full: int, next_hour_p50: float, pair_share: float, cfg) -> t
     return False, f"{have} full {unit} >= P90 next hour {p90:.0f} + 1"
 
 
+def cover_packs(prof: np.ndarray, window_h: float, pair_share: float, cfg: SchedulerConfig) -> int:
+    """Packs that must be full or finishing within the charge window: P90 demand over the
+    window (pairs x 2 where pairs dominate, else singles) plus the service-first margin."""
+    k = int(np.floor(window_h))
+    mu = float(np.sum(prof[:k]) + (window_h - k) * (prof[k] if k < len(prof) else 0.0))
+
+    def p90(m: float) -> float:
+        return float(np.ceil(m + Z90 * np.sqrt(cfg.phi * m + cfg.phi0))) if m > 0 else 0.0
+
+    if pair_share >= 0.5:
+        pairs, singles = mu * pair_share / 2.0, mu * (1.0 - pair_share)
+        return int(2 * (p90(pairs) + cfg.service_margin) + p90(singles))
+    return int(p90(mu) + cfg.service_margin)
+
+
+def must_charge_now(
+    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float
+) -> tuple[list[Hashable], int, int]:
+    """ADR 012, only spare packs wait. Ready-soon = full packs + packs that will be full
+    within the charge window W (a typical return to full) if charged now, with the
+    station's chargers (packs queue for a free charger, fullest first). Waiting packs are
+    put on charge now, fullest first, until ready-soon >= cover. Returns (packs, cover,
+    ready-soon)."""
+    W = cfg.hours_to_full(cfg.typical_return_soc) * 3600.0
+    end = st.now_ts + W
+    free_at = sorted(
+        [st.now_ts + cfg.hours_to_full(x) * 3600.0 for x in st.charging_socs]
+        + [st.now_ts] * max(st.n_chargers - len(st.charging_socs), 0)
+    )[: max(st.n_chargers, 1)]
+    ready = st.n_ready + sum(1 for t in free_at if st.now_ts < t <= end)
+    cover = cover_packs(np.asarray(prof, float), W / 3600.0, pair_share, cfg)
+    out: list[Hashable] = []
+    for key, soc in sorted(st.waiting, key=lambda kv: -kv[1]):
+        if ready >= cover:
+            break
+        out.append(key)
+        start = heapq.heappop(free_at) if free_at else st.now_ts
+        start = max(start, st.now_ts)
+        fin = start + cfg.hours_to_full(soc) * 3600.0
+        heapq.heappush(free_at, fin)
+        if fin <= end:
+            ready += 1
+    return out, cover, ready
+
+
 def plan_station(
     st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
 ) -> StationPlan:
     """Start times for the waiting packs of one station. `prof`: expected swaps (P50, in
     packs) in each one-hour slot from now (zero while closed); `pair_share`: share of those
-    packs that go out as e-rickshaw pairs (learned from the swap records)."""
+    packs that go out as e-rickshaw pairs (learned from the swap records).
+
+    Service first (ADR 012): the packs needed to cover P90 demand over the next charge
+    window charge now, exactly as baseline would; only the packs beyond that cover are
+    planned just in time. With no spare packs the station runs like baseline."""
+    if not cfg.service_first or not st.waiting:
+        return _plan_jit(st, prof, cfg, pair_share)
+    now_keys, cover, ready = must_charge_now(st, prof, cfg, pair_share)
+    t_now = st.now_ts - cfg.margin_h * 3600.0
+    first = [(t_now, k) for k in now_keys]
+    if len(now_keys) == len(st.waiting):
+        z = np.zeros(len(prof))
+        return StationPlan(
+            "baseline",
+            first,
+            z,
+            z,
+            True,
+            f"no spare packs (cover {cover}, ready soon {ready}): charge all now",
+        )
+    taken = set(now_keys)
+    soc = dict(st.waiting)
+    st2 = StationState(
+        now_ts=st.now_ts,
+        n_chargers=st.n_chargers,
+        n_ready=st.n_ready,
+        charging_socs=list(st.charging_socs) + [soc[k] for k in now_keys],
+        waiting=[(k, x) for k, x in st.waiting if k not in taken],
+        n_other=st.n_other,
+    )
+    plan = _plan_jit(st2, prof, cfg, pair_share)
+    plan.starts = sorted(first + plan.starts)
+    if now_keys:
+        plan.reason = f"{len(now_keys)} packs to cover {cover} now; " + plan.reason
+    return plan
+
+
+def _plan_jit(
+    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
+) -> StationPlan:
+    """Just-in-time plan (attempt 1). Deadlines come from the P90 cumulative need, so the
+    j-th pack is due when the P90 count reaches j: the early (P10) arrival time of that
+    demand, at the start of its hour."""
     prof = np.asarray(prof, dtype=float)
     cum = np.cumsum(prof)
     need = p90_need(cum, pair_share, cfg)

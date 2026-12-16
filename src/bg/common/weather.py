@@ -15,6 +15,7 @@ T(t) = climatology(t) + anomaly(day)
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -85,7 +86,7 @@ class HourlyWeather:
     def __init__(self, csv_path, tz_offset_hours: float):
         rows = [
             ln.split(",")
-            for ln in open(csv_path, encoding="utf-8").read().splitlines()
+            for ln in Path(csv_path).read_text(encoding="utf-8").splitlines()
             if ln and not ln.startswith("#") and not ln.startswith("time_local")
         ]
         t = np.array([np.datetime64(r[0]) for r in rows]).astype("datetime64[m]")

@@ -103,6 +103,8 @@ def run(
         ]
         if policy == "scheduler":
             meta["pair_share_est"] = [round(pol.pair_share(x), 3) for x in range(w.stations.n)]
+            meta["service_first_baseline_hours"] = len(pol.service_hours)
+            meta["fallback_hours"] = len(pol.fallback_hours)
             meta["valve_switches_on"] = sum(1 for v in pol.valve_log if v["valve"] == "on")
             days_on: dict = {}
             for v in pol.valve_log:

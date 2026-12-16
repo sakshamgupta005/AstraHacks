@@ -78,7 +78,8 @@ def test_scarcity_falls_back_to_charge_everything(params):
     now = 1_800_000_000.0
     st = StationState(now, 2, 0, [], [(f"W{i}", 20.0) for i in range(5)])
     p = plan_station(st, np.full(12, 10.0), cfg)  # 120 swaps vs 5 packs
-    assert p.mode == "fallback" and len(p.starts) == 5 and p.scarce
+    assert p.mode in ("fallback", "baseline") and len(p.starts) == 5 and p.scarce
+    assert all(t <= now for t, _ in p.starts)
 
 
 def test_partial_offer_rules(params):
@@ -150,3 +151,25 @@ def test_valve_triggers_on_tight_station():
     assert not off
     on2, why2 = valve_needed(1, 3.0, 0.0, cfg)  # 2W station: singles
     assert on2 and "packs" in why2
+
+
+def test_starved_station_runs_like_baseline(params):
+    """ADR 012: no spare packs -> Guardian starts exactly the packs baseline would, now."""
+    cfg = _cfg(params)
+    now = 1_800_000_000.0
+    waiting = [(f"W{i}", 15.0 + 5 * i) for i in range(6)]
+    st = StationState(now, 4, 1, [60.0], waiting)  # 1 full, 1 charging, 6 waiting
+    p = plan_station(st, np.full(12, 6.0), cfg, pair_share=0.9)  # ~2.7 pairs/h
+    assert p.mode == "baseline"
+    assert sorted(k for t, k in p.starts if t <= now) == sorted(k for k, _ in waiting)
+
+
+def test_spare_packs_wait(params):
+    """Plenty of stock: the cover charges now, the rest is planned later."""
+    cfg = _cfg(params)
+    now = 1_800_000_000.0
+    waiting = [(f"W{i}", 20.0) for i in range(40)]
+    st = StationState(now, 40, 4, [], waiting)
+    p = plan_station(st, np.full(12, 1.0), cfg, pair_share=0.9)
+    started_now = [k for t, k in p.starts if t <= now]
+    assert 0 < len(started_now) < 40

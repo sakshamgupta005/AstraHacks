@@ -86,6 +86,7 @@ class OvernightScheduler(BaselinePolicy):
         # fallback ("charge everything now") by (station, local day, local hour)
         self.fallback_hours: set[tuple[int, int, int]] = set()
         self.planned_hours: set[tuple[int, int, int]] = set()
+        self.service_hours: set[tuple[int, int, int]] = set()
         self.fallback_now_hours: set[tuple[int, int, int]] = set()  # bound in the first hour
         self._fc_log: list[tuple[float, np.ndarray]] = []  # (elapsed s, P50 next hour)
         self._swap_log: list[tuple[float, int]] = []  # (elapsed s, station)
@@ -107,6 +108,8 @@ class OvernightScheduler(BaselinePolicy):
             self._packs_paired = np.zeros(world.stations.n)
             self._last_swap_key = None
             self._early_seen = np.zeros(world.drivers.n, dtype=np.int32)
+            self._seen_open = np.zeros(world.stations.n, dtype=bool)
+            self._open_day = -1
             self._early_day = np.full(world.drivers.n, -1)
 
     def hours_to_full(self, soc: float) -> float:
@@ -170,12 +173,20 @@ class OvernightScheduler(BaselinePolicy):
                     clean[s, k] = 0.0
         # Seen shut in its posted hours (closed day, surprise closure): its drivers go to the
         # neighbour, so plan the neighbour for the next two hours (ADR 011).
+        # A station not seen open at all today, half an hour into its hours, is closed for
+        # the day: its whole day moves (ADR 012).
         h = world.local_hour(now)
-        shut = ((world.open_h <= h) & (h < world.close_h)) & ~world.open_mask(now)
+        day = self._local_day(world, now)
+        if day != self._open_day:
+            self._open_day, self._seen_open[:] = day, False
+        is_open = world.open_mask(now)
+        self._seen_open |= is_open
+        shut = ((world.open_h <= h) & (h < world.close_h)) & ~is_open
         for s in np.nonzero(shut)[0]:
             nb = int(world.stations.nearest_other[s])
-            clean[nb, :2] += clean[s, :2]
-            clean[s, :2] = 0.0
+            n = clean.shape[1] if (not self._seen_open[s] and h >= world.open_h[s] + 0.5) else 2
+            clean[nb, :n] += clean[s, :n]
+            clean[s, :n] = 0.0
         if self.morning_floor:
             self._morning_floor(world, now, clean)
         self._evening_notices(world, now)
@@ -294,6 +305,8 @@ class OvernightScheduler(BaselinePolicy):
         plan = plan_station(self.station_state(world, now, s), prof, self.cfg, self.pair_share(s))
         key = (s, self._local_day(world, now), int(world.local_hour(now)))
         self.planned_hours.add(key)
+        if plan.mode == "baseline":
+            self.service_hours.add(key)  # no spare packs: ran as baseline (ADR 012)
         if plan.mode == "fallback":
             self.fallback_hours.add(key)
             if plan.first_scarce_slot == 0:

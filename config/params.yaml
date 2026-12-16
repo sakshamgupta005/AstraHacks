@@ -330,6 +330,14 @@ scheduler:
     value: 4
     unit: h
     source: "assumption: charge only for the swaps expected this far ahead (longer than a full 0.5C charge, ~2.5 h)"
+  service_first:
+    value: true
+    unit: bool
+    source: "assumption (ADR 012): only packs beyond the P90 cover of the next charge window wait"
+  service_first_margin:
+    value: 1
+    unit: pairs (singles where 2W dominate)
+    source: "assumption (ADR 012): cover margin above P90 demand over the charge window"
   morning_floor:
     value: true
     unit: bool
