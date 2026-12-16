@@ -1054,3 +1054,21 @@ Backlog: queueing at stations (real waits instead of travel minutes) -> Session 
   tests/test_learn.py.
 - **Next session:** B5 (with partial swaps and stranding), B6, B7 stock-move advisor;
   Part B acceptance on fresh seeds 11042-15042.
+
+## Session 8 (part 1): decisions, willingness realism, long-run learning world
+Frozen at 9bdd482 before the fresh long seeds. Sections 5-6 (B5-B7, projection) next.
+- **Switched:** T1 on; T2 off (flag kept); evening packs off (budget share 0); remaining
+  life dropped from claims (straight line kept, "needs months of history"); look-ahead
+  redirect (T1 arrivals, promise checked) and best-time messages on; redirect radius 5 km.
+- **Realism (ADR 015):** willingness drifts, novelty, disappointment, bad days.
+- **Learning (ADR 013 amended):** grouped prior + recency (tuned on long seeds 60-61:
+  within-group sd 0.8, forget 0.95/day); offers log today's drain, hour and type.
+- **Next-swap window:** split-conformal on the last training days; on the long fresh world
+  (last week held out) it holds 70 / 76 / 76 % of swaps (raw 61 / 67 / 70 %).
+- **Long world** (Delhi 5k x 90 d, Feb-May 2027, Open-Meteo 2026 weather; 5k because the
+  2k world has no stations within 5 km of each other). Fresh long seeds 21042-23042:
+  price error (drivers with answers) week 1 -> 13: individual 0.64 -> 0.53, grouped 0.70 ->
+  0.58, grouped + recency 0.70 -> 0.59; acceptance log loss 0.54 -> 0.52 / 0.536 / 0.531.
+  Offers 716-1,539 per run (0.7-1.5 per driver in 90 days); coins 1.4-2.8 per driver-day;
+  broken promises 6-12 per run; wear cut by month 40-46 %. Figure:
+  docs/figures/long_learning_fresh.png.
