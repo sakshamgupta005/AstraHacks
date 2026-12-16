@@ -1028,3 +1028,10 @@ Mean wear cut 31.6 % (30.8-32.2). Per 1k pairs: baseline 29.6, Guardian 39.5 (li
 -> **fails**; worst seed 1.40x baseline (limit 1.5x) -> passes. Stranded: baseline 62.6,
 Guardian 97.2 -> **fails**, driven by seed 3042 (a stock-starved world: baseline itself has
 593 partials). Valve: 6.4-12.3 on-switches per day.
+
+## Session 7, A1 attempt 2 (ADR 012): FAIL, see docs/acceptance_log.md
+Service-first planner frozen at 434bee0. Fresh seeds 6042-10042: partial swaps per 1k pairs
+14.50 vs baseline 12.29 (limit 13.51), seed 9042 at 2.0x; stranding passes (148 vs 166);
+wear cut 31.0 %. Margins +2/+3 did not help. Setting to be chosen together.
+
+Backlog: queueing at stations (real waits instead of travel minutes) -> Session 8, live engine.

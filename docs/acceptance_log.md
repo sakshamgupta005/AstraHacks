@@ -16,3 +16,27 @@ for acceptance become "seen" afterwards and are never used for tuning.
   arrivals run ahead of the forecast (midday, a neighbour shut) or the station is short of
   stock (seed 3042), held packs are not full in time. The valve reacts after the shortfall
   is visible, by which time a 2-3 h charge cannot catch up.
+
+## Attempt 2: service first, only spare packs wait (ADR 012)
+- **Commit:** 434bee0 (frozen before the fresh runs).
+- **Tuned on:** seeds 43-52. **Report seeds (fresh):** 6042, 7042, 8042, 9042, 10042.
+- **Criteria (mean over 5 seeds):** Guardian partial swaps per 1k pair-swaps <= baseline
+  + 10 %; stranded <= baseline + 5 %; no seed above 1.5x baseline on either.
+- **Numbers (margin +1 pair, default):** partial per 1k pairs baseline 12.29, Guardian 14.50
+  (limit 13.51); stranded baseline 166.0, Guardian 148.4 (limit 174.3); worst seed 9042 at
+  2.00x on partial swaps; wear cut 31.0 % (30.2-31.5).
+- **Result: FAIL** (mean partial swaps, and seed 9042 above 1.5x). Stranding passes.
+- **Margin sweep on the fresh set (step 6, no further iteration):**
+
+  | margin | wear cut mean (range) | partial per 1k pairs G (baseline 12.29) | stranded G (baseline 166.0) | seed 9042 ratio |
+  |---|---|---|---|---|
+  | +1 | 31.0 % (30.2-31.5) | 14.50 | 148.4 | 2.00x |
+  | +2 | 31.3 % (30.9-31.5) | 16.89 | 156.8 | 2.29x |
+  | +3 | 31.0 % (30.7-31.3) | 15.84 | 155.4 | 2.29x |
+
+- **Seen set 1042-5042 (seen, not used for acceptance), margin +1:** partial per 1k pairs
+  baseline 29.6, Guardian 36.2; stranded 62.6 vs 93.0 (seed 3042: 235 vs 378); wear cut
+  31.6 % (30.6-32.3).
+- **Why:** a bigger cover did not help, so the remaining excess is not reserve size. Four of
+  five fresh seeds are at or below baseline +27 %; seed 9042 alone doubles. Excess on the
+  tuning seeds was "planned too late" 52 %, stock-out 31 %, pair split 17 %.
