@@ -132,3 +132,20 @@ def test_sim_story_route_is_sim_only():
 
     assert router.tags == ["sim_only"]
     assert any(r.path == "/v1/sim/bots/{bot_id}/story" for r in router.routes)
+
+
+def test_source_urls_are_verified():
+    root = project_root() / "config"
+    ok = {
+        ln.strip()
+        for ln in (root / "verified_sources.txt").read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.startswith("#")
+    }
+    raw = yaml.safe_load((root / "sources.yaml").read_text(encoding="utf-8"))
+    bad = [
+        f"{g}.{k}: {e['source_url']}"
+        for g, items in raw.items()
+        for k, e in items.items()
+        if e.get("source_url") and e["source_url"] not in ok
+    ]
+    assert not bad, bad

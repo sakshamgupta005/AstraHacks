@@ -1,0 +1,13 @@
+# Source URLs opened and checked (Session 6 brief, section 7). config/sources.yaml may
+# only cite these; anything else is `assumption: true` with no URL (tests/test_sim_v2.py).
+https://shaktifoundation.in/wp-content/uploads/2019/07/Handbook-ERickshaw-deployment-in-Indian-Cities.pdf
+https://www.bsesdelhi.com/documents/55701/1364780682/BSES_EV_consumer_insights.pdf
+https://aeee.in/wp-content/uploads/2023/04/catalysing-the-market-transformation-of-electric-three-wheelers-in-India.pdf
+https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
+https://evautoindia.co.in/is-electric-auto-rickshaw-profitable-india-earnings-maths
+https://theprint.in/opinion/delhi-govts-newest-push-toward-evs-burdens-intermediaries-gig-workers-learn-from-china/1805960/
+https://www.thecore.in/business/two-wheeler-battery-swapping-isnt-working-beyond-gig-workers-heres-why-874162
+https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-station-as-a-partner-operator/
+https://www.autocarpro.in/feature/battery-smart-targets-new-customers-and-cities-81417
+https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
+https://doi.org/10.1061/9780784482582.016
