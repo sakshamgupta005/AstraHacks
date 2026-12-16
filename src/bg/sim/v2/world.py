@@ -48,7 +48,11 @@ class WorldV2(World):
         n_batteries: int | None = None,
         seed: int | None = None,
         story: bool = True,
+        early_start_fix: bool = True,
+        pack_kwh_2w: float | None = None,
     ):
+        self.early_start_fix = early_start_fix
+        self._kwh_2w = pack_kwh_2w
         self.city = load_city(city)
         seed_ = int(seed if seed is not None else sim_cfg["seed"])
         self.cor = self.city.corridors(
@@ -245,12 +249,31 @@ class WorldV2(World):
             "travel_min": 0.0,
             "forced_safety": 0,
             "wasted_trips": 0,
+            "evening_topups": 0,
             "blocked_no_open": 0,
         }
         self.day_km: list[np.ndarray] = []
         self.visit_log: list[tuple] = []  # (elapsed s, drv, station, soc_in, packs, reason, poor)
         self.evening: list[tuple] = []  # (drv, local day, soc at parking, hours parked)
         self.rng_v2 = np.random.default_rng((self.seed, 7205))
+        # 2W pack size (A4 sweep): a smaller 2W pack drains faster; modelled as more energy
+        # per km against the common pack model (same chemistry, fewer cells)
+        kwh = float(self.p("battery.nominal_kwh"))
+        k2 = S("swaps.pack_kwh_2w") if self._kwh_2w is None else float(self._kwh_2w)
+        self.e_scale = np.where(d.seg3 != ERICK, kwh / k2, 1.0)
+        # Realism (ADR 010): drivers know their station's hours. An early starter whose
+        # station opens after his shift starts tops up in the evening for the commute and the
+        # first trips until it opens (or relies on a 24-hour station if that needs > 95 %).
+        home = d.home
+        lead_h = (self.open_h[home] - d.shift_start_h) % 24.0
+        self.early = ~self.is24[home] & (lead_h > 0) & (lead_h < 6)
+        morning_km = d.commute_km + lead_h * d.avg_speed_kmh
+        self.morning_need = (
+            morning_km * d.wh_per_km * self.e_scale / d.packs / self.pack_wh * 100.0
+            + d.threshold_soc
+        )
+        self.topped_day = np.full(d.n, -1)
+        self.stranded_hours: list[float] = []
         self.wom = S("trust.word_of_mouth_share")
         self.k_safety = S("choice.safety_rupees_per_pct")
         self.noise = S("choice.noise_scale_rupees")
@@ -467,7 +490,7 @@ class WorldV2(World):
         noise = 1.0 + self.speed_noise * self.rng.standard_normal(d.n)
         speed = np.maximum(d.avg_speed_kmh * noise * self.km_factor * self.speed_factor, 0.0)
         km = np.where(work & (soc > 0), speed * dt_s / 3600.0, 0.0)
-        e_pack = km * d.wh_per_km / d.packs
+        e_pack = km * d.wh_per_km * self.e_scale / d.packs
         volts = phys.ocv(soc, self.spec)
         cur = e_pack / (dt_s / 3600.0) / volts
         self.soc[b1] = phys.discharge(soc, e_pack, self.spec)
@@ -533,7 +556,10 @@ class WorldV2(World):
 
     def _need_soc(self, drv: int, km: float) -> float:
         d = self.drivers
-        return km * float(d.wh_per_km[drv]) / float(d.packs[drv]) / self.pack_wh * 100.0
+        return (
+            km * float(d.wh_per_km[drv] * self.e_scale[drv]) / float(d.packs[drv])
+            / self.pack_wh * 100.0
+        )
 
     def _in_peak(self, h: float) -> bool:
         return (S("swaps.peak_morning_start_h") <= h < S("swaps.peak_morning_end_h")) or (
@@ -550,6 +576,10 @@ class WorldV2(World):
         # what drivers expect: the usual hours (lunch breaks, closed days and surprise
         # closures are found on arrival); announced closures for drivers who know
         expect = (self.open_h <= h) & (h < self.close_h)
+        if self.early_start_fix:  # regular lunch breaks are known (ADR 010)
+            sh = self.shops
+            expect &= ~(sh.lunch & (h >= sh.lunch_start_h) & (h < sh.lunch_start_h + sh.lunch_len_h)
+                        & ~self.is24)
         known = np.zeros_like(expect)
         for c in self.known_closures(self.now):
             if c["start"] <= self.now < c["end"]:
@@ -561,6 +591,20 @@ class WorldV2(World):
             c = self._candidates(drv, is_open)
             if c:
                 self._visit(drv, [c[0]], ev, "tow", el)
+        if self.early_start_fix:
+            left = (d.shift_start_h + d.shift_len_h - h) % 24.0
+            ev_need = np.nonzero(
+                on & self.early & (left <= 2.0) & (soc < self.morning_need)
+                & (self.morning_need <= 95.0) & (self.topped_day != self._day)
+                & (self.next_swap_ok <= el) & (self.tow_until == np.inf)
+            )[0]
+            for drv in ev_need:
+                drv = int(drv)
+                self.topped_day[drv] = self._day
+                c = self._candidates(drv, (self.open_h <= h) & (h < self.close_h))
+                if c:
+                    self.v2["evening_topups"] += 1
+                    self._visit(drv, c, ev, "evening top-up for an early start", el)
         dom = (self.now + self.tz).day
         behind = d.min_chaser & (self.visits_month < S("subscription.swaps_per_month") * dom / 30.0)
         thr = d.threshold_soc + np.where(behind, 15.0, 0.0)
@@ -720,6 +764,7 @@ class WorldV2(World):
             return
         self.counters.stranded += 1
         self.v2["stranded_station"] += 1
+        self.stranded_hours.append(self.local_hour(self.now))
         self.offer_waiting[drv] = -1
         self.next_swap_ok[drv] = el + self.swap_cooldown_s
         self._log(

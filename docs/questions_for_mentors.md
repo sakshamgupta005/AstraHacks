@@ -17,3 +17,9 @@ is named in brackets.
    ratio. Our baseline strands drivers because stock is tight. [`sim.world.drivers_per_battery`]
 6. **Opening hours.** What are typical opening hours, and do they differ by area or
    season? We assume 08:00–22:00. [`stations.open_hour_local`, `stations.close_hour_local`]
+
+## 2W pack size (Session 7)
+Simulation v2 uses 2.56 kWh for two-wheeler packs (same as 3W; assumption). Sweep, Delhi
+5k x 7 d, seed 42, baseline: 1.5 kWh -> 2.2-2.5 visits/rider-day at ~20-21 % charge;
+2.0 kWh -> 1.7-1.9 at ~24-25 %; 2.56 kWh -> 1.3-1.5 at ~27-28 %. What is the Battery Smart
+2W pack size? (The "3-5 swaps a day" source is from another network, Baaz.)

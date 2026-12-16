@@ -125,3 +125,15 @@ def test_world_without_explicit_seed_uses_config_seed():
     cfg, params = load_sim_config(), load_params()
     w = World(cfg, params, BaselinePolicy(params), sim_start(cfg, "realtime"), n_batteries=500)
     assert w.seed == cfg["seed"]
+
+
+def test_pair_need_counts_pairs():
+    from bg.common.config import load_params
+    from bg.scheduler.core import Z90, p90_need
+
+    cfg = SchedulerConfig.from_params(load_params())
+    cum = np.cumsum(np.full(6, 4.0))
+    v1 = np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
+    assert (p90_need(cum, 0.0, cfg) == v1).all()  # no pairs: v1 unchanged
+    pairs = p90_need(cum, 1.0, cfg)
+    assert (pairs >= v1).all() and (pairs % 2 == 0).all()  # clumped demand, whole pairs

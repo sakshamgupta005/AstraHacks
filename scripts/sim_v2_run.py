@@ -33,14 +33,21 @@ def run(
     start: str,
     out: Path | None,
     story: bool = True,
+    early_fix: bool = True,
+    sets: list[str] | None = None,
+    pack_2w: float | None = None,
 ) -> dict:
     cfg, params = load_sim_config(), load_params()
+    for kv in sets or []:
+        k, v = kv.split("=", 1)
+        params.override(k, v)
     pol = BaselinePolicy(params) if policy == "baseline" else OvernightScheduler(params)
     t0 = datetime.fromisoformat(start).replace(tzinfo=UTC)
     if world_kind == "v2":
         from bg.sim.v2.world import WorldV2
 
-        w = WorldV2(city, cfg, params, pol, t0, n, seed, story=story)
+        w = WorldV2(city, cfg, params, pol, t0, n, seed, story=story, early_start_fix=early_fix,
+                    pack_kwh_2w=pack_2w)
     else:
         w = World(cfg, params, pol, t0, n, seed)
     tick = float(cfg["modes"]["fast_forward"]["tick_s"])
@@ -73,6 +80,10 @@ def run(
     if world_kind == "v2":
         meta["v2"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in w.v2.items()}
         meta["shop_reports"] = len(w.shops.reports)
+        sh = np.array(w.stranded_hours)
+        meta["stranded_0600_0830"] = int(((sh >= 6.0) & (sh < 8.5)).sum())
+        if policy == "scheduler":
+            meta["evening_notices"] = len(pol.notices)
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         (out / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -109,6 +120,9 @@ def main() -> None:
     ap.add_argument("--start", default="2027-02-01")
     ap.add_argument("--out", default=None)
     ap.add_argument("--no-story", action="store_true")
+    ap.add_argument("--no-early-fix", action="store_true", help="v2: drivers ignore opening hours")
+    ap.add_argument("--set", action="append", default=[], help="param=value")
+    ap.add_argument("--pack-2w", type=float, default=None, help="v2: 2W pack kWh")
     a = ap.parse_args()
     out = (
         Path(a.out)
@@ -118,7 +132,8 @@ def main() -> None:
         / "sim_v2"
         / (f"{a.world}_{a.city}_{a.policy}_s{a.seed}_{a.batteries}x{a.days:g}")
     )
-    m = run(a.world, a.city, a.batteries, a.days, a.seed, a.policy, a.start, out, not a.no_story)
+    m = run(a.world, a.city, a.batteries, a.days, a.seed, a.policy, a.start, out,
+          not a.no_story, not a.no_early_fix, a.set, a.pack_2w)
     print(json.dumps(m))
 
 

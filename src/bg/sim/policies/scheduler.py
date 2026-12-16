@@ -66,6 +66,10 @@ class OvernightScheduler(BaselinePolicy):
         if self.compliance < 1.0:
             self.name = f"advisory{round(self.compliance * 100)}"
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
+        self.morning_floor = bool(params("scheduler.morning_floor"))
+        self.notice_hour = float(params("scheduler.evening_notice_hour"))
+        self._notice_day = -1
+        self.notices: list[dict] = []  # evening notices queued (voice in Session 9)
         self.staging = bool(params("staging.enabled"))
         self.stage_level = float(params("staging.level_pct"))
         self.fc: FleetForecaster | None = None
@@ -95,6 +99,11 @@ class OvernightScheduler(BaselinePolicy):
                 world.nearest_24h,
             )
             self._rng = np.random.default_rng((world.seed, 9003))
+            self._packs_seen = np.zeros(world.stations.n)
+            self._packs_paired = np.zeros(world.stations.n)
+            self._last_swap_key = None
+            self._early_seen = np.zeros(world.drivers.n, dtype=np.int32)
+            self._early_day = np.full(world.drivers.n, -1)
 
     def hours_to_full(self, soc: float) -> float:
         return self.cfg.hours_to_full(soc)
@@ -111,6 +120,13 @@ class OvernightScheduler(BaselinePolicy):
 
     def on_swap(self, world, station, now, driver=None, soc_in=None, b_in=None) -> None:
         self._setup(world)
+        # Pairs, learned from the swap records: two packs to one driver at one station in
+        # the same instant are an e-rickshaw pair (Simulation v2).
+        key = (driver, station, now)
+        self._packs_seen[station] += 1
+        if driver is not None and key == self._last_swap_key:
+            self._packs_paired[station] += 2
+        self._last_swap_key = key
         if driver is not None:
             self._swap_log.append(((now - world.start_ts).total_seconds(), station))
             day = self._local_day(world, now)
@@ -131,6 +147,7 @@ class OvernightScheduler(BaselinePolicy):
         self.fc.roll(self._local_day(world, now))
         vsoc = world.soc[world.driver_batt]
         self.fc.observe(el, vsoc)
+        self._track_early(world, now)
         self._active = bool(self.fc.days)
         if not self._active:
             return
@@ -147,11 +164,71 @@ class OvernightScheduler(BaselinePolicy):
                 if c["start"].timestamp() < t0 + 3600.0 and t0 < c["end"].timestamp():
                     clean[nb, k] += clean[s, k]
                     clean[s, k] = 0.0
+        if self.morning_floor:
+            self._morning_floor(world, now, clean)
+        self._evening_notices(world, now)
         self._fc_log.append((el, clean[:, 0].copy()))
         prof = self._noisy(clean)
         self._queue = {
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
+
+    MORNING = ((6, 1.0), (7, 1.0), (8, 0.5))  # 06:00-08:30, local
+
+    def _window_counts(self) -> np.ndarray:
+        """Packs handed out in 06:00-08:30 on each recent day, (n_s, days)."""
+        days = np.stack(self.fc.days, axis=1)  # (n_s, days, 24)
+        return sum(w * days[:, :, h] for h, w in self.MORNING)
+
+    def _morning_floor(self, world: World, now: datetime, prof: np.ndarray) -> None:
+        """24-hour stations: hold the busiest recent 06:00-08:30 window ready (ADR 010).
+        The habit forecast averages days; the morning rush is short and, before stations
+        open at 8, everyone who starts early lands on the few 24-hour stations."""
+        if not self.fc.days:
+            return
+        h0 = int(world.local_hour(now))
+        hours = (h0 + np.arange(prof.shape[1])) % 24
+        slots = [k for k in range(prof.shape[1]) if hours[k] in (6, 7, 8)]
+        if not slots or slots[0] == 0 and h0 >= 6:
+            return  # the window has started: nothing left to prepare
+        target = self._window_counts().max(axis=1)
+        for s in np.nonzero(world.is24)[0]:
+            have = sum(prof[s, k] * dict(self.MORNING)[int(hours[k])] for k in slots)
+            if target[s] > have:
+                prof[s, slots[0]] += target[s] - have
+
+    def _evening_notices(self, world: World, now: datetime) -> None:
+        """At 20:00, queue a notice to early-shift drivers whose registered station opens
+        after their first trips (early shift learned from vehicle telemetry: moving before
+        the station opens on recent days)."""
+        day, h = self._local_day(world, now), world.local_hour(now)
+        if day == self._notice_day or h < self.notice_hour or not self.fc.days:
+            return
+        self._notice_day = day
+        home = world.drivers.home
+        early = self._early_seen >= 2
+        open_h = world.open_h
+        target = self._window_counts().max(axis=1)
+        for drv in np.nonzero(early & ~world.is24[home])[0].tolist():
+            s = int(home[drv])
+            z = int(world.nearest_24h[s])
+            if z < 0:
+                continue
+            self.notices.append({
+                "driver": world.driver_ids[drv], "day": day, "kind": "evening_notice",
+                "text": f"{world.station_ids[s]} opens at {int(open_h[s])}. Swap tonight at "
+                        f"{world.station_ids[s]}, or 24-hour station {world.station_ids[z]} "
+                        f"will have {int(target[z])} ready at 6:30.",
+            })
+
+    def _track_early(self, world: World, now: datetime) -> None:
+        h = world.local_hour(now)
+        if 4.0 <= h < 8.0 and self.fc.active is not None:
+            day = self._local_day(world, now)
+            open_late = world.open_h[world.drivers.home] > h
+            new = self.fc.active & open_late & (self._early_day != day)
+            self._early_seen[new] += 1
+            self._early_day[new] = day
 
     def station_state(self, world: World, now: datetime, s: int) -> StationState:
         inv = world.inventory
@@ -165,8 +242,12 @@ class OvernightScheduler(BaselinePolicy):
             n_other=len(inv.waiting[s]) - len(comply),
         )
 
+    def pair_share(self, s: int) -> float:
+        n = self._packs_seen[s]
+        return float(min(self._packs_paired[s] / n, 1.0)) if n >= 10 else 0.0
+
     def _deadline_plan(self, world: World, now: datetime, s: int, prof: np.ndarray):
-        plan = plan_station(self.station_state(world, now, s), prof, self.cfg)
+        plan = plan_station(self.station_state(world, now, s), prof, self.cfg, self.pair_share(s))
         key = (s, self._local_day(world, now), int(world.local_hour(now)))
         self.planned_hours.add(key)
         if plan.mode == "fallback":

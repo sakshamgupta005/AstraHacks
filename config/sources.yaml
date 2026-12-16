@@ -108,18 +108,18 @@ swaps:
   preferred_window_share:
     value: 0.86
     unit: share of drivers
-    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
-    note: "86 % of Delhi drivers prefer charging 11:00-17:00"
+    assumption: true
+    note: "share of drivers with a mild 11:00-17:00 swap preference; the Delhi survey (86 %) measured when drivers prefer to charge their own batteries, not swap timing"
   preferred_window_start_h:
     value: 11
     unit: h (local time)
-    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
-    note: "start of the preferred window"
+    assumption: true
+    note: "start of the assumed preferred swap window"
   preferred_window_end_h:
     value: 17
     unit: h (local time)
-    source_url: https://www.sciencedirect.com/science/article/abs/pii/S2213624X25001221
-    note: "end of the preferred window"
+    assumption: true
+    note: "end of the assumed preferred swap window"
   rider_swaps_per_day_low:
     value: 3
     unit: swaps/day
@@ -145,6 +145,11 @@ swaps:
     unit: packs
     assumption: true
     note: "e-rickshaw swaps a pair of packs"
+  pack_kwh_2w:
+    value: 2.56
+    unit: kWh
+    assumption: true
+    note: "two-wheeler pack size; same as the 3W pack until confirmed (Session 7 sweep: 1.5 / 2.0 / 2.56)"
   packs_per_swap_2w:
     value: 1
     unit: packs

@@ -989,3 +989,20 @@ Main gaps against sources: visits in 11-17 are 56 % (86 % *prefer* it); 2W rider
 | v2 (Delhi, bots) | 316.7 | 203.2 | 35.8 % | 66 / 66 | 59 / 229 | 3 / 5 |
 
 Runs: `data/sim_v2/{v1_baseline,v1_scheduler,v2_delhi_baseline_s42,v2_delhi_scheduler_s42}`.
+
+## Session 7, Part A: fixes (Delhi v2, 5k x 7 d, Feb 2027)
+
+| step (seed 42 unless noted) | baseline wear / partial / stranded (06:00-08:30) | Guardian wear / partial / stranded (06:00-08:30) | cut |
+|---|---|---|---|
+| Session 6 | 316.7 / 59 / 66 (21) | 203.2 / 229 / 66 (n/a) | 35.8 % |
+| A1 pair-aware planner | 316.7 / 59 / 66 (21) | 208.7 / 115 / 66 (19) | 34.1 % |
+| A2.1 drivers know hours, lunch, evening top-up | 321.4 / 68 / 22 (5) | 215.8 / 38 / 23 (7) | 32.9 % |
+| A2.2 + 24-hour morning floor + evening notice | 321.4 / 68 / 22 (5) | 215.7 / 33 / 22 (7) | 32.9 % |
+| report, seed 1042, all fixes | 321.9 / 23 / 9 (7) | 212.7 / 85 / 9 (8) | 33.9 % |
+
+Acceptance (Guardian partial <= baseline + 10 %, stranded <= baseline): seed 42 passes
+(33 <= 75, 22 <= 22); **seed 1042 fails on partial swaps (85 vs 23)**, stranded passes.
+Morning stranding: Guardian 7-8 vs baseline 5-7; the floor did not move it.
+A3: all source URLs match the Session 6 list (config/verified_sources.txt + test); the
+11-17 window values are now assumptions (A5). A4 sweep in docs/questions_for_mentors.md.
+A6: .venv rebuilt from `uv sync --all-groups`; suite passes.

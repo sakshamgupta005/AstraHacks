@@ -73,3 +73,13 @@ Guardian sees the world through `guard.WorldView` (swap records, telemetry, offe
 reports, registered station). Hidden: personalities, trust, shop traits, fraud key, story,
 ageing truth. `tests/test_hidden_truth.py`: static imports and attribute reads, a
 subprocess import check, and the runtime guard.
+
+## Swap timing vs the 11:00-17:00 survey (Session 7)
+The Delhi survey's 86 % measured when drivers *prefer to charge their own batteries*, not
+when they swap. The model keeps only a mild, assumed preference (INR 25 bonus for 86 % of
+drivers) and does not force swaps into the window. Simulated: 56 % of visits fall in
+11:00-17:00 (seed 42); there is no swap-timing source to compare against.
+
+## Opening hours and lunch breaks (Session 7, ADR 010)
+Drivers plan with posted hours and regular lunch breaks; early starters top up in the
+evening. Only surprise closures and closed days are found on arrival.

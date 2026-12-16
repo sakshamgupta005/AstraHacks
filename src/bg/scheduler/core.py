@@ -101,12 +101,32 @@ class StationPlan:
     first_scarce_slot: int = -1  # first hour (0 = now) that is stock- or charger-bound
 
 
-def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> StationPlan:
-    """Start times for the waiting packs of one station. `prof`: expected swaps (P50) in
-    each one-hour slot from now (zero while closed)."""
+def p90_need(cum: np.ndarray, pair_share: float, cfg: SchedulerConfig) -> np.ndarray:
+    """Packs needed full by each slot: P90 of cumulative demand plus the spare buffer.
+
+    Pair-aware (Simulation v2): e-rickshaws take two packs at once, so the share of packs
+    that leave as pairs is counted in pairs (P90 of pair arrivals, x2) and the rest in
+    singles. A pair visit needs both packs full, so the spare buffer is held in pairs too.
+    With pair_share = 0 this is the single-pack formula of v1."""
+    if pair_share <= 0.0:
+        return np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
+    pairs = cum * pair_share / 2.0
+    singles = cum * (1.0 - pair_share)
+    need = 2.0 * np.ceil(pairs + Z90 * np.sqrt(cfg.phi * pairs + cfg.phi0)) + 2 * cfg.spare
+    if pair_share < 1.0:
+        need += np.ceil(singles + Z90 * np.sqrt(cfg.phi * singles + cfg.phi0))
+    return need
+
+
+def plan_station(
+    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
+) -> StationPlan:
+    """Start times for the waiting packs of one station. `prof`: expected swaps (P50, in
+    packs) in each one-hour slot from now (zero while closed); `pair_share`: share of those
+    packs that go out as e-rickshaw pairs (learned from the swap records)."""
     prof = np.asarray(prof, dtype=float)
     cum = np.cumsum(prof)
-    need = np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
+    need = p90_need(cum, pair_share, cfg)
     t0 = st.now_ts - cfg.margin_h * 3600.0
     slot_t = t0 + 3600.0 * np.arange(need.size)
     # Supply by the END of each slot: a pack on a charger counts from its real ready time,
@@ -116,6 +136,8 @@ def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> St
     slot_end = slot_t + 3600.0
     eta = np.array([st.now_ts + cfg.hours_to_full(s) * 3600.0 for s in st.charging_socs])
     supply = st.n_ready + np.array([(eta <= t).sum() for t in slot_end])
+    if pair_share >= 0.5:
+        supply = supply - supply % 2  # mostly pairs: a pair is ready only when both are full
     from_waiting = np.maximum.accumulate(np.maximum(need - supply, 0)).astype(int)
     waiting = sorted(st.waiting, key=lambda kv: -kv[1])
     stock = st.n_ready + len(st.charging_socs) + len(st.waiting) + st.n_other
@@ -146,6 +168,8 @@ def plan_station(st: StationState, prof: np.ndarray, cfg: SchedulerConfig) -> St
     if n == 0:
         return StationPlan("idle", [], need, supply, scarce, "forecast need covered", first)
     deadlines = [float(slot_t[np.searchsorted(from_waiting, j)]) for j in range(1, n + 1)]
+    if pair_share >= 0.5:  # pair-mates share the earlier deadline (both full at once)
+        deadlines = [deadlines[j - j % 2] for j in range(n)]
     packs = waiting[:n]
     durs = [cfg.hours_to_full(s) * 3600.0 for _, s in packs]
     starts = latest_starts(durs, deadlines, st.n_chargers)

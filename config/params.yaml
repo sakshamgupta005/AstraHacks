@@ -330,6 +330,14 @@ scheduler:
     value: 4
     unit: h
     source: "assumption: charge only for the swaps expected this far ahead (longer than a full 0.5C charge, ~2.5 h)"
+  morning_floor:
+    value: true
+    unit: bool
+    source: "assumption (ADR 010): 24-hour stations hold the busiest 06:00-08:30 window of recent days ready (early shifts and demand displaced from stations that open at 8)"
+  evening_notice_hour:
+    value: 20
+    unit: h (local)
+    source: "assumption: when the evening notice to early-shift drivers is queued"
   lookahead_h:
     value: 12
     unit: h
