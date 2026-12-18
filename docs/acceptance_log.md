@@ -132,3 +132,4 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 | demand surge | 15 | 67.6 | 1.53 |
 | rain | 13 | 30.8 | 2.85 |
 | power cut | 19 | 2.2 | 1.37 |
+- **Frozen at eee6cd9** (operating point level 1). B5-B7 on 11042-15042 and the two-year projection not run yet: fraud planting and stock moves are written (src/bg/learn/fraud.py, stock_moves.py) but not wired into the world.
