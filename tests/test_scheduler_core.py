@@ -211,3 +211,21 @@ def test_live_drain_moves_arrival_earlier():
     habit, live, ratio = fc.arrivals(np.array([60.0, 60.0]))
     assert ratio[1] > 1.25 > ratio[0] * 0.9
     assert live[1] < habit[1]
+
+
+def test_reserve_dial_and_booked_demand(params):
+    """Session 8 (ADR 016): a lower cover quantile holds fewer packs; booked arrivals add
+    to the cover one for one, without the forecast spread."""
+    from dataclasses import replace
+    from statistics import NormalDist
+
+    from bg.scheduler.core import cover_packs
+
+    cfg = _cfg(params)
+    prof = np.full(6, 3.0)
+    hi = cover_packs(prof, 3.0, 0.0, cfg)
+    lo = cover_packs(prof, 3.0, 0.0, replace(cfg, z=NormalDist().inv_cdf(0.1), service_margin=0))
+    assert lo < hi
+    firm = np.zeros(6)
+    firm[1] = 2.0
+    assert cover_packs(prof, 3.0, 0.0, cfg, firm) == hi + 2

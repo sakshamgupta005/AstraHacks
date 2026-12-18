@@ -26,6 +26,7 @@ from bg.sim.v2.city import load_city
 from bg.sim.v2.drivers import ERICK, DriversV2, build_drivers_v2
 from bg.sim.v2.events import Event, affected
 from bg.sim.v2.guard import GuardedPolicy
+from bg.sim.v2.ripples import Ripples
 from bg.sim.v2.shops import Shops, build_shops
 from bg.sim.v2.sources import S
 from bg.sim.v2.story import Story
@@ -111,6 +112,102 @@ class WorldV2(World):
         """Evaluation only: each driver's base price in coins per minute of inconvenience."""
         d = self.drivers
         return d.rigidity * d.vot * float(self.p("coins.swap_redeem_coins_per_rupee"))
+
+    def _el(self) -> float:
+        return elapsed_s(self)
+
+    def _shop_plug(self, b: int) -> bool:
+        """The shop plugs a pack in on its own (hoarding, or ignoring the wait advice)."""
+        if int(self.station[b]) in self._powered_off():
+            return False
+        return World.start_charging(
+            self,
+            b,
+            float(self.p("charging.default_c_rate")),
+            float(self.p("charging.baseline_target_soc_pct")),
+        )
+
+    def _detour_min(self, drv: int, s1: int) -> float:
+        home = int(self.drivers.home[drv])
+        return max(self._travel(drv, s1)[1] - self._travel(drv, home)[1], 0.0)
+
+    def _book_ask(self, drv: int, s1: int, t_epoch: float, off: dict) -> bool:
+        """Booked swap: 'next swap at s1 around t, pair reserved, +N coins'. Hidden truth:
+        whether he turns up (his own reliability)."""
+        mins = self._detour_min(drv, s1) + S("booking.hassle_min")
+        ok = self._ask(drv, s1, off, mins, elapsed_s(self))
+        if ok:
+            self._book(drv, s1, t_epoch - self.start_ts.timestamp())
+        return ok
+
+    def _book(self, drv: int, s1: int, t_el: float) -> None:
+        k = int(self.drivers.packs[drv])
+        if drv in self.booking:
+            self._release(drv, False)
+        self.booking[drv] = {
+            "s": s1,
+            "t": t_el,
+            "k": k,
+            "show": bool(self.rng_v2.random() < self.reliab[drv]),
+        }
+        self.reserved[s1] += k
+
+    def _release(self, drv: int, kept: bool, where: int = -1) -> None:
+        bk = self.booking.pop(drv, None)
+        if bk is None:
+            return
+        self.reserved[bk["s"]] = max(int(self.reserved[bk["s"]]) - bk["k"], 0)
+        if kept:
+            self.book_stats["kept"] += 1
+        elif where >= 0:
+            self.book_stats["elsewhere"] += 1
+        else:
+            self.book_stats["no_show"] += 1
+        if self.nudger is not None:
+            self.nudger.booking_outcome(self, drv, kept, bk["s"])
+
+    def _slot_ask(self, drv: int, s1: int, hod: float, off: dict) -> bool:
+        """Standing slot: 'your usual pair at s1, every day ~hod, reserved'."""
+        mins = self._detour_min(drv, s1) + S("booking.hassle_min")
+        ok = self._ask(drv, s1, off, mins, elapsed_s(self))
+        if ok:
+            self.slot[drv] = {
+                "s": s1,
+                "hod": hod,
+                "day0": self._day,
+                "coins": int(off["coins"]),
+                "min": mins,
+            }
+        return ok
+
+    def _slot_day(self) -> None:
+        """Each morning a slot driver confirms today's slot (or skips it): coins fall week by
+        week (full, half, then none); the reserved pair and no queue keep their worth."""
+        if not self.slot or self.nudger is None:
+            return
+        v = 1.0 / float(self.p("coins.swap_redeem_coins_per_rupee"))
+        loc = self.now + self.tz
+        mid = loc.replace(hour=0, minute=0, second=0, microsecond=0) - self.tz
+        mid_el = (mid - self.start_ts).total_seconds()
+        for drv, sl in self.slot.items():
+            wk = (self._day - sl["day0"]) // 7
+            coins = sl["coins"] if wk == 0 else sl["coins"] // 2 if wk == 1 else 0
+            u = (coins - float(self._eff_price(drv, "slot")) * sl["min"]) * v + S(
+                "booking.priority_rupees"
+            )
+            keep = not self.off_today[drv] and self.rng_v2.random() < 1 / (
+                1 + np.exp(-u / self.noise)
+            )
+            if keep:
+                t_el = mid_el + 3600.0 * sl["hod"]
+                self._book(drv, sl["s"], t_el)
+                self.book_stats["slot_days"] += 1
+                self.nudger.slot_confirmed(
+                    self, drv, sl["s"], t_el + self.start_ts.timestamp(), coins
+                )
+            else:
+                self.book_stats["slot_skips"] += 1
+                self.nudger.slot_skipped(self, drv)
 
     def _disappoint(self, drv: int, why: str, s: int) -> None:
         self.disappoint[drv] += S("willingness.disappoint_log")
@@ -362,6 +459,14 @@ class WorldV2(World):
         self.travel_kmh = np.where(
             d.seg3 == ERICK, S("choice.travel_speed_erickshaw_kmh"), S("choice.travel_speed_2w_kmh")
         )
+        # Session 8 / ADR 017: bookings and standing slots (driver side), ripples
+        r4 = np.random.default_rng((self.seed, 7402))
+        self.reliab = r4.beta(S("booking.reliability_a"), S("booking.reliability_b"), d.n)
+        self.booking: dict[int, dict] = {}
+        self.slot: dict[int, dict] = {}
+        self.reserved = np.zeros(n_s, dtype=np.int64)
+        self.book_stats = {"kept": 0, "no_show": 0, "elsewhere": 0, "slot_days": 0, "slot_skips": 0}
+        self.ripple = Ripples(self)
 
     # ------------------------------------------------------------------ helpers
 
@@ -467,6 +572,7 @@ class WorldV2(World):
         self._day = day
         rng = np.random.default_rng((self.seed, 7206, day))
         self.shops.new_day(day, self.seed)
+        self.ripple.new_day(self, day)
         for s in np.nonzero(self.shops.closed_today)[0]:
             self._log_shop(int(s), "closed_day", "shop closed today (unannounced)")
         self.off_today = rng.random(d.n) < S("subscription.days_off_per_month") / 30.0
@@ -506,11 +612,17 @@ class WorldV2(World):
         if month != self._month:
             self._month = month
             self.visits_month[:] = 0
+        self._slot_day()
 
     def _apply_events(self) -> None:
         self.km_factor[:] = 1.0
         self.speed_factor[:] = 1.0
+        self.ripple.travel_mult = 1.0
         for e in self.events:
+            if e.kind == "rain" and e.active(self.now):
+                self.km_factor *= e.magnitude
+                self.ripple.travel_mult = S("chaos.rain_travel_mult")
+                continue
             if not e.active(self.now) or e.kind in ("shop_closure", "power_cut"):
                 continue
             hit = affected(self, e)["drivers"]
@@ -541,6 +653,7 @@ class WorldV2(World):
             if self.events:
                 self._apply_events()
             self._shop_reports()
+            self.ripple.hourly(self)
             if self.nudger is not None:
                 self.nudger.hourly(self)
             self.now = prev
@@ -636,7 +749,7 @@ class WorldV2(World):
             * 111.0
         )
         km = dk * self.circ
-        return km, km / float(self.travel_kmh[drv]) * 60.0
+        return km, km / float(self.travel_kmh[drv]) * 60.0 * self.ripple.travel_mult
 
     def _candidates(self, drv: int, is_open: np.ndarray) -> list[int]:
         st = self.stations
@@ -711,6 +824,23 @@ class WorldV2(World):
                 if c:
                     self.v2["evening_topups"] += 1
                     self._visit(drv, c, ev, "evening top-up for an early start", el)
+        if self.booking:  # booked drivers come in their window; no-shows release the pair
+            for drv, bk in list(self.booking.items()):
+                if el > bk["t"] + 1200.0:
+                    self._release(drv, False)
+                elif (
+                    bk["show"]
+                    and el >= bk["t"] - 1800.0
+                    and on[drv]
+                    and self.tow_until[drv] == np.inf
+                    and self.next_swap_ok[drv] <= el
+                    and soc[drv] <= 90.0
+                ):
+                    self.next_decide[drv] = el + DECIDE_EVERY_S
+                    c = self._candidates(drv, is_open)
+                    if bk["s"] not in c:
+                        c = [bk["s"]] + c[: N_CAND - 1]
+                    self._visit(drv, c, ev, "booked", el)
         dom = (self.now + self.tz).day
         behind = d.min_chaser & (self.visits_month < S("subscription.swaps_per_month") * dom / 30.0)
         thr = d.threshold_soc + np.where(behind, 15.0, 0.0)
@@ -842,7 +972,16 @@ class WorldV2(World):
                 est = float(off.get("minutes_est", 0.0))
                 self.promise[drv] = (s1, "lookahead", est, max(true_min, 0.0) + 2.0)
                 self.v2["lookahead_kept"] = self.v2.get("lookahead_kept", 0) + 1
+        bk = self.booking.get(drv)
+        own = -1
+        if bk is not None and bk["show"] and why != "tow":
+            own = int(bk["s"])
+            order = [own] + [x for x in order if x != own]
+            self.promise[drv] = (own, "booking", 0.0, 0.0)
+        first = order[0] if order else -1
+        inv = self.inventory
         tried = 0
+        n_try = len(order[:2])
         for s in order[:2]:
             tried += 1
             km, mins = self._travel(drv, s)
@@ -862,7 +1001,28 @@ class WorldV2(World):
                 self.counters.closure_wasted_trips += 1
                 self.v2["wasted_trips"] += 1
                 self._bad(drv, s, "station closed")
+                self.ripple.hurt(self, drv, s, el)
                 continue
+            prio = s == own
+            if not prio and tried < n_try and self.ripple.wait_min(s, el) > self.ripple.tol[drv]:
+                self.ripple.balks += 1  # the queue is too long: try the next shop
+                self.ripple.hurt(self, drv, s, el)
+                self._log(drv, "left_queue", "queue too long", station=s, soc=soc_in)
+                continue
+            # a booked pair is set aside only from 30 min before the booked time
+            held = sum(
+                b["k"] for b in self.booking.values() if b["s"] == s and el >= b["t"] - 1800.0
+            )
+            r = held - (k if prio else 0)
+            hidden = []
+            if r > 0:  # pairs reserved for booked drivers are not handed to others
+                fulls = sorted(
+                    (b for b in inv.ready[s] if self.soc[b] >= self.full_soc),
+                    key=lambda b: -float(self.soc[b]),
+                )[:r]
+                for b in fulls:
+                    inv.ready[s].pop(b)
+                    hidden.append(b)
             outs = self._take(s, k, soc_in)
             pr = self.promise.get(drv)
             if pr is not None and pr[0] == s:
@@ -871,12 +1031,16 @@ class WorldV2(World):
                 if ready < k:  # promised packs not ready
                     self.nudge_stats["broken_promises"] += 1
                     self._disappoint(drv, "packs not ready as promised", s)
+                    self._bad(drv, s, "promised packs not ready")
                     if self.nudger is not None:
                         self.nudger.broken_promise(self, drv, pr[1], s)
                 if pr[3] > 1.5 * pr[2] + 3.0:  # detour longer than stated
                     self.nudge_stats["long_detours"] += 1
                     self._disappoint(drv, "detour longer than stated", s)
+            for b in hidden:
+                inv.ready[s][b] = None
             if outs is None:
+                self.ripple.hurt(self, drv, s, el)
                 self._bad(drv, s, "no full pack")
                 self.attempts.append((el, s, soc_in, 2))
                 continue
@@ -933,9 +1097,18 @@ class WorldV2(World):
                 self.v2["trust_switches"] += 1
             if s == habit:
                 self.v2["habit_swaps"] += 1
+            wq = self.ripple.serve(s, el, k, prio)
+            if wq > 5.0 or min(soc_outs) < self.full_soc and not evening:
+                self.ripple.hurt(self, drv, s, el)
+            left = sum(1 for b in inv.ready[s] if self.soc[b] >= self.full_soc)
+            self.ripple.took(self, drv, s, el, s != first or tried > 1, left, k)
+            if bk is not None:
+                self._release(drv, s == bk["s"], s)
             self.visit_log.append((el, drv, s, soc_in, k, why, int(poor)))
             self._log(drv, "swap", why, station=s, soc=soc_in, value=min(soc_outs))
             return
+        if bk is not None:
+            self._release(drv, False, order[0] if order else -1)
         self.counters.stranded += 1
         self.v2["stranded_station"] += 1
         self.stranded_hours.append(self.local_hour(self.now))

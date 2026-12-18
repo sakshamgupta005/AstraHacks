@@ -49,6 +49,11 @@ class NudgeEngine:
             "evening": float(p("nudge.value_evening_rupees_per_pack")),
         }
         self.value["lookahead"] = self.value["redirect"]
+        self.value["booking"] = float(p("nudge.value_booking_rupees"))
+        self.value["slot"] = self.value["booking"]
+        self.habits = bool(float(p("nudge.habits")))
+        self.hassle = float(p("nudge.booking_hassle_min"))
+        self.slot_after = int(p("nudge.slot_after_kept"))
         self.budget = float(p("nudge.start_budget_rupees"))
         self.evening_on = float(p("nudge.evening_budget_share")) > 0
         self.grouped = bool(p("nudge.grouped_prior"))
@@ -96,6 +101,25 @@ class NudgeEngine:
         self.group = self.seg * 10000 + self.home * 10 + 1  # until shifts are learned
         self.la_today = np.zeros(n, dtype=bool)
         self.bt_today = np.zeros(n, dtype=bool)
+        # habits (Session 8): Guardian's own records of bookings and slots
+        self.bk: dict[int, tuple[int, float, int, int]] = {}  # drv -> (s, t, k, coins)
+        self.bk_today = np.zeros(n, dtype=bool)
+        self.rel_a = np.full(n, 4.0)  # observed reliability, Beta(4, 1) prior
+        self.rel_b = np.full(n, 1.0)
+        self.kept: dict[int, list[tuple[int, float]]] = defaultdict(list)  # (station, hour)
+        self.slots: dict[int, tuple[int, float, int]] = {}  # drv -> (s, hour, day0)
+        self.slot_offer_day = np.full(n, -99)
+        self.slot_in = np.zeros(n)
+        self.slot_all = np.zeros(n)
+        self.day_sw: dict[int, list[int]] = defaultdict(lambda: [0, 0])  # day -> [all, in slot]
+        self.coins_week: dict[int, int] = defaultdict(int)
+        self.hab = defaultdict(int)  # counters
+        self._prev_pos = (
+            np.asarray(world.drv_lat, float).copy(),
+            np.asarray(world.drv_lon, float).copy(),
+        )
+        self._head = (np.zeros(n), np.zeros(n))
+        self.traffic = np.zeros(int(world.stations.n))
         self.ready_for = True
 
     def _day(self, world: Any) -> int:
@@ -117,6 +141,16 @@ class NudgeEngine:
         t = now.timestamp()
         if t != self._visit_t[d]:  # once per visit (a pair is two swap records)
             self._visit_t[d] = t
+            self.traffic[int(station)] += 1.0
+            rel = day - self.day0
+            self.day_sw[rel][0] += 1
+            sl = self.slots.get(d)
+            if sl is not None:
+                hod = world.local_hour(now)
+                inside = int(station) == sl[0] and abs((hod - sl[1] + 12) % 24 - 12) <= 0.75
+                self.slot_all[d] += 1
+                self.slot_in[d] += inside
+                self.day_sw[rel][1] += int(inside)
             price = float(self.p("coins.later_swap_rupees"))
             self.book.redeem_at_swap(d, price)
 
@@ -129,6 +163,8 @@ class NudgeEngine:
             self.offers_today[:] = 0
             self.la_today[:] = False
             self.bt_today[:] = False
+            self.bk_today[:] = False
+            self.traffic *= 0.5
             self._started_today[:] = False
             self.today = day
             if self.mode == "learn":
@@ -145,6 +181,10 @@ class NudgeEngine:
         self._started_today |= moving
         self._prev_vsoc = vsoc
         self._lookahead(world, vsoc)
+        if self.habits:
+            self._heading(world)
+            self._bookings(world, vsoc)
+            self._firm(world)
         if int(world.local_hour(world.now)) == 23:  # parked for the night: ride-home usage
             for d in np.nonzero(self.last_day == day)[0]:
                 u = self.last_out[d] - float(world.soc[world.driver_batt[d]])
@@ -246,8 +286,155 @@ class NudgeEngine:
             if off is None:
                 continue
             self.la_today[d] = True
-            ok_ = world._lookahead_ask(d, s1, off)
-            self.result(world, d, off, ok_)
+            world._lookahead_ask(d, s1, off)  # the world reports the answer (result)
+
+    # -------------------------------------------------------------- habits (Session 8)
+
+    def _heading(self, world: Any) -> None:
+        lat, lon = np.asarray(world.drv_lat, float), np.asarray(world.drv_lon, float)
+        self._head = (lat - self._prev_pos[0], (lon - self._prev_pos[1]) * 0.877)
+        self._prev_pos = (lat.copy(), lon.copy())
+
+    def rel(self, d: int) -> float:
+        return float(self.rel_a[d] / (self.rel_a[d] + self.rel_b[d]))
+
+    def _bookings(self, world: Any, vsoc: np.ndarray) -> None:
+        """Booked swap: 'next swap at shop X on your route around HH:MM, pair reserved'.
+        X: on his heading, packs forecast ready then (the promise), quieter shops first."""
+        if self._margin50 is None:
+            return
+        pl = self.planner
+        _, live, _ = pl.fc.arrivals(vsoc)
+        st = world.stations
+        open_ = world.open_mask()
+        h_now = world.local_hour(world.now)
+        t_now = world.now.timestamp()
+        firm = self._firm_now(t_now, self._margin50.shape)
+        mean_tr = max(float(self.traffic.mean()), 1e-6)
+        for d in np.nonzero(np.isfinite(live) & (live >= 1.0) & (live <= 3.0))[0]:
+            d = int(d)
+            if d in self.bk or d in self.slots or self.bk_today[d] or self.la_today[d]:
+                continue
+            if self.offers_today[d] >= self.guard.max_per_day:
+                continue
+            s0 = int(pl.fc.station[d])
+            k = 2 if self.seg[d] == 0 else 1
+            j = min(int(live[d]), 3)
+            hod = (h_now + live[d]) % 24
+            dist0 = _km(st.lat[s0], st.lon[s0], st.lat, st.lon)
+            here = _km(world.drv_lat[d], world.drv_lon[d], st.lat, st.lon)
+            seg = int(self.seg[d])
+            dlat, dlon = st.lat - world.drv_lat[d], (st.lon - world.drv_lon[d]) * 0.877
+            ahead = dlat * self._head[0][d] + dlon * self._head[1][d] >= 0.0
+            best, score = -1, np.inf
+            for s in np.nonzero(dist0 <= self.redirect_km)[0]:
+                s = int(s)
+                if not (open_[s] and world.open_h[s] <= hod < world.close_h[s]):
+                    continue
+                if self._margin50[s, j] - firm[s, j] < k + 1:  # promise: ready then
+                    continue
+                det = (here[s] - here[s0]) * self.circ / self.kmh[seg] * 60.0
+                sc = det + (0.0 if ahead[s] else 3.0) + 2.0 * (self.traffic[s] / mean_tr - 1.0)
+                sc -= 0.3 * min(self._margin50[s, j] - firm[s, j], 6.0)
+                if sc < score:
+                    best, score = s, sc
+            if best < 0:
+                self._skip("booking: no shop with packs ready then")
+                continue
+            det = max((here[best] - here[s0]) * self.circ / self.kmh[seg] * 60.0, 0.0)
+            sw = pl.fc.swap_soc[d]
+            soc_at_swap = float(sw) if np.isfinite(sw) else float(pl.fc.fleet_swap_soc)
+            km_det = max(here[best] - here[s0], 0.0) * self.circ
+            off = self._make(
+                world,
+                d,
+                "booking",
+                det + self.hassle,
+                soc_at_swap,
+                float(vsoc[d]) - self.pct_km[seg] * km_det,
+                k,
+                {"target": best, "eta_h": float(live[d])},
+            )
+            if off is None:
+                continue
+            self.bk_today[d] = True
+            self.hab["booking_offers"] += 1
+            t_slot = t_now + 3600.0 * float(live[d])
+            ok = world._book_ask(d, best, t_slot, off)  # answer logged via result()
+            if ok:
+                self.hab["booking_yes"] += 1
+                self.bk[d] = (best, t_slot, k, int(off["coins"]))
+                firm[best, j] += k * self.rel(d)
+
+    def _firm_now(self, t_now: float, shape) -> np.ndarray:
+        firm = np.zeros(shape)
+        for d, (s, t, k, _) in self.bk.items():
+            j = int((t - t_now) // 3600)
+            if 0 <= j < shape[1]:
+                firm[s, j] += k * self.rel(d)
+        return firm
+
+    def _firm(self, world: Any) -> None:
+        """Booked and standing-slot arrivals feed the planner as near-certain demand."""
+        pl = self.planner
+        if pl is None:
+            return
+        n_s = int(world.stations.n)
+        pl.firm = self._firm_now(world.now.timestamp(), (n_s, int(pl.lookahead)))
+
+    def booking_outcome(self, world: Any, drv: int, kept: bool, s: int) -> None:
+        d = int(drv)
+        b = self.bk.pop(d, None)
+        if kept:
+            self.rel_a[d] += 1
+            self.hab["kept"] += 1
+            coins = b[3] if b is not None else 0
+            if coins:
+                self.book.earn(
+                    d,
+                    coins,
+                    False,
+                    self.week(world),
+                    {"wear_avoided_rupees": self.value["booking"]},
+                )
+                self.coins_week[self.week(world)] += coins
+                self.budget += self.value["booking"] - coins * self.rates.company_rupees_per_coin
+            hod = world.local_hour(world.now)
+            self.kept[d].append((int(s), hod))
+            self._maybe_slot(world, d, int(s), hod)
+        else:
+            self.rel_b[d] += 1
+            self.hab["missed"] += 1
+
+    def _maybe_slot(self, world: Any, d: int, s: int, hod: float) -> None:
+        if d in self.slots or self._day(world) - self.slot_offer_day[d] < 7:
+            return
+        near = [h for st_, h in self.kept[d] if st_ == s and abs((h - hod + 12) % 24 - 12) <= 1]
+        if len(near) < self.slot_after:
+            return
+        self.slot_offer_day[d] = self._day(world)
+        k = 2 if self.seg[d] == 0 else 1
+        h_slot = float(np.median(near))
+        sw = self.planner.fc.swap_soc[d]
+        soc_at_swap = float(sw) if np.isfinite(sw) else float(self.planner.fc.fleet_swap_soc)
+        off = self._make(
+            world, d, "slot", self.hassle, soc_at_swap, soc_at_swap, k, {"target": s, "hod": h_slot}
+        )
+        if off is None:
+            return
+        self.hab["slot_offers"] += 1
+        ok = world._slot_ask(d, s, h_slot, off)
+        if ok:
+            self.hab["slot_yes"] += 1
+            self.slots[d] = (s, h_slot, self._day(world))
+
+    def slot_confirmed(self, world: Any, drv: int, s: int, t_epoch: float, coins: int) -> None:
+        k = 2 if self.seg[int(drv)] == 0 else 1
+        self.bk[int(drv)] = (int(s), float(t_epoch), k, int(coins))
+        self.hab["slot_confirms"] += 1
+
+    def slot_skipped(self, world: Any, drv: int) -> None:
+        self.hab["slot_skips"] += 1
 
     def best_time(self, world: Any, drv: int) -> bool:
         """Best-time suggestion (a message, no coins): his station is quiet now and forecast
@@ -409,7 +596,8 @@ class NudgeEngine:
         if self.mode == "learn":
             self.belief.update(d, offer["coins"], offer["minutes_est"], accepted)
         cost = offer["coins"] * self.rates.company_rupees_per_coin
-        if accepted:
+        if accepted and offer["kind"] not in ("booking", "slot"):
+            self.coins_week[self.week(world)] += offer["coins"]
             val = (
                 {"stranding_avoided": 1.0, "minutes_saved": 10.0}
                 if offer["kind"] in ("redirect", "lookahead")
@@ -443,8 +631,16 @@ class NudgeEngine:
             "accepted": acc,
             "by_kind": {
                 k: sum(1 for o in self.log if o["kind"] == k)
-                for k in ("redirect", "lookahead", "evening")
+                for k in ("redirect", "lookahead", "evening", "booking", "slot")
             },
+            "habits": dict(self.hab),
+            "slots_active": len(self.slots),
+            "habit_strength": round(float(self.slot_in.sum() / max(self.slot_all.sum(), 1)), 3),
+            "slot_share_by_day": {
+                int(k): round(v[1] / max(v[0], 1), 4) for k, v in sorted(self.day_sw.items())
+            },
+            "coins_by_week": {int(k): int(v) for k, v in sorted(self.coins_week.items())},
+            "coins_paid": int(sum(self.coins_week.values())),
             "broken_promises": len(self.broken),
             "best_time_sent": self.best_time_sent,
             "coins_issued": sum(o["coins"] for o in self.log if o["accepted"]),

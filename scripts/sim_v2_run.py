@@ -82,9 +82,31 @@ def run(
     acc_soc = np.zeros(w.n) if telemetry else None
     acc_t, n_acc, day_wear = np.zeros(w.n), 0, np.zeros(w.n)
     last_day, last_hour = w._ld(), int(w.local_hour(w.now))
+    # Oracle floor (Session 8, evaluation only): wear if every pack on a shelf had waited at
+    # its return charge and been charged at the last possible minute (unlimited chargers,
+    # perfect knowledge of every arrival). Avoidable = calendar wear a shelf pack takes
+    # above what it would take at its return charge.
+    floor_on = world_kind == "v2" and policy == "baseline"
+    excess = 0.0
+    if floor_on:
+        from bg.sim.aging_truth import calendar_rate
+        from bg.sim.world import S_COOLING, S_SHELF
+
+        ap = w.truth.ap
+        typ = float(params("drivers.swap_threshold_soc_mean"))
+        on_st = w.station >= 0
+        w.ret_soc[on_st] = np.minimum(w.soc[on_st], typ)
     for _ in range(steps):
+        if floor_on:
+            sq0 = np.sqrt(w.truth.tau)
         w.step(tick)
         wear += float(w.last_wear.sum())
+        if floor_on:
+            m = ((w.state == S_SHELF) | (w.state == S_COOLING)) & (w.station >= 0) & w.active
+            if m.any():
+                lo = np.minimum(w.ret_soc[m], w.soc[m])
+                ex = calendar_rate(w.temp[m], w.soc[m], ap) - calendar_rate(w.temp[m], lo, ap)
+                excess += 100.0 * float((ex * (np.sqrt(w.truth.tau[m]) - sq0[m])).sum())
         if telemetry:
             day_wear += w.last_wear
             h = int(w.local_hour(w.now))
@@ -123,6 +145,7 @@ def run(
         "drivers": int(w.drivers.n),
         "stations": int(w.stations.n),
         "truth_wear": round(wear, 3),
+        "floor_wear": round(wear - excess, 3) if floor_on else None,
         "swaps": c.swaps,
         "partial_swaps": c.partial_swaps,
         "stranded": c.stranded,
@@ -155,6 +178,15 @@ def run(
                 if v["valve"] == "on":
                     days_on[v["ts"][:10]] = days_on.get(v["ts"][:10], 0) + 1
             meta["valve_on_per_day"] = days_on
+        meta["ripples"] = w.ripple.summary()
+        meta["bookings_sim"] = w.book_stats
+        cnt = np.bincount(st_v, minlength=w.stations.n).astype(float)
+        cs = np.sort(cnt)
+        n_ = cs.size
+        meta["traffic_gini"] = round(
+            float((2 * np.arange(1, n_ + 1) - n_ - 1) @ cs / (n_ * max(cs.sum(), 1))), 4
+        )
+        meta["floor_note"] = "oracle: shelf packs wait at return charge, charged at the last minute"
         sh = np.array(w.stranded_hours)
         meta["stranded_0600_0830"] = int(((sh >= 6.0) & (sh < 8.5)).sum())
         if policy == "scheduler":

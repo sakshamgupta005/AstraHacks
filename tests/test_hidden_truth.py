@@ -16,6 +16,10 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "bg"
 HIDDEN_MODULES = ("bg.sim.v2", "bg.sim.aging_truth")
 HIDDEN_ATTRS = {
     "truth",
+    "ripple",
+    "reliab",
+    "booking",
+    "reserved",
     "answer_key",
     "last_wear",
     "initial_soh",

@@ -90,3 +90,45 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   stations are within 5 km, so no redirect is possible and, with evening packs off, no
   offer is ever made). Replay grid: within-group sd 0.8, forget 0.95/day (best of 12).
 - Fresh long seeds: 21042, 22042, 23042. Reported, not pass/fail (the brief sets no bar).
+
+## Session 8, part 2: notes before the frontier
+- **Procedure:** keeping grouped prior + recency frozen at 9bdd482, although individual-only
+  learning tracked prices slightly better on the fresh long seeds, was the correct
+  procedure: the setting was chosen on the tuning seeds before the fresh runs, and the
+  difference (0.53 vs 0.59 price error) was small.
+- **Bug found (affects part 1 numbers):** look-ahead answers were passed to Guardian twice
+  (once by the simulator, once by the engine), so in the part-1 long-world tables every
+  look-ahead offer was counted twice, its coins counted twice and the price belief updated
+  twice per answer. Fixed in part 2; the part-1 long world was not re-run.
+- **Long-world wear cut explained (seed 60):** see progress.md, Session 8 part 2.
+
+## Session 8, part 2: frontier (5k x 14 d, chaos and shop realism on)
+- **Floor and ceiling.** Oracle floor = charge at the last minute, unlimited chargers, perfect
+  knowledge of arrivals. Ceiling wear cut 44.1 % (pass 1, seeds 43-45) and 43.6 % (pass 2,
+  seeds 43-52).
+- **Booking hold fixed before the result.** The first pass-1 full-system runs reserved a booked
+  pair from the moment of booking (1-3 h ahead), which hid packs from walk-ins and doubled
+  partial swaps (28.8 vs 12.2 /1k). A pair is now set aside only from 30 min before the booked
+  time. Only the full-policy runs were redone; off and spot have no bookings and are unchanged.
+- **Pass 1 (seeds 43-45, 15 levels x off/spot/full + baseline, ~70 min):** full passes at
+  levels 1-5; spot passes only at 4; off fails on stranding at most levels (3-seed noise).
+  The wear cut runs from 35.9 % (82 % of ceiling) at level 1 to 39.9 % (91 %) at level 15,
+  while partial/1k climbs from 10 to 195. Report data/sim_v2/front1/pass1.md, figures
+  docs/figures/frontier_pass1_{a,b,c}.png.
+- **Pass 2 (seeds 43-52, full, levels 1-5; level 1 added after 2-5 all failed):** only
+  level 1 passes: wear cut 35.3 % = 81 % of ceiling; partial 20.9 vs baseline 19.1 (limit
+  21.0); stranded 335 vs 338; P90 wait 0.0 vs 0.6 min; coins ₹43k vs measured saving ₹230k
+  per run; booking acceptance 0.67, no-show 0.10, 244 slots active, habit strength 0.40;
+  58.5 coins per driver-day, and these did not fall from week 1 to 2 (new slots kept
+  arriving). Seed 48 is an outlier world (baseline 1,958 stranded) and decides the pass:
+  levels 2-5 lose on partial there.
+- **Operating point: level 1** (cover_quantile 0.90, margin 1, morning floor, 2 spares,
+  habits on). Report data/sim_v2/front1/pass2.md, figures docs/figures/frontier_pass2_*.png.
+- **Cascades (level 1, 10 seeds):**
+
+| event | events | mean size | mean depth |
+|---|---|---|---|
+| shop closure | 21 | 13.1 | 2.81 |
+| demand surge | 15 | 67.6 | 1.53 |
+| rain | 13 | 30.8 | 2.85 |
+| power cut | 19 | 2.2 | 1.37 |

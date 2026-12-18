@@ -427,3 +427,97 @@ willingness:  # ADR 015: drivers' nudge willingness changes (hidden truth)
     assumption: true
     note: "worth of a 'your station is quiet now' message to a driver"
 
+queue:  # ADR 017: queues at stations (hidden truth)
+  handover_min:
+    value: 2.5
+    unit: minutes of staff time per visit (+1 per extra pack)
+    assumption: true
+    note: "battery swap handover at the counter"
+  staff_big:
+    value: 2
+    unit: staff at stations with more chargers than the median (1 elsewhere)
+    assumption: true
+    note: "one or two people hand packs over"
+  tolerance_min:
+    value: 10.0
+    unit: median minutes a driver will queue before trying the next shop
+    assumption: true
+    note: "lognormal across drivers"
+  tolerance_sd_log:
+    value: 0.5
+    unit: sd of log tolerance across drivers
+    assumption: true
+    note: "some drivers wait longer than others"
+shop_react:  # ADR 017: shops react day to day (hidden truth)
+  react_km:
+    value: 2.0
+    unit: km
+    assumption: true
+    note: "a shop watches neighbours within 2 km"
+  lost_drop:
+    value: 0.05
+    unit: compliance lost per day of traffic lost to a neighbour
+    assumption: true
+    note: "the shop follows less of Guardian's plan when it loses customers"
+  recover:
+    value: 0.02
+    unit: compliance regained per balanced day (or per day with shop points)
+    assumption: true
+    note: "slowly back to its own level"
+  copy_prob:
+    value: 0.2
+    unit: chance per day of copying a busy always-full neighbour
+    assumption: true
+    note: "hoarding spreads: the shop starts charging everything at once"
+  stop_prob:
+    value: 0.1
+    unit: chance per balanced day that a hoarding shop stops
+    assumption: true
+    note: "hoarding fades slowly"
+chaos:  # ADR 017: chaos days, the same for every policy (hidden truth)
+  day_prob:
+    value: 0.33
+    unit: chance of at least one event per day
+    assumption: true
+    note: "about 1 day in 3 has a closure, power cut, rain or local spike"
+  second_prob:
+    value: 0.3
+    unit: chance of a second event on a chaos day
+    assumption: true
+    note: "bad days cluster"
+  rain_trip_mult:
+    value: 1.25
+    unit: trips (km) while it rains
+    assumption: true
+    note: "more people take rides in the rain"
+  rain_travel_mult:
+    value: 1.4
+    unit: minutes to reach a station while it rains
+    assumption: true
+    note: "slower roads"
+  spike_mult:
+    value: 1.6
+    unit: trips (km) near a market or event
+    assumption: true
+    note: "sudden local demand spike within 2 km"
+booking:  # ADR 017 / Session 8: habit nudges, driver side (hidden truth)
+  hassle_min:
+    value: 2.0
+    unit: minutes-equivalent of committing to a time
+    assumption: true
+    note: "the cost of a booking to the driver beyond any detour"
+  reliability_a:
+    value: 8.0
+    unit: Beta a of each driver's chance of turning up for a booking
+    assumption: true
+    note: "mean about 0.84"
+  reliability_b:
+    value: 1.5
+    unit: Beta b
+    assumption: true
+    note: "some drivers often no-show"
+  priority_rupees:
+    value: 8.0
+    unit: INR per slot swap
+    assumption: true
+    note: "worth of a reserved pair and no queue once coins stop"

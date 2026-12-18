@@ -18,6 +18,7 @@ import heapq
 import math
 from collections.abc import Hashable
 from dataclasses import dataclass, field
+from statistics import NormalDist
 
 import numpy as np
 
@@ -66,6 +67,7 @@ class SchedulerConfig:
     service_margin: int = 1  # cover margin, in pairs (singles where 2W dominate)
     t2_start: float = 0.0  # T2: start a spare pack when P(needed within its charge) >= this
     t2_stop: float = 0.0  # T2: pause a charging spare when that probability < this
+    z: float = Z90  # Session 8 reserve dial: quantile of demand the cover holds (z-score)
 
     @classmethod
     def from_params(cls, params: Params) -> SchedulerConfig:
@@ -83,6 +85,7 @@ class SchedulerConfig:
             service_margin=int(params("scheduler.service_first_margin")),
             t2_start=float(params("scheduler.t2_start")),
             t2_stop=max(float(params("scheduler.t2_start")) - float(params("scheduler.t2_gap")), 0),
+            z=float(NormalDist().inv_cdf(float(params("scheduler.cover_quantile")))),
         )
 
     def hours_to_full(self, soc: float) -> float:
@@ -110,20 +113,28 @@ class StationPlan:
     first_scarce_slot: int = -1  # first hour (0 = now) that is stock- or charger-bound
 
 
-def p90_need(cum: np.ndarray, pair_share: float, cfg: SchedulerConfig) -> np.ndarray:
+def _q(m, cfg) -> np.ndarray:
+    """Demand quantile at the reserve dial (P90 by default), never below 0."""
+    return np.maximum(np.ceil(m + cfg.z * np.sqrt(cfg.phi * m + cfg.phi0)), 0.0)
+
+
+def p90_need(
+    cum: np.ndarray, pair_share: float, cfg: SchedulerConfig, firm: np.ndarray | None = None
+) -> np.ndarray:
     """Packs needed full by each slot: P90 of cumulative demand plus the spare buffer.
 
     Pair-aware (Simulation v2): e-rickshaws take two packs at once, so the share of packs
     that leave as pairs is counted in pairs (P90 of pair arrivals, x2) and the rest in
     singles. A pair visit needs both packs full, so the spare buffer is held in pairs too.
     With pair_share = 0 this is the single-pack formula of v1."""
+    fc = 0.0 if firm is None else np.cumsum(firm)[: cum.size]  # booked: no spread
     if pair_share <= 0.0:
-        return np.ceil(cum + Z90 * np.sqrt(cfg.phi * cum + cfg.phi0)) + cfg.spare
+        return _q(cum, cfg) + cfg.spare + fc
     pairs = cum * pair_share / 2.0
     singles = cum * (1.0 - pair_share)
-    need = 2.0 * np.ceil(pairs + Z90 * np.sqrt(cfg.phi * pairs + cfg.phi0)) + 2 * cfg.spare
+    need = 2.0 * _q(pairs, cfg) + 2 * cfg.spare + fc
     if pair_share < 1.0:
-        need += np.ceil(singles + Z90 * np.sqrt(cfg.phi * singles + cfg.phi0))
+        need += _q(singles, cfg)
     return need
 
 
@@ -134,29 +145,43 @@ def valve_needed(n_full: int, next_hour_p50: float, pair_share: float, cfg) -> t
         mu, have, unit = next_hour_p50 * pair_share / 2.0, n_full // 2, "pairs"
     else:
         mu, have, unit = next_hour_p50, n_full, "packs"
-    p90 = float(np.ceil(mu + Z90 * np.sqrt(cfg.phi * mu + cfg.phi0))) if mu > 0 else 0.0
-    if have < p90 + 1:
-        return True, f"{have} full {unit} < P90 next hour {p90:.0f} + 1"
-    return False, f"{have} full {unit} >= P90 next hour {p90:.0f} + 1"
+    p90 = float(_q(mu, cfg)) if mu > 0 else 0.0
+    m = cfg.service_margin
+    if have < p90 + m:
+        return True, f"{have} full {unit} < P90 next hour {p90:.0f} + {m}"
+    return False, f"{have} full {unit} >= P90 next hour {p90:.0f} + {m}"
 
 
-def cover_packs(prof: np.ndarray, window_h: float, pair_share: float, cfg: SchedulerConfig) -> int:
+def cover_packs(
+    prof: np.ndarray,
+    window_h: float,
+    pair_share: float,
+    cfg: SchedulerConfig,
+    firm: np.ndarray | None = None,
+) -> int:
     """Packs that must be full or finishing within the charge window: P90 demand over the
     window (pairs x 2 where pairs dominate, else singles) plus the service-first margin."""
     k = int(np.floor(window_h))
     mu = float(np.sum(prof[:k]) + (window_h - k) * (prof[k] if k < len(prof) else 0.0))
 
     def p90(m: float) -> float:
-        return float(np.ceil(m + Z90 * np.sqrt(cfg.phi * m + cfg.phi0))) if m > 0 else 0.0
+        return float(_q(m, cfg)) if m > 0 else 0.0
 
+    fk = 0.0
+    if firm is not None:  # booked arrivals: near-certain, counted without spread
+        fk = float(np.sum(firm[:k]) + (window_h - k) * (firm[k] if k < len(firm) else 0.0))
     if pair_share >= 0.5:
         pairs, singles = mu * pair_share / 2.0, mu * (1.0 - pair_share)
-        return int(2 * (p90(pairs) + cfg.service_margin) + p90(singles))
-    return int(p90(mu) + cfg.service_margin)
+        return int(2 * (p90(pairs) + cfg.service_margin) + p90(singles) + np.ceil(fk))
+    return int(p90(mu) + cfg.service_margin + np.ceil(fk))
 
 
 def must_charge_now(
-    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float
+    st: StationState,
+    prof: np.ndarray,
+    cfg: SchedulerConfig,
+    pair_share: float,
+    firm: np.ndarray | None = None,
 ) -> tuple[list[Hashable], int, int]:
     """ADR 012, only spare packs wait. Ready-soon = full packs + packs that will be full
     within the charge window W (a typical return to full) if charged now, with the
@@ -170,7 +195,7 @@ def must_charge_now(
         + [st.now_ts] * max(st.n_chargers - len(st.charging_socs), 0)
     )[: max(st.n_chargers, 1)]
     ready = st.n_ready + sum(1 for t in free_at if st.now_ts < t <= end)
-    cover = cover_packs(np.asarray(prof, float), W / 3600.0, pair_share, cfg)
+    cover = cover_packs(np.asarray(prof, float), W / 3600.0, pair_share, cfg, firm)
     out: list[Hashable] = []
     for key, soc in sorted(st.waiting, key=lambda kv: -kv[1]):
         if ready >= cover:
@@ -219,7 +244,11 @@ def plan_station_t2(
 
 
 def plan_station(
-    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
+    st: StationState,
+    prof: np.ndarray,
+    cfg: SchedulerConfig,
+    pair_share: float = 0.0,
+    firm: np.ndarray | None = None,
 ) -> StationPlan:
     """Start times for the waiting packs of one station. `prof`: expected swaps (P50, in
     packs) in each one-hour slot from now (zero while closed); `pair_share`: share of those
@@ -231,8 +260,8 @@ def plan_station(
     if cfg.t2_start > 0 and cfg.service_first and st.waiting:
         return plan_station_t2(st, prof, cfg, pair_share)
     if not cfg.service_first or not st.waiting:
-        return _plan_jit(st, prof, cfg, pair_share)
-    now_keys, cover, ready = must_charge_now(st, prof, cfg, pair_share)
+        return _plan_jit(st, prof, cfg, pair_share, firm)
+    now_keys, cover, ready = must_charge_now(st, prof, cfg, pair_share, firm)
     t_now = st.now_ts - cfg.margin_h * 3600.0
     first = [(t_now, k) for k in now_keys]
     if len(now_keys) == len(st.waiting):
@@ -255,7 +284,7 @@ def plan_station(
         waiting=[(k, x) for k, x in st.waiting if k not in taken],
         n_other=st.n_other,
     )
-    plan = _plan_jit(st2, prof, cfg, pair_share)
+    plan = _plan_jit(st2, prof, cfg, pair_share, firm)
     plan.starts = sorted(first + plan.starts)
     if now_keys:
         plan.reason = f"{len(now_keys)} packs to cover {cover} now; " + plan.reason
@@ -263,14 +292,18 @@ def plan_station(
 
 
 def _plan_jit(
-    st: StationState, prof: np.ndarray, cfg: SchedulerConfig, pair_share: float = 0.0
+    st: StationState,
+    prof: np.ndarray,
+    cfg: SchedulerConfig,
+    pair_share: float = 0.0,
+    firm: np.ndarray | None = None,
 ) -> StationPlan:
     """Just-in-time plan (attempt 1). Deadlines come from the P90 cumulative need, so the
     j-th pack is due when the P90 count reaches j: the early (P10) arrival time of that
     demand, at the start of its hour."""
     prof = np.asarray(prof, dtype=float)
     cum = np.cumsum(prof)
-    need = p90_need(cum, pair_share, cfg)
+    need = p90_need(cum, pair_share, cfg, firm)
     t0 = st.now_ts - cfg.margin_h * 3600.0
     slot_t = t0 + 3600.0 * np.arange(need.size)
     # Supply by the END of each slot: a pack on a charger counts from its real ready time,
@@ -291,6 +324,8 @@ def _plan_jit(
     stock = st.n_ready + len(st.charging_socs) + len(st.waiting) + st.n_other
     # Returns from swaps at least one charge time before slot k can be full again by k.
     lag = int(np.ceil(cfg.hours_to_full(cfg.typical_return_soc)))
+    if firm is not None:
+        cum = cum + np.cumsum(firm)[: cum.size]
     recharged = np.r_[np.zeros(lag), cum][: cum.size]
     short = np.nonzero(need - recharged >= stock)[0]
     # Charger-bound: packs that must be charged by slot k vs what the chargers turn round.

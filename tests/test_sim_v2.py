@@ -149,3 +149,26 @@ def test_source_urls_are_verified():
         if e.get("source_url") and e["source_url"] not in ok
     ]
     assert not bad, bad
+
+
+def test_queue_priority_and_chaos_same_for_every_policy():
+    """ADR 017: the counter serves in turn, a booked driver goes first; chaos events come
+    from their own stream, so baseline and Guardian see the same days."""
+    from bg.sim.policies.scheduler import OvernightScheduler
+    from bg.sim.v2.world import WorldV2
+
+    w = _world(n=300, story=False)
+    rp = w.ripple
+    s = 0
+    rp.free_at[s][:] = 0.0
+    assert rp.serve(s, 100.0, 1, False) == 0.0
+    assert rp.serve(s, 100.0, 1, False) > 0.0 or rp.staff[s] > 1
+    assert rp.serve(s, 100.0, 1, True) == 0.0
+    cfg, p = load_sim_config(), load_params()
+    w2 = WorldV2("gurugram", cfg, p, OvernightScheduler(p), T0, 300, 7, story=False)
+    for day in range(12):
+        w.ripple._chaos(w, day)
+        w2.ripple._chaos(w2, day)
+    k1 = [(e.kind, e.start, e.station) for e in w.events]
+    k2 = [(e.kind, e.start, e.station) for e in w2.events]
+    assert k1 == k2 and len(k1) >= 2

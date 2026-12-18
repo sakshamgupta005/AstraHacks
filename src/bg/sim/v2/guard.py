@@ -26,6 +26,11 @@ HIDDEN = frozenset(
         "_hidden",
         "day_mult",
         "day_mult_log",
+        "ripple",
+        "booking",
+        "slot",
+        "reliab",
+        "reserved",
     }
 )
 DRIVER_VISIBLE = frozenset({"n", "home", "segment"})  # registration records

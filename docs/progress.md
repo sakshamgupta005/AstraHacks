@@ -1072,3 +1072,15 @@ Frozen at 9bdd482 before the fresh long seeds. Sections 5-6 (B5-B7, projection) 
   Offers 716-1,539 per run (0.7-1.5 per driver in 90 days); coins 1.4-2.8 per driver-day;
   broken promises 6-12 per run; wear cut by month 40-46 %. Figure:
   docs/figures/long_learning_fresh.png.
+
+## Session 8 (part 2): floor, long-world explanation, ripples, habit nudges, frontier
+- **Long-world wear cut explained (long seed 60).** Days 1-14 of the 90-day world cut wear
+  36.9 %; the 14-day world on the same seed cuts 37.1 %, so the long world is not a
+  different world. Switching flags back one at a time moves it little (nudges off 37.4 %,
+  T1 off 37.9 %); a May start gives 37.8 % and seed 16042 gives 38.2 % at 14 days, so it is
+  not season or seed. Monthly mean temperature (Feb 19.5, Mar 25.3, Apr 29.9 C) does not
+  track the cut. Run length does: cumulative cut is 30.2 % at day 7, 36.9 % at 14, 41.2 % at
+  30, 43.0 % at 60 and 43.7 % at 89, while the fortnight-by-fortnight cut is 36.9 % then
+  flat at 44.6-45.0 %. The first days run as baseline until the forecaster has history, so
+  short runs dilute the cut; the earlier 31 % was a 5k x 7 d number. Steady state is about
+  45 %. Money claims use the 14-day frontier numbers, stated as a share of the ceiling.

@@ -370,6 +370,10 @@ scheduler:
     value: 0.9
     unit: fraction of charger throughput
     source: "assumption: above this planned load a station charges every pack at once (no just-in-time holding)"
+  cover_quantile:
+    value: 0.9
+    unit: quantile of forecast demand
+    source: "assumption (Session 8 reserve dial): the cover holds this quantile of demand (0.9 = ADR 012 P90); swept in the frontier experiment"
   spare_packs:
     value: 2
     unit: packs per station
@@ -950,6 +954,22 @@ nudge:
     value: 40.0
     unit: INR per accepted redirect
     source: "assumption (ADR 013): a partial swap or stranding avoided, Guardian's estimate"
+  habits:
+    value: 1
+    unit: flag
+    source: "assumption (Session 8 switch): 1 = booked swaps and standing slots on (the full habit system); on at the Session 8 frontier operating point (level 1)"
+  value_booking_rupees:
+    value: 8.0
+    unit: INR per kept booked swap
+    source: "assumption (Session 8): a booked arrival lets its pack wait to the last minute; the oracle floor puts avoidable wear at ~INR 22 per visit and Guardian removes ~INR 10 per visit, so 8 is a conservative share; checked against the simulated wear saving"
+  booking_hassle_min:
+    value: 2.0
+    unit: minutes-equivalent
+    source: "assumption (Session 8): Guardian's estimate of what committing to a time costs a driver"
+  slot_after_kept:
+    value: 3
+    unit: kept bookings at a similar time and place
+    source: "assumption (Session 8 brief): offer a standing slot after 3 kept bookings"
   grouped_prior:
     value: true
     unit: bool

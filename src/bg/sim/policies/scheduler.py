@@ -101,6 +101,9 @@ class OvernightScheduler(BaselinePolicy):
         self.t2_pauses: list[tuple[float, int]] = []  # (elapsed s, station)
         self._paused_at: dict[int, float] = {}
         self.t2_pause_min = 0.0  # minutes paused packs waited before restarting
+        # Session 8: booked arrivals (bookings, standing slots) from the nudge engine,
+        # (station, hour from now) -> packs; near-certain demand, kept out of the P50 stream
+        self.firm: np.ndarray | None = None
 
     # ---------------------------------------------------------------- helpers
 
@@ -222,6 +225,9 @@ class OvernightScheduler(BaselinePolicy):
             self._morning_floor(world, now, clean)
         self._evening_notices(world, now)
         self._fc_log.append((el, clean[:, 0].copy()))
+        if self.firm is not None:  # booked drivers are in the habit stream too: move them
+            L = min(clean.shape[1], self.firm.shape[1])
+            clean[:, :L] = np.maximum(clean[:, :L] - self.firm[:, :L], 0.0)
         prof = self._noisy(clean)
         self._valve(world, now, clean)
         self._queue = {
@@ -268,8 +274,9 @@ class OvernightScheduler(BaselinePolicy):
             soon = sum(
                 1 for b in inv.charging[s] if self.cfg.hours_to_full(float(world.soc[b])) <= H
             )
+            firm = 0.0 if self.firm is None else float(self.firm[s, :k].sum())
             on, why = valve_needed(
-                full + soon, float(prof[s, :k].sum()), self.pair_share(s), self.cfg
+                full + soon, float(prof[s, :k].sum()) + firm, self.pair_share(s), self.cfg
             )
             why = why.replace("next hour", f"next {k} h (incl. packs on charge)")
             if on != (s in self.valve_on):
@@ -361,7 +368,14 @@ class OvernightScheduler(BaselinePolicy):
         return float(min(self._packs_paired[s] / n, 1.0)) if n >= 10 else 0.0
 
     def _deadline_plan(self, world: World, now: datetime, s: int, prof: np.ndarray):
-        plan = plan_station(self.station_state(world, now, s), prof, self.cfg, self.pair_share(s))
+        firm = None
+        if self.firm is not None and self.firm[s].any():
+            firm = np.zeros(len(prof))
+            L = min(len(prof), self.firm.shape[1])
+            firm[:L] = self.firm[s, :L]
+        plan = plan_station(
+            self.station_state(world, now, s), prof, self.cfg, self.pair_share(s), firm
+        )
         key = (s, self._local_day(world, now), int(world.local_hour(now)))
         self.planned_hours.add(key)
         if plan.mode == "baseline":

@@ -15,7 +15,7 @@ import numpy as np
 
 from bg.sim.v2.city import km_between
 
-KINDS = ("shop_closure", "power_cut", "road_blockage", "road_jam", "demand_surge")
+KINDS = ("shop_closure", "power_cut", "road_blockage", "road_jam", "demand_surge", "rain")
 
 
 @dataclass
