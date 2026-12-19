@@ -27,3 +27,11 @@ Simulation v2 uses 2.56 kWh for two-wheeler packs (same as 3W; assumption). Swee
 ## Stock between stations (Session 7)
 Do you move packs between stations (by van or otherwise)? How is shelf stock per station
 decided?
+
+## Fleet packs per vehicle (2026-12-19)
+How many packs does the network own per vehicle on the road, and how many of those sit
+on shop shelves at any time? We model 2.7 packs per pack carried (Battery Smart's public
+270k packs ÷ 100k drivers), which with 85 % e-rickshaws carrying two packs is 5.0 packs per
+vehicle (3.15 on shelves). The saving depends on it: wear cut 5 % at 1.5 packs per carried
+pack, 24 % at 2.0, 35 % at 2.7, 38 % at 3.0 (`docs/packs_and_sensitivity.md`). Do
+e-rickshaws carry one pack or two? [`sim.world.drivers_per_battery`, `segments.share_erickshaw`]

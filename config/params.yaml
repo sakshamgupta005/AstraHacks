@@ -322,6 +322,18 @@ forecast:
     source: "assumption: how often the scheduler refreshes the forecast"
 
 scheduler:
+  shared_reserve_km:
+    value: 0.0
+    unit: km (0 = per-shop cover)
+    source: "assumption (Session A, step 2): shops within this distance share one reserve, held at the busiest shop"
+  field_ratio:
+    value: 2.0
+    unit: charging packs / forecast need over one charge time
+    source: "assumption (ADR 019): above this (charging packs / forecast need over the 12 h window, outside the safety valve) a station is flagged for a field-team call (dashboard only, no money)"
+  full_compliance:
+    value: 1
+    unit: flag
+    source: "assumption (Session A, step 3): 1 = shops follow the plan exactly (main case); 0 = reactive compliance of ADR 017"
   jit_margin_min:
     value: 30
     unit: min
@@ -866,6 +878,42 @@ nudges:
 
 # Session 7 Part B: nudge price learning, toolkit guardrails (ADR 013)
 nudge:
+  route_queue_rupees_per_min:
+    value: 2.0
+    unit: INR per expected queue minute
+    source: "assumption (ADR 021): weighted routing, about the drivers' value of time"
+  route_trust_rupees:
+    value: 5.0
+    unit: INR per bad experience Guardian has seen for this driver at this shop
+    source: "assumption (ADR 021): partial handouts and broken promises in the swap records"
+  route_strain_rupees:
+    value: 10.0
+    unit: INR per pack the shop is forecast short at his arrival
+    source: "assumption (ADR 021): ready packs vs forecast demand"
+  route_wear_rupees:
+    value: 2.0
+    unit: INR per spare full pack used (negative) or short pack forced (positive)
+    source: "assumption (ADR 021): a spare full pack taken sooner sits less at high charge"
+  route_handover_min:
+    value: 2.0
+    unit: min per visit (Guardian's queue estimate)
+    source: "assumption (ADR 021): Battery Smart reports swaps under two minutes"
+  taper_per_kept:
+    value: 0.25
+    unit: share of booking coins cut per kept booking
+    source: "assumption (ADR 019): coins taper as the habit forms"
+  taper_floor:
+    value: 0.25
+    unit: lowest share of the full booking coins
+    source: "assumption (ADR 019): a small thank-you stays"
+  late_stop_min:
+    value: 15.0
+    unit: min still mid-shift before a booked driver is read as late
+    source: "assumption (ADR 018): GPS still and charge not falling"
+  late_stop_p50_min:
+    value: 40.0
+    unit: min, Guardian's prior median length of a mid-shift stop
+    source: "assumption (ADR 018)"
   prior_rupees_per_min:
     value: 2.0
     unit: INR per minute of inconvenience

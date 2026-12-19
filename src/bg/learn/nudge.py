@@ -59,6 +59,21 @@ class NudgeEngine:
         self.grouped = bool(p("nudge.grouped_prior"))
         self.lam = float(p("nudge.forget_per_day"))
         self.sd_within = float(p("nudge.group_sd_within"))
+        self.rw = {  # ADR 021 weighted routing
+            k: float(p(f"nudge.route_{k}"))
+            for k in ("queue_rupees_per_min", "trust_rupees", "strain_rupees", "wear_rupees")
+        }
+        self.hand_min = float(p("nudge.route_handover_min"))
+        self.price_min = float(p("nudge.prior_rupees_per_min"))
+        self.taper = (float(p("nudge.taper_per_kept")), float(p("nudge.taper_floor")))
+        self.late_stop = float(p("nudge.late_stop_min")) * 60.0
+        self.late_p50 = float(p("nudge.late_stop_p50_min")) * 60.0
+        self.route_n = 0
+        self.route_far = 0
+        self.late_eta: dict[int, float] = {}
+        self.late_seen: dict[int, float] = {}  # drv -> booked time already decided
+        self.stop_hours: dict[int, list[float]] = defaultdict(list)  # his usual stops
+        self.checked: set[int] = set()  # bookings given the 45-min readiness check
         self.la_from_h, self.la_to_h = 0.5, 3.0  # look-ahead: expected arrival window
         self.planner: Any = None  # the charging planner (Guardian): forecasts and arrivals
         self.truth_price: Any = None  # perfect-knowledge reference only (B5), set by harness
@@ -120,6 +135,11 @@ class NudgeEngine:
         )
         self._head = (np.zeros(n), np.zeros(n))
         self.traffic = np.zeros(int(world.stations.n))
+        self.rate = np.zeros(int(world.stations.n))  # visits in the last hour (EWMA)
+        self.bad_seen = np.zeros((n, int(world.stations.n)), dtype=np.int16)
+        self._lc_pos = (np.zeros(n), np.zeros(n))
+        self._lc_soc = np.zeros(n)
+        self._still_since = np.full(n, np.nan)
         self.ready_for = True
 
     def _day(self, world: Any) -> int:
@@ -142,6 +162,9 @@ class NudgeEngine:
         if t != self._visit_t[d]:  # once per visit (a pair is two swap records)
             self._visit_t[d] = t
             self.traffic[int(station)] += 1.0
+            self.rate[int(station)] += 1.0
+            if float(world.soc[world.driver_batt[d]]) < float(world.full_soc):
+                self.bad_seen[d, int(station)] += 1  # a partial handout, in the swap record
             rel = day - self.day0
             self.day_sw[rel][0] += 1
             sl = self.slots.get(d)
@@ -173,6 +196,7 @@ class NudgeEngine:
                     self._regroup()
                     self.belief.set_group_priors(self.group, self.sd_within)
         h_now = world.local_hour(world.now)
+        self.rate *= 0.5  # about the last hour's visits
         vsoc = np.asarray(world.soc[world.driver_batt], float)
         moving = (self._prev_vsoc - vsoc) > 1.0  # telemetry: the vehicle is being driven
         first = moving & ~self._started_today
@@ -262,7 +286,7 @@ class NudgeEngine:
             if not ok:
                 self._skip("lookahead: no station with packs ready then")
                 continue
-            s1 = int(ok[0])
+            s1 = self._route(world, d, s0, ok, j, k)
             here = _km(world.drv_lat[d], world.drv_lon[d], st.lat[[s0, s1]], st.lon[[s0, s1]])
             km1 = float(here[1]) * self.circ
             seg = int(self.seg[d])
@@ -290,6 +314,161 @@ class NudgeEngine:
 
     # -------------------------------------------------------------- habits (Session 8)
 
+    def _route(self, world, d, s0, cands, j, k, firm=None, ahead=None) -> int:
+        """ADR 021: the shop with the lowest total cost, not the nearest. Cost (INR) =
+        detour minutes x price + expected queue + trust penalty + strain + wear + coins."""
+        st = world.stations
+        here = _km(world.drv_lat[d], world.drv_lon[d], st.lat, st.lon)
+        seg = int(self.seg[d])
+        full = float(world.full_soc)
+        best, bc = -1, np.inf
+        for s in cands:
+            s = int(s)
+            det = max((here[s] - here[s0]) * self.circ, 0.0) / self.kmh[seg] * 60.0
+            rho = min(self.rate[s] * self.hand_min / 60.0, 0.9)
+            queue = self.hand_min / 2.0 * rho / (1.0 - rho)
+            if self._margin50 is not None:
+                m = float(self._margin50[s, j]) - (0.0 if firm is None else float(firm[s, j]))
+            else:
+                m = sum(1 for b in world.inventory.ready[s] if world.soc[b] >= full) - k
+            c = det * self.price_min * (1.0 + self.rates.company_rupees_per_coin)
+            c += queue * self.rw["queue_rupees_per_min"]
+            c += self.rw["trust_rupees"] * float(self.bad_seen[d, s])
+            c += self.rw["strain_rupees"] * max(0.0, k + 1 - m)
+            c -= self.rw["wear_rupees"] * float(np.clip(m - (k + 1), -3.0, 3.0))
+            if ahead is not None and not ahead[s]:
+                c += 3.0 * self.price_min
+            if c < bc:
+                best, bc = s, c
+        if best >= 0:
+            self.route_n += 1
+            near = min((int(s) for s in cands), key=lambda s: here[s])
+            self.route_far += int(best != near)
+        return best
+
+    def running_late(self, world: Any, drv: int, eta_epoch: float) -> None:
+        """The driver tapped 'running late' (or said it): his own ETA."""
+        self.late_eta[int(drv)] = float(eta_epoch)
+
+    def late_check(self, world: Any) -> None:
+        """ADR 018: every 10 min. A booked driver is late if he tapped, or is stopped
+        mid-shift (GPS still, charge not falling). New arrival P10/P50; his pair goes to
+        the next customer only if a replacement can be full before his P10."""
+        if not self.ready_for or not self.bk:
+            return
+        now = world.now.timestamp()
+        lat, lon = np.asarray(world.drv_lat, float), np.asarray(world.drv_lon, float)
+        vsoc = np.asarray(world.soc[world.driver_batt], float)
+        still = (lat == self._lc_pos[0]) & (lon == self._lc_pos[1]) & (vsoc >= self._lc_soc - 0.01)
+        new_still = np.where(
+            still, np.where(np.isnan(self._still_since), now, self._still_since), np.nan
+        )
+        # learn each driver's usual mid-shift stop (his break) from the stops we see
+        h_now = world.local_hour(world.now)
+        dur = now - new_still
+        long_ = (dur >= self.late_stop) & (dur - 600.0 < self.late_stop)  # crossed just now
+        for d in np.nonzero(long_ & self._started_today)[0]:
+            self.stop_hours[int(d)].append((h_now - dur[d] / 3600.0) % 24)
+        self._still_since = new_still
+        self._lc_pos, self._lc_soc = (lat.copy(), lon.copy()), vsoc.copy()
+        st = world.stations
+        inv = world.inventory
+        hf = self.planner.cfg.hours_to_full if self.planner is not None else None
+        for d, (s, t, k, coins) in list(self.bk.items()):
+            if hf is not None and d not in self.checked and 0.0 <= t - now <= 3600.0:
+                self.checked.add(d)
+                self._ready_check(world, d, s, t, k, coins, hf, now)
+                s, t, k, coins = self.bk[d]
+            if self.late_seen.get(d) == t or t - now > 2700.0 or now > t + 1200.0:
+                continue
+            seg = int(self.seg[d])
+            km = float(_km(lat[d], lon[d], st.lat[s], st.lon[s])) * self.circ
+            travel = km / self.kmh[seg] * 3600.0
+            tap = d in self.late_eta
+            if tap:
+                p50 = self.late_eta.pop(d)
+                p10 = now + (p50 - now) * float(np.exp(-1.2816 * 0.3))
+            elif (
+                np.isfinite(self._still_since[d])
+                and now - self._still_since[d] >= self.late_stop
+                and not self._usual_stop(d, h_now - (now - self._still_since[d]) / 3600.0)
+            ):
+                rem = max(self.late_p50 - (now - self._still_since[d]), 600.0)
+                p50 = now + rem + travel
+                p10 = now + travel + 300.0
+            else:
+                continue
+            if p50 <= t + 1200.0:
+                continue
+            self.late_seen[d] = t
+            self.hab["late_detected"] += 1
+            h_avail = max((p10 - now) / 3600.0, 0.0)
+            hf = self.planner.cfg.hours_to_full if self.planner is not None else None
+            if hf is None:
+                continue
+            ready_now = [b for b in inv.charging[s] if hf(float(world.soc[b])) <= h_avail]
+            start = sorted(
+                (b for b in inv.waiting[s] if hf(float(world.soc[b])) <= h_avail),
+                key=lambda b: -float(world.soc[b]),
+            )[: len(inv.free_chargers[s])]
+            need = max(k - len(ready_now), 0)  # spare full packs are not reserved: no credit
+            if need <= len(start):
+                if world._handoff(d, p10, p50, [int(b) for b in start[:need]]):
+                    self.hab["handoffs"] += 1
+                    self.bk[d] = (s, p50, k, coins)
+                    self.late_seen[d] = p50
+            elif tap:  # only his own word is sure enough to keep a pair off the shelf longer
+                world._hold_longer(d, p50)
+                self.hab["held_longer"] += 1
+                self.bk[d] = (s, p50, k, coins)
+                self.late_seen[d] = p50
+
+    def _ready_check(self, world, d, s, t, k, coins, hf, now) -> None:
+        """45 min ahead: will his pair be full at t? Full packs not held for other bookings
+        plus packs charging that finish by t. If not, move the booking to a nearby shop
+        that has them (weighted routing), else plug packs in now and push the time."""
+        inv = world.inventory
+        full = float(world.full_soc)
+        h = max((t - 2700.0 - now) / 3600.0, 0.0)  # full by the time his pair is set aside
+
+        def avail(x: int) -> int:
+            held = sum(kk for dd, (ss, tt, kk, _) in self.bk.items() if ss == x and dd != d)
+            f = sum(1 for b in inv.ready[x] if world.soc[b] >= full)
+            c = sum(1 for b in inv.charging[x] if hf(float(world.soc[b])) <= h)
+            return f + c - held
+
+        if avail(s) >= k:
+            return
+        st = world.stations
+        dist0 = _km(st.lat[s], st.lon[s], st.lat, st.lon)
+        open_ = world.open_mask()
+        alt = [
+            int(x)
+            for x in np.nonzero(dist0 <= self.redirect_km)[0]
+            if x != s and open_[x] and avail(int(x)) >= k + 1
+        ]
+        if alt:
+            s1 = self._route(world, d, s, alt, 0, k)
+            world._move_booking(d, s1, t)
+            self.bk[d] = (s1, t, k, coins)
+            self.hab["rebooked_shop"] += 1
+            return
+        wait = sorted(inv.waiting[s], key=lambda b: -float(world.soc[b]))
+        start = wait[: max(min(len(inv.free_chargers[s]), k), 0)]
+        if start:
+            t1 = now + 3600.0 * max(hf(float(world.soc[b])) for b in start) + 2700.0
+            world._move_booking(d, s, max(t, t1), [int(b) for b in start])
+            self.bk[d] = (s, max(t, t1), k, coins)
+            self.hab["rebooked_time"] += 1
+
+    def _usual_stop(self, d: int, h0: float) -> bool:
+        """A stop starting within an hour of his usual break (seen on 2+ days) is a break."""
+        hs = self.stop_hours.get(d, [])
+        if len(hs) < 3:
+            return False
+        med = float(np.median(hs[:-1]))
+        return abs((h0 - med + 12) % 24 - 12) <= 1.0
+
     def _heading(self, world: Any) -> None:
         lat, lon = np.asarray(world.drv_lat, float), np.asarray(world.drv_lon, float)
         self._head = (lat - self._prev_pos[0], (lon - self._prev_pos[1]) * 0.877)
@@ -310,7 +489,6 @@ class NudgeEngine:
         h_now = world.local_hour(world.now)
         t_now = world.now.timestamp()
         firm = self._firm_now(t_now, self._margin50.shape)
-        mean_tr = max(float(self.traffic.mean()), 1e-6)
         for d in np.nonzero(np.isfinite(live) & (live >= 1.0) & (live <= 3.0))[0]:
             d = int(d)
             if d in self.bk or d in self.slots or self.bk_today[d] or self.la_today[d]:
@@ -326,18 +504,14 @@ class NudgeEngine:
             seg = int(self.seg[d])
             dlat, dlon = st.lat - world.drv_lat[d], (st.lon - world.drv_lon[d]) * 0.877
             ahead = dlat * self._head[0][d] + dlon * self._head[1][d] >= 0.0
-            best, score = -1, np.inf
-            for s in np.nonzero(dist0 <= self.redirect_km)[0]:
-                s = int(s)
-                if not (open_[s] and world.open_h[s] <= hod < world.close_h[s]):
-                    continue
-                if self._margin50[s, j] - firm[s, j] < k + 1:  # promise: ready then
-                    continue
-                det = (here[s] - here[s0]) * self.circ / self.kmh[seg] * 60.0
-                sc = det + (0.0 if ahead[s] else 3.0) + 2.0 * (self.traffic[s] / mean_tr - 1.0)
-                sc -= 0.3 * min(self._margin50[s, j] - firm[s, j], 6.0)
-                if sc < score:
-                    best, score = s, sc
+            ok = [
+                int(s)
+                for s in np.nonzero(dist0 <= self.redirect_km)[0]
+                if open_[s]
+                and world.open_h[s] <= hod < world.close_h[s]
+                and self._margin50[s, j] - firm[s, j] >= k + 1  # promise: ready then
+            ]
+            best = self._route(world, d, s0, ok, j, k, firm, ahead) if ok else -1
             if best < 0:
                 self._skip("booking: no shop with packs ready then")
                 continue
@@ -384,6 +558,7 @@ class NudgeEngine:
 
     def booking_outcome(self, world: Any, drv: int, kept: bool, s: int) -> None:
         d = int(drv)
+        self.checked.discard(d)
         b = self.bk.pop(d, None)
         if kept:
             self.rel_a[d] += 1
@@ -452,6 +627,7 @@ class NudgeEngine:
         return False
 
     def broken_promise(self, world: Any, drv: int, kind: str, station: int) -> None:
+        self.bad_seen[int(drv), int(station)] += 1
         self.broken.append(
             {
                 "day": self._day(world) - self.day0,
@@ -522,7 +698,7 @@ class NudgeEngine:
             ]
             if not ok:
                 return self._skip("redirect: no nearby station with stock")
-            s1 = int(ok[0])
+            s1 = self._route(world, d, s0, ok, 0, k)
             here = _km(world.drv_lat[d], world.drv_lon[d], st.lat[[s0, s1]], st.lon[[s0, s1]])
             km1 = float(here[1]) * self.circ
             if not reserve_ok(soc, self.pct_km[seg], km1, self.guard.reserve_pct):
@@ -568,6 +744,9 @@ class NudgeEngine:
 
     def _make(self, world, d, kind, minutes, soc, soc_after, k, plan) -> dict | None:
         coins, testing = self._coins(d, minutes, kind)
+        if kind in ("booking", "slot"):  # ADR 019: coins taper as the habit forms
+            share = max(self.taper[1], 1.0 - self.taper[0] * len(self.kept.get(d, [])))
+            coins = max(int(round(coins * share)), 1)
         value = self.value[kind] * (k if kind == "evening" else 1)
         cost = self.rates.company_rupees_per_coin
         if not testing and coins * cost > value:
@@ -648,4 +827,9 @@ class NudgeEngine:
             "company_cost_rupees": round(self.book.company_cost_rupees(), 1),
             "budget_left_rupees": round(self.budget, 1),
             "skips": dict(sorted(self.skips.items(), key=lambda kv: -kv[1])),
+            "routing": {
+                "decisions": self.route_n,
+                "not_nearest": self.route_far,
+                "not_nearest_share": round(self.route_far / max(self.route_n, 1), 3),
+            },
         }

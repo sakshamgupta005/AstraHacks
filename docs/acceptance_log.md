@@ -133,3 +133,63 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 | rain | 13 | 30.8 | 2.85 |
 | power cut | 19 | 2.2 | 1.37 |
 - **Frozen at eee6cd9** (operating point level 1). B5-B7 on 11042-15042 and the two-year projection not run yet: fraud planting and stock moves are written (src/bg/learn/fraud.py, stock_moves.py) but not wired into the world.
+
+## Session A, step 1: rules fixed before any Guardian result (2026-12-18)
+- **Run length:** 5k x 21 days. Steady state = after day 14 (local midnights), whole run
+  also reported. The oracle floor is now computed in every run, so the ceiling and
+  Guardian's cut are measured the same way, both whole-run and steady-state.
+- **Normal vs stress (ADR 023):** baseline runs on seeds 43-52 (data/sim_v2/sa). Tukey fence
+  (Q3 + 1.5 IQR): stranding above **40.2 per 1,000 driver-days**, or station-days starting
+  below half a day of packs above **21.7 %**. Baseline stranding per 1k driver-days:
+  43 10.7, 44 7.9, 45 8.5, 46 3.4, 47 10.9, **48 138.1**, 49 3.0, 50 21.4, 51 2.2, 52 32.6.
+  Low-stock share 0-10 % everywhere. **Stress world: seed 48.** Normal: 43-47, 49-52.
+- **Queue calibration:** handover 2.0 min mean (Battery Smart: "under two minutes";
+  Shaastra: "under five"), lognormal CV 0.5; staff 2 at stations with more chargers than the
+  median, 1 elsewhere. Baseline P90 wait over all visits 0.0-0.3 min, but at peak
+  0.8-1.6 min network-wide and 1.5-4.7 min at the busiest station (max single wait
+  5-12 min). Load is low: ~1,000 drivers over 30 stations, ~25 visits a station-day,
+  against ~40 swaps a day at a real partner station, so all-day waits stay short.
+- **Oracle ceiling (baselines, whole run):** 42.8-44.5 % wear cut.
+
+## Session A, steps 2-3: frontier, oracle-check fix, operating point (2026-12-19)
+- **Attempt 1 (logged, voided):** first frontier chain ran "spot" with habits on (params
+  default 1), so spot equalled full. Stopped, spot fixed to `nudge.habits=0`, those runs
+  deleted; baselines kept.
+- **Pass 1** (seeds 43-45, levels 1-15 x off/spot/full): data/sim_v2/sa/pass1.md. Only
+  level 1 passed under the original oracle check.
+- **Pass 2** (seeds 43-52, levels 1-8): data/sim_v2/sa/pass2.md.
+- **Oracle-check fix (before choosing a level).** The original check flagged a run as
+  beating the oracle if its day 14-21 wear was below the *baseline's* day 14-21 floor. It
+  fired on most runs, nudges-off included (e.g. level 4 off on 9 of 10 seeds, by 1-7 %).
+  No run ever went below its *own* floor (whole run or steady state) or below the baseline
+  floor over the whole run. Cause: by day 14 a policy run's packs sit at other charge
+  states than the baseline's, so the baseline's steady-state floor is not a bound for it.
+  New check: whole run vs baseline floor, and whole run and steady state vs the run's own
+  floor (scripts/frontier.py). Pass rules otherwise unchanged. Under it no run beats the
+  oracle. Consequence: steady-state "share of ceiling" can read above 100 % against the
+  baseline's ceiling; whole-run share is the one to quote.
+- **Operating point: level 4** (cover quantile 0.80), full habit system, per-shop cover,
+  full shop compliance. Levels passing both rules: 1, 3, 4 (2 fails stranding 240 vs 235;
+  5+ fail partial handouts). Normal worlds (9 seeds), level 4 full vs nudges off at the same
+  level: wear cut 40.4 % vs 41.0 % whole run (92 % vs 94 % of ceiling 43.7 %), steady
+  45.5 % vs 45.8 %; partial handouts 14.97 vs 19.05 per 1k (baseline 13.86); stranded 223
+  vs 223 (baseline 235); peak P90 wait 0.2 vs 1.3 min, busiest station 1.7 vs 2.9 min.
+  So the planner level sets the wear cut; the nudges buy service (fewer partial packs,
+  shorter peaks) for about 1 point of wear. Stress world (48): stranded 3107 vs baseline
+  2904 (limit 3194), partial 54 vs 29 (no partial limit under stress).
+- **Level 4 full, other numbers (normal):** offers 4.5 per driver-week, booking yes 57 %,
+  no-show 10 %, 241 standing slots, handoffs 3.6/day, broken reservations 6.2 per run,
+  not-nearest routing 4 %, field-team station-days 127, full packs held 684 (baseline
+  2,947); coins INR 30,150 vs wear saving INR 400,154 per run; coins per driver by week
+  285 / 161 / 124 (INR 13.6 / 7.7 / 5.9, taper working); network shop revenue +2.6 %;
+  worst shop -42 % income (points INR 20/day vs loss INR 30/day); 3.0 shops per run lose
+  over 10 %, 2.8 of them structurally weak. Runs are 21 days, so "per month" is not yet
+  measurable (Session B year world).
+- **Reactive shops (full_compliance=0, seeds 43-45, levels 1-15, data/sim_v2/sa_react):**
+  no level passes. Level 1 partial 12.3 vs limit 10.5 (baseline 9.5); level 4 16.2. Shops
+  that react to instructions cost partial handouts at every level. Open for review.
+- **Shared reserve at level 4 (data/sim_v2/sa_sh15, sa_sh3):** 1.5 km finds a cluster on 2
+  of 10 seeds, 3 km on 9. Effect vs per-shop cover: wear -0.3 % to +0.8 %, full packs held
+  -12 to +15, stranding -59 to +80 per seed. 1.5 km passes (same as without), 3 km fails
+  normal stranding (241 vs 235). Kept off.
+- **No run beats the oracle** (corrected check), all 48 pass 2 rows, reactive and shared.

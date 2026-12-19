@@ -38,6 +38,15 @@ class Ripples:
         self.staff = np.where(nch > np.median(nch), int(S("queue.staff_big")), 1)
         self.free_at = [np.zeros(int(k)) for k in self.staff]
         self.hand_s = S("queue.handover_min") * 60.0
+        cv = S("queue.handover_cv")
+        self.hand_sd = float(np.sqrt(np.log(1.0 + cv * cv)))
+        self.rng_q = np.random.default_rng((w.seed, 7404))
+        self.full_comp = bool(float(w.p("scheduler.full_compliance")))
+        self._h = 0
+        self.wait_hs: list[tuple[float, int, int]] = []  # (local hour, station, wait min x100)
+        self.follow = np.zeros(n_s)  # today's plan decisions followed / made, per shop
+        self.decide = np.zeros(n_s)
+        self.follow_hist: list[np.ndarray] = []
         self.tol = S("queue.tolerance_min") * np.exp(
             S("queue.tolerance_sd_log") * rng.standard_normal(n_d)
         )
@@ -76,7 +85,10 @@ class Ripples:
 
     def serve(self, s: int, el: float, k: int, prio: bool) -> float:
         i = int(np.argmin(self.free_at[s]))
-        dur = self.hand_s + 60.0 * (k - 1)
+        m = self.hand_s * float(
+            np.exp(self.hand_sd * self.rng_q.standard_normal() - 0.5 * self.hand_sd**2)
+        )
+        dur = m + 60.0 * (k - 1)
         if prio:  # booked: served first, everyone behind waits a little longer
             self.free_at[s][i] = max(el, self.free_at[s][i]) + dur
             w = 0.0
@@ -85,6 +97,7 @@ class Ripples:
             self.free_at[s][i] = start + dur
             w = (start - el) / 60.0
         self.waits.append(w)
+        self.wait_hs.append((self._h, s, w))
         self.v_today[s] += 1
         return w
 
@@ -92,6 +105,15 @@ class Ripples:
 
     def hourly(self, w) -> None:
         inv, full = w.inventory, w.full_soc
+        self._h = int(w.local_hour(w.now))
+        if self.full_comp:  # shops follow the plan exactly: no leak, no hoarding
+            for s in range(len(self.staff)):
+                stock = len(inv.ready[s]) + len(inv.charging[s]) + len(inv.waiting[s])
+                if stock:
+                    self.full_acc[s] += sum(1 for b in inv.ready[s] if w.soc[b] >= full) / stock
+                    self.full_n[s] += 1
+            self._activate(w)
+            return
         m = w.open_mask()
         for s in np.nonzero(m)[0]:
             s = int(s)
@@ -108,6 +130,8 @@ class Ripples:
                 key = float(w.returned_at[b])
                 if self.decided.get(b, (None,))[0] != key:  # a new return: decide once
                     self.decided[b] = (key, bool(w.rng_v2.random() < self.comp[s]))
+                    self.decide[s] += 1
+                    self.follow[s] += self.decided[b][1] and not self.hoard[s]
                 if self.hoard[s] or not self.decided[b][1]:
                     w._shop_plug(b)
         self._activate(w)
@@ -119,7 +143,11 @@ class Ripples:
         if self.v_today.any():
             self.v_hist.append(self.v_today.copy())
         self.v_today[:] = 0.0
-        if len(self.v_hist) >= 3:
+        self.follow_hist.append(
+            np.where(self.decide > 0, self.follow / np.maximum(self.decide, 1), 1.0)
+        )
+        self.follow[:], self.decide[:] = 0.0, 0.0
+        if len(self.v_hist) >= 3 and not self.full_comp:
             self._react(w)
         self.comp_log.append(float(self.comp.mean()))
         self.hoard_log.append(int(self.hoard.sum()))
@@ -271,7 +299,34 @@ class Ripples:
                 "per_hop": [round(x, 2) for x in per],
             }
         w = np.array(self.waits) if self.waits else np.zeros(1)
+        pk = [
+            (st, x)
+            for h, st, x in self.wait_hs
+            if S("swaps.peak_morning_start_h") <= h < S("swaps.peak_morning_end_h")
+            or S("swaps.peak_evening_start_h") <= h < S("swaps.peak_evening_end_h")
+        ]
+        pw = np.array([x for _, x in pk]) if pk else np.zeros(1)
+        by_s = defaultdict(list)
+        for st, x in pk:
+            by_s[st].append(x)
+        busiest = max(by_s, key=lambda k: len(by_s[k])) if by_s else -1
         return {
+            "queue_model": {
+                "handover_min_mean": round(self.hand_s / 60.0, 2),
+                "handover_cv": S("queue.handover_cv"),
+                "staff_per_station": [int(x) for x in self.staff],
+            },
+            "wait_p90_peak_min": round(float(np.percentile(pw, 90)), 2),
+            "wait_mean_peak_min": round(float(pw.mean()), 2),
+            "busiest_station_peak": {
+                "station": int(busiest),
+                "visits": len(by_s.get(busiest, [])),
+                "wait_p90_min": round(float(np.percentile(by_s[busiest], 90)), 2)
+                if busiest >= 0
+                else 0.0,
+                "wait_max_min": round(float(np.max(by_s[busiest])), 2) if busiest >= 0 else 0.0,
+            },
+            "shop_follow_daily": [[round(float(x), 3) for x in r] for r in self.follow_hist],
             "cascades": out,
             "wait_mean_min": round(float(w.mean()), 2),
             "wait_p90_min": round(float(np.percentile(w, 90)), 2),

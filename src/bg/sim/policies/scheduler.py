@@ -28,6 +28,7 @@ Why: calendar ageing at 100 % SoC is 2.3-3.3x that at a 20-30 % returned SoC
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -104,6 +105,12 @@ class OvernightScheduler(BaselinePolicy):
         # Session 8: booked arrivals (bookings, standing slots) from the nudge engine,
         # (station, hour from now) -> packs; near-certain demand, kept out of the P50 stream
         self.firm: np.ndarray | None = None
+        # Session A: shared reserve across nearby shops; field-team flags (ADR 019)
+        self.shared_km = float(params("scheduler.shared_reserve_km"))
+        self.field_ratio = float(params("scheduler.field_ratio"))
+        self.field_hours: set[tuple[int, int, int]] = set()
+        self.clusters: list[list[int]] = []
+        self._cfg_s: dict[int, SchedulerConfig] = {}
 
     # ---------------------------------------------------------------- helpers
 
@@ -125,6 +132,24 @@ class OvernightScheduler(BaselinePolicy):
             self._seen_open = np.zeros(world.stations.n, dtype=bool)
             self._open_day = -1
             self._early_day = np.full(world.drivers.n, -1)
+            if self.shared_km > 0:  # union of shops within shared_km of each other
+                st = world.stations
+                d = (
+                    np.hypot(
+                        st.lat[:, None] - st.lat[None], (st.lon[:, None] - st.lon[None]) * 0.877
+                    )
+                    * 111.0
+                )
+                lab = list(range(st.n))
+                for i in range(st.n):
+                    for j in range(i + 1, st.n):
+                        if d[i, j] <= self.shared_km:
+                            a, b = lab[i], lab[j]
+                            lab = [a if x == b else x for x in lab]
+                groups: dict[int, list[int]] = {}
+                for i, g in enumerate(lab):
+                    groups.setdefault(g, []).append(i)
+                self.clusters = [g for g in groups.values() if len(g) > 1]
 
     def hours_to_full(self, soc: float) -> float:
         return self.cfg.hours_to_full(soc)
@@ -229,12 +254,39 @@ class OvernightScheduler(BaselinePolicy):
             L = min(clean.shape[1], self.firm.shape[1])
             clean[:, :L] = np.maximum(clean[:, :L] - self.firm[:, :L], 0.0)
         prof = self._noisy(clean)
+        self._shared(prof)
+        self._field(world, now, prof)
         self._valve(world, now, clean)
         self._queue = {
             s: self._deadline_plan(world, now, s, prof[s]) for s in range(world.stations.n)
         }
         if self.cfg.t2_start > 0:
             self._t2_pauses(world, now, prof)
+
+    def _shared(self, prof: np.ndarray) -> None:
+        """Shared reserve: a cluster's spare (pooled P90 above the P50s) sits at its
+        busiest shop; the others cover their P50 and nearby drivers are steered over."""
+        self._cfg_s = {}
+        for g in self.clusters:
+            m = prof[g].sum(axis=1)
+            v = self.cfg.phi * m + self.cfg.phi0
+            h = g[int(np.argmax(m))]
+            z_h = self.cfg.z * float(np.sqrt(v.sum())) / float(np.sqrt(v[g.index(h)]))
+            for s in g:
+                self._cfg_s[s] = replace(self.cfg, z=z_h if s == h else 0.0)
+
+    def _field(self, world: World, now: datetime, prof: np.ndarray) -> None:
+        """Field-team call (dashboard only, no money): outside the safety valve, a station
+        charging more than field_ratio x its forecast need over the planning window."""
+        key_d, key_h = self._local_day(world, now), int(world.local_hour(now))
+        firm = 0.0 if self.firm is None else self.firm.sum(axis=1)
+        for s in range(world.stations.n):
+            if s in self.valve_on:
+                continue
+            n = len(world.inventory.charging[s])
+            need = float(prof[s].sum()) + (0.0 if np.isscalar(firm) else float(firm[s]))
+            if n > self.field_ratio * max(need, 1.0):
+                self.field_hours.add((s, key_d, key_h))
 
     def _t2_pauses(self, world: World, now: datetime, prof: np.ndarray) -> None:
         """T2: a charging spare (beyond the cover) whose chance of being needed within its
@@ -276,7 +328,10 @@ class OvernightScheduler(BaselinePolicy):
             )
             firm = 0.0 if self.firm is None else float(self.firm[s, :k].sum())
             on, why = valve_needed(
-                full + soon, float(prof[s, :k].sum()) + firm, self.pair_share(s), self.cfg
+                full + soon,
+                float(prof[s, :k].sum()) + firm,
+                self.pair_share(s),
+                self._cfg_s.get(s, self.cfg),
             )
             why = why.replace("next hour", f"next {k} h (incl. packs on charge)")
             if on != (s in self.valve_on):
@@ -374,7 +429,11 @@ class OvernightScheduler(BaselinePolicy):
             L = min(len(prof), self.firm.shape[1])
             firm[:L] = self.firm[s, :L]
         plan = plan_station(
-            self.station_state(world, now, s), prof, self.cfg, self.pair_share(s), firm
+            self.station_state(world, now, s),
+            prof,
+            self._cfg_s.get(s, self.cfg),
+            self.pair_share(s),
+            firm,
         )
         key = (s, self._local_day(world, now), int(world.local_hour(now)))
         self.planned_hours.add(key)
@@ -423,6 +482,9 @@ class OvernightScheduler(BaselinePolicy):
             "planned_station_hours": len(self.planned_hours),
             "fallback_station_hours": len(self.fallback_hours),
             "fallback_station_hours_bound_now": len(self.fallback_now_hours),
+            "field_team_station_hours": len(self.field_hours),
+            "field_team_station_days": len({(s, d) for s, d, _ in self.field_hours}),
+            "shared_clusters": [[int(x) for x in g] for g in self.clusters],
             "fallback_by_station": dict(sorted(by_station.items())),
             "fallback_by_local_hour": [
                 sum(1 for k in self.fallback_hours if k[2] == h) for h in range(24)

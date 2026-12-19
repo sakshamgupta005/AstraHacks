@@ -31,6 +31,16 @@ HIDDEN = frozenset(
         "slot",
         "reliab",
         "reserved",
+        "pause_from",
+        "pause_to",
+        "lapsed",
+        "late_stats",
+        "life_stats",
+        "ewa_A",
+        "ewa_N",
+        "kept_n",
+        "handoff_days",
+        "broken_diag",
     }
 )
 DRIVER_VISIBLE = frozenset({"n", "home", "segment"})  # registration records

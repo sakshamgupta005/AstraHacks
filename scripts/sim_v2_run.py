@@ -20,7 +20,7 @@ import numpy as np
 from bg.common.config import load_params, load_sim_config, project_root
 from bg.sim.policies.baseline import BaselinePolicy
 from bg.sim.policies.scheduler import OvernightScheduler
-from bg.sim.world import World
+from bg.sim.world import World, elapsed_s
 
 
 def run(
@@ -86,7 +86,7 @@ def run(
     # its return charge and been charged at the last possible minute (unlimited chargers,
     # perfect knowledge of every arrival). Avoidable = calendar wear a shelf pack takes
     # above what it would take at its return charge.
-    floor_on = world_kind == "v2" and policy == "baseline"
+    floor_on = world_kind == "v2"  # every run: its own oracle floor (Session A, step 1)
     excess = 0.0
     if floor_on:
         from bg.sim.aging_truth import calendar_rate
@@ -96,6 +96,10 @@ def run(
         typ = float(params("drivers.swap_threshold_soc_mean"))
         on_st = w.station >= 0
         w.ret_soc[on_st] = np.minimum(w.soc[on_st], typ)
+    daily: list[dict] = []  # cumulative at each local midnight (whole run vs steady state)
+    full_held, n_held = 0.0, 0
+    hr_last = int(w.local_hour(w.now)) if world_kind == "v2" else -1
+    dl_last = w._ld() if world_kind == "v2" else -1
     for _ in range(steps):
         if floor_on:
             sq0 = np.sqrt(w.truth.tau)
@@ -107,6 +111,35 @@ def run(
                 lo = np.minimum(w.ret_soc[m], w.soc[m])
                 ex = calendar_rate(w.temp[m], w.soc[m], ap) - calendar_rate(w.temp[m], lo, ap)
                 excess += 100.0 * float((ex * (np.sqrt(w.truth.tau[m]) - sq0[m])).sum())
+        if world_kind == "v2":
+            hh = int(w.local_hour(w.now))
+            if hh != hr_last:  # hourly: full packs held on shelves, network-wide
+                hr_last = hh
+                fs = float(w.full_soc)
+                full_held += sum(
+                    1 for x in range(w.stations.n) for b in w.inventory.ready[x] if w.soc[b] >= fs
+                )
+                n_held += 1
+            if w._ld() != dl_last:
+                dl_last = w._ld()
+                inv = w.inventory
+                stock = np.array(
+                    [
+                        len(inv.ready[x]) + len(inv.charging[x]) + len(inv.waiting[x])
+                        for x in range(w.stations.n)
+                    ]
+                )
+                daily.append(
+                    {
+                        "el_d": round(elapsed_s(w) / 86400.0, 3),
+                        "wear": round(float(wear), 3),
+                        "floor": round(float(wear - excess), 3),
+                        "stranded": int(w.counters.stranded),
+                        "partial": int(w.counters.partial_swaps),
+                        "pairs": int(w.v2["packs_moved"] - w.v2["visits"]),
+                        "stock": stock.tolist(),
+                    }
+                )
         if telemetry:
             day_wear += w.last_wear
             h = int(w.local_hour(w.now))
@@ -179,6 +212,23 @@ def run(
                     days_on[v["ts"][:10]] = days_on.get(v["ts"][:10], 0) + 1
             meta["valve_on_per_day"] = days_on
         meta["ripples"] = w.ripple.summary()
+        meta["daily"] = daily
+        la, lo = w.stations.lat, w.stations.lon
+        dk = np.hypot(la[:, None] - la[None], (lo[:, None] - lo[None]) * 0.877) * 111.0
+        np.fill_diagonal(dk, np.inf)
+        meta["station_nearest_km"] = [round(float(x), 2) for x in dk.min(axis=1)]
+        meta["full_held_mean"] = round(full_held / max(n_held, 1), 1)
+        meta["shop_visits_daily"] = [r.astype(int).tolist() for r in w.ripple.v_hist] + [
+            w.ripple.v_today.astype(int).tolist()
+        ]
+        meta["late"] = w.late_stats | {"handoffs_by_day": w.handoff_days, "diag": w.broken_diag}
+        meta["life"] = w.life_stats
+        if policy == "scheduler":
+            meta["planner"] = {
+                k: v
+                for k, v in pol.stats().items()
+                if k in ("field_team_station_hours", "field_team_station_days", "shared_clusters")
+            }
         meta["bookings_sim"] = w.book_stats
         cnt = np.bincount(st_v, minlength=w.stations.n).astype(float)
         cs = np.sort(cnt)

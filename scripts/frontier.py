@@ -1,4 +1,4 @@
-"""Session 8 frontier experiment: reserve dial x nudge policy.
+"""Frontier experiment (Session 8, rebuilt in Session A): reserve dial x nudge policy.
 
     python scripts/frontier.py run <root> --seeds 43 44 45 [--levels 1-15] [--policies ...]
     python scripts/frontier.py report <root> --seeds 43 44 45
@@ -39,11 +39,12 @@ LEVELS = {
 }
 POL = {
     "off": ["--nudges", "off"],
-    "spot": ["--nudges", "learn"],
+    "spot": ["--nudges", "learn", "--set", "nudge.habits=0"],
     "full": ["--nudges", "learn", "--set", "nudge.habits=1"],
 }
 PACK_RUPEES_PER_POINT = 20000.0 / 20.0  # pack cost / (100 - EOL 80 %) per % SoH point
 COIN_RUPEES = None  # filled from params
+POINTS_PER_DAY = 20.0  # shop points per shop-day at full plan compliance (params)
 
 
 def level_args(lv: int) -> list[str]:
@@ -108,6 +109,55 @@ def run(root: Path, todo, workers: int) -> None:
     print(f"wall {time.time() - t0:.0f} s")
 
 
+WARM = 14  # warm-up days excluded from the steady state (Session A, step 1)
+SHOP_RUPEES = 55.0  # partner operator's share per swap (sources.yaml economics)
+
+
+def _ss(m: dict, key: str) -> float:
+    """Steady-state amount of a cumulative daily series: after day WARM to the end."""
+    d = m["daily"]
+    end = m[{"wear": "truth_wear", "floor": "floor_wear"}[key]]
+    return end - d[WARM - 1][key] if len(d) > WARM else float("nan")
+
+
+def driver_days(m: dict) -> float:
+    return m["drivers"] * m["days"]
+
+
+def low_stock_share(m: dict) -> float:
+    """Station-days starting with less than half a day of packs (stock / mean daily out)."""
+    v = np.array(m["shop_visits_daily"], float)
+    ppv = m["v2"]["packs_moved"] / max(m["v2"]["visits"], 1)
+    out = v.mean(axis=0) * ppv
+    st = np.array([x["stock"] for x in m["daily"]], float)
+    if st.size == 0:
+        return 0.0
+    return float((st < 0.5 * np.maximum(out, 1e-9)).mean())
+
+
+def classify(root: Path, seeds) -> dict:
+    """ADR 023: normal vs stress worlds from the BASELINE runs only (Tukey fence)."""
+    rows = {}
+    for s in seeds:
+        b = json.loads((root / f"base_{s}" / "meta.json").read_text())
+        rows[s] = {
+            "stranded_per_1k_dd": 1000.0 * b["stranded"] / driver_days(b),
+            "low_stock_share": low_stock_share(b),
+        }
+    out = {}
+    for k in ("stranded_per_1k_dd", "low_stock_share"):
+        x = np.array([r[k] for r in rows.values()])
+        q1, q3 = np.percentile(x, [25, 75])
+        out[k] = float(q3 + 1.5 * (q3 - q1))
+    stress = [
+        s
+        for s, r in rows.items()
+        if r["stranded_per_1k_dd"] > out["stranded_per_1k_dd"]
+        or r["low_stock_share"] > out["low_stock_share"]
+    ]
+    return {"threshold": out, "seeds": rows, "stress": stress}
+
+
 def metrics(d: Path, b: dict) -> dict:
     m = json.loads((d / "meta.json").read_text())
     n = m.get("nudges", {})
@@ -115,6 +165,9 @@ def metrics(d: Path, b: dict) -> dict:
     wb, fl = b["truth_wear"], b["floor_wear"]
     ceil = (wb - fl) / wb
     cut = 1 - m["truth_wear"] / wb
+    wb_ss, fl_ss, w_ss = _ss(b, "wear"), _ss(b, "floor"), _ss(m, "wear")
+    ceil_ss = (wb_ss - fl_ss) / wb_ss
+    cut_ss = 1 - w_ss / wb_ss
     hab = n.get("habits", {})
     bs = m["bookings_sim"]
     shown = bs["kept"] + bs["no_show"] + bs["elsewhere"]
@@ -122,13 +175,38 @@ def metrics(d: Path, b: dict) -> dict:
     coins = n.get("coins_paid", 0)
     cas = rp["cascades"]
     ev = sum(v["events"] for v in cas.values())
+    # shop fairness: swap income vs the same seed's baseline, points for following the plan
+    gv = np.array(m["shop_visits_daily"], float).sum(axis=0)
+    bv = np.array(b["shop_visits_daily"], float).sum(axis=0)
+    dlt = (gv - bv) / np.maximum(bv, 1.0)
+    loss_day = np.maximum(bv - gv, 0.0) * SHOP_RUPEES / days
+    fol = np.array(rp["shop_follow_daily"], float)
+    pts_day = (fol.mean(axis=0) if fol.size else np.ones_like(gv)) * POINTS_PER_DAY
+    worst = int(np.argmin(dlt))
+    near = np.array(b.get("station_nearest_km", [0.0] * len(gv)))
+    weak = (bv < 0.5 * np.median(bv)) | (near > 5.0)
+    losers = [int(x) for x in np.nonzero(dlt < -0.10)[0]]
+    late = m.get("late", {})
     return {
         "wear_cut": 100 * cut,
         "ceiling_share": 100 * cut / ceil,
+        "wear_cut_ss": 100 * cut_ss,
+        "ceiling_ss": 100 * ceil_ss,
+        "ceiling_share_ss": 100 * cut_ss / ceil_ss,
+        # Oracle check (fixed Session A, before choosing a level): whole run vs the baseline
+        # floor, and every window vs the run's OWN floor. Not steady state vs the baseline's
+        # floor: by day 14 a policy run's packs sit at other states than the baseline's, so
+        # the baseline's day 14-21 floor is not a bound for it (see acceptance log).
+        "beats_oracle": float(
+            m["truth_wear"] < fl or m["truth_wear"] < m["floor_wear"] or w_ss < _ss(m, "floor")
+        ),
         "partial": m["partial_per_1k_pairs"],
         "stranded": m["stranded"],
+        "stranded_1k_dd": 1000.0 * m["stranded"] / driver_days(m),
         "wait_mean": rp["wait_mean_min"],
         "wait_p90": rp["wait_p90_min"],
+        "wait_p90_peak": rp["wait_p90_peak_min"],
+        "wait_p90_busiest": rp["busiest_station_peak"]["wait_p90_min"],
         "offers_dw": n.get("offers", 0) / drv / (days / 7),
         "book_acc": hab.get("booking_yes", 0) / max(hab.get("booking_offers", 0), 1),
         "no_show": bs["no_show"] / max(shown, 1),
@@ -140,78 +218,150 @@ def metrics(d: Path, b: dict) -> dict:
         "gini": m["traffic_gini"],
         "cascade": sum(v["mean_size"] * v["events"] for v in cas.values()) / max(ev, 1),
         "broken": n.get("broken_promises", 0),
+        "handoffs_day": late.get("handoffs", 0) / days,
+        "late": late.get("late", 0),
+        "broken_res": late.get("broken", 0),
+        "not_nearest": n.get("routing", {}).get("not_nearest_share", 0.0),
+        "field_days": m.get("planner", {}).get("field_team_station_days", 0),
+        "full_held": m.get("full_held_mean", float("nan")),
+        "net_revenue": 100 * (gv.sum() - bv.sum()) / max(bv.sum(), 1.0),
+        "worst_shop_delta": 100 * float(dlt[worst]),
+        "worst_shop": worst,
+        "worst_loss_day": float(loss_day[worst]),
+        "worst_points_day": float(pts_day[worst]),
+        "shops_points_short": int((pts_day < loss_day).sum()),
+        "shops_losing_10": len(losers),
+        "losers_weak": int(weak[losers].sum()) if losers else 0,
+        "coin_rupees_drv_week": {
+            int(k): v * COIN_RUPEES / drv for k, v in n.get("coins_by_week", {}).items()
+        },
         "coins_by_week": n.get("coins_by_week", {}),
         "slot_share_by_day": n.get("slot_share_by_day", {}),
         "habit_strength": n.get("habit_strength", 0.0),
     }
 
 
+def _mean(ms, k):
+    return float(np.mean([x[k] for x in ms])) if ms else float("nan")
+
+
 def report(root: Path, seeds, levels, policies, tag: str) -> dict:
-    global COIN_RUPEES
+    global COIN_RUPEES, POINTS_PER_DAY
     from bg.common.config import load_params
     from bg.learn.coins import CoinRates
 
-    COIN_RUPEES = CoinRates.from_params(load_params()).company_rupees_per_coin
+    prm = load_params()
+    COIN_RUPEES = CoinRates.from_params(prm).company_rupees_per_coin
+    POINTS_PER_DAY = float(prm("coins.shop_points_plan"))  # x INR 1 per point (assumption)
+    cls_f = root / "stress.json"
+    cls = json.loads(cls_f.read_text()) if cls_f.exists() else {"stress": [], "threshold": {}}
+    stress = set(cls["stress"]) & set(seeds)
+    groups = {"normal": [s for s in seeds if s not in stress], "stress": sorted(stress)}
     base = {s: json.loads((root / f"base_{s}" / "meta.json").read_text()) for s in seeds}
     rows: dict = {}
     for lv in levels:
         for p in policies:
-            ms = [
-                metrics(root / f"L{lv:02d}_{p}_{s}", base[s])
+            ms = {
+                s: metrics(root / f"L{lv:02d}_{p}_{s}", base[s])
                 for s in seeds
                 if (root / f"L{lv:02d}_{p}_{s}" / "meta.json").exists()
-            ]
+            }
             if ms:
-                rows[(lv, p)] = {
-                    k: float(np.mean([x[k] for x in ms]))
-                    for k in ms[0]
-                    if not isinstance(ms[0][k], dict)
-                } | {"runs": ms}
-    bl = {
-        "partial": float(np.mean([base[s]["partial_per_1k_pairs"] for s in seeds])),
-        "stranded": float(np.mean([base[s]["stranded"] for s in seeds])),
-        "wait_p90": float(np.mean([base[s]["ripples"]["wait_p90_min"] for s in seeds])),
-        "wait_mean": float(np.mean([base[s]["ripples"]["wait_mean_min"] for s in seeds])),
-        "ceiling": float(
-            np.mean([100 * (1 - base[s]["floor_wear"] / base[s]["truth_wear"]) for s in seeds])
-        ),
-        "gini": float(np.mean([base[s]["traffic_gini"] for s in seeds])),
-        "compliance": float(np.mean([base[s]["ripples"]["shop_compliance_mean"] for s in seeds])),
-    }
+                rows[(lv, p)] = {g: [ms[s] for s in ss if s in ms] for g, ss in groups.items()}
+                rows[(lv, p)]["all"] = list(ms.values())
+
+    def bl_of(ss):
+        bb = [base[s] for s in ss]
+        if not bb:
+            return None
+        return {
+            "partial": float(np.mean([b["partial_per_1k_pairs"] for b in bb])),
+            "stranded": float(np.mean([b["stranded"] for b in bb])),
+            "stranded_1k_dd": float(np.mean([1000 * b["stranded"] / driver_days(b) for b in bb])),
+            "wait_p90": float(np.mean([b["ripples"]["wait_p90_min"] for b in bb])),
+            "wait_p90_peak": float(np.mean([b["ripples"]["wait_p90_peak_min"] for b in bb])),
+            "wait_mean": float(np.mean([b["ripples"]["wait_mean_min"] for b in bb])),
+            "ceiling": float(np.mean([100 * (1 - b["floor_wear"] / b["truth_wear"]) for b in bb])),
+            "ceiling_ss": float(
+                np.mean([100 * (1 - _ss(b, "floor") / _ss(b, "wear")) for b in bb])
+            ),
+            "gini": float(np.mean([b["traffic_gini"] for b in bb])),
+            "full_held": float(np.mean([b.get("full_held_mean", np.nan) for b in bb])),
+        }
+
+    bls = {g: bl_of(ss) for g, ss in groups.items()}
+    print(f"\n## Frontier {tag}\n")
     print(
-        f"\nBaseline ({tag}): partial/1k {bl['partial']:.2f}, stranded {bl['stranded']:.1f}, "
-        f"wait mean {bl['wait_mean']:.2f} / P90 {bl['wait_p90']:.2f} min, Gini {bl['gini']:.3f}"
-        f"; oracle floor -> ceiling wear cut {bl['ceiling']:.1f} %"
+        f"Stress rule (ADR 023, fixed from baselines): {cls.get('threshold')}; "
+        f"stress seeds {sorted(stress)}, normal seeds {groups['normal']}\n"
     )
-    print(
-        "\n| level | q | policy | wear cut | of ceiling | partial/1k | stranded | wait mean/P90 "
-        "| offers/drv-wk | booking yes | no-show | slots | coins/drv-day | coins INR / "
-        "saving INR | compliance | Gini | cascade | broken | pass |"
-    )
-    print("|" + "---|" * 19)
     passing = []
-    for (lv, p), r in sorted(rows.items()):
-        ok = (
-            r["partial"] <= 1.1 * bl["partial"]
-            and r["stranded"] <= bl["stranded"]
-            and r["wait_p90"] <= bl["wait_p90"] + 5
-            and r["coin_rupees"] <= r["saving_rupees"]
-        )
-        if ok and p == "full":
-            passing.append(lv)
+    out_rows = {}
+    for g in ("normal", "stress"):
+        bl = bls[g]
+        if bl is None:
+            continue
         print(
-            f"| {lv} | {LEVELS[lv][0]:.2f} | {p} | {r['wear_cut']:.1f} % | "
-            f"{r['ceiling_share']:.0f} % | {r['partial']:.2f} | {r['stranded']:.1f} | "
-            f"{r['wait_mean']:.2f}/{r['wait_p90']:.2f} | {r['offers_dw']:.2f} | "
-            f"{r['book_acc']:.2f} | {r['no_show']:.2f} | {r['slots']:.0f} | "
-            f"{r['coins_dd']:.1f} | {r['coin_rupees']:.0f} / {r['saving_rupees']:.0f} | "
-            f"{r['compliance']:.3f} | {r['gini']:.3f} | {r['cascade']:.1f} | "
-            f"{r['broken']:.1f} | {'yes' if ok else 'no'} |"
+            f"\n### {g} worlds ({len(groups[g])} seeds)\n\nBaseline: partial/1k "
+            f"{bl['partial']:.2f}, stranded {bl['stranded']:.1f} "
+            f"({bl['stranded_1k_dd']:.1f} per 1k "
+            f"driver-days), P90 wait {bl['wait_p90']:.2f} min (peak {bl['wait_p90_peak']:.2f}), "
+            f"full packs held {bl['full_held']:.0f}; ceiling whole run {bl['ceiling']:.1f} %, "
+            f"steady state {bl['ceiling_ss']:.1f} %\n"
         )
+        print(
+            "| level | q | policy | cut whole (of ceil) | cut steady (of ceil) | partial/1k | "
+            "stranded | P90 wait / peak / busiest | offers/drv-wk | booking yes | no-show | "
+            "slots | coins/drv-day | coins / saving INR | handoffs/day | broken res. | "
+            "not nearest | field days | full held | net revenue | worst shop (pts vs loss/day) "
+            "| shops -10 % (weak) | beats oracle | pass |"
+        )
+        print("|" + "---|" * 24)
+        for (lv, p), grp in sorted(rows.items()):
+            ms = grp[g]
+            if not ms:
+                continue
+            r = {k: _mean(ms, k) for k in ms[0] if not isinstance(ms[0][k], dict)}
+            if g == "normal":
+                ok = (
+                    r["partial"] <= 1.1 * bl["partial"]
+                    and r["stranded"] <= bl["stranded"]
+                    and r["wait_p90_peak"] <= bl["wait_p90_peak"] + 5
+                    and r["coin_rupees"] <= r["saving_rupees"]
+                    and r["beats_oracle"] == 0
+                )
+            else:
+                ok = r["stranded"] <= 1.1 * bl["stranded"] and r["beats_oracle"] == 0
+            out_rows[(g, lv, p)] = r | {"pass": ok, "runs": ms}
+            print(
+                f"| {lv} | {LEVELS[lv][0]:.2f} | {p} | "
+                f"{r['wear_cut']:.1f} % ({r['ceiling_share']:.0f} %) | "
+                f"{r['wear_cut_ss']:.1f} % ({r['ceiling_share_ss']:.0f} %) | {r['partial']:.2f} | "
+                f"{r['stranded']:.1f} | {r['wait_p90']:.1f} / {r['wait_p90_peak']:.1f} / "
+                f"{r['wait_p90_busiest']:.1f} | {r['offers_dw']:.2f} | {r['book_acc']:.2f} | "
+                f"{r['no_show']:.2f} | {r['slots']:.0f} | {r['coins_dd']:.1f} | "
+                f"{r['coin_rupees']:.0f} / {r['saving_rupees']:.0f} | {r['handoffs_day']:.1f} | "
+                f"{r['broken_res']:.1f} | {100 * r['not_nearest']:.0f} % | {r['field_days']:.1f} | "
+                f"{r['full_held']:.0f} | {r['net_revenue']:+.1f} % | "
+                f"{r['worst_shop_delta']:+.0f} % "
+                f"({r['worst_points_day']:.0f} vs {r['worst_loss_day']:.0f}) | "
+                f"{r['shops_losing_10']:.1f} ({r['losers_weak']:.1f}) | {r['beats_oracle']:.1f} | "
+                f"{'yes' if ok else 'no'} |"
+            )
+    for lv in levels:
+        okn = out_rows.get(("normal", lv, "full"), {}).get("pass", False)
+        oks = out_rows.get(("stress", lv, "full"), {}).get("pass", True)
+        if (("normal", lv, "full") in out_rows) and okn and oks:
+            passing.append(lv)
     op = max(passing) if passing else None
-    print(f"\nFull habit system passes at levels {passing}; operating point (strictest): {op}")
-    figures(rows, bl, policies, tag)
-    return {"rows": rows, "baseline": bl, "passing": passing, "op": op}
+    print(
+        f"\nFull habit system passes (normal rule + stress rule) at levels {passing}; "
+        f"operating point (strictest): {op}"
+    )
+    figrows = {(lv, p): r for (g, lv, p), r in out_rows.items() if g == "normal"}
+    if bls["normal"] is not None:
+        figures(figrows, bls["normal"], policies, tag)
+    return {"rows": out_rows, "baseline": bls, "passing": passing, "op": op, "classes": cls}
 
 
 def figures(rows, bl, policies, tag: str) -> None:
@@ -224,7 +374,7 @@ def figures(rows, bl, policies, tag: str) -> None:
     for fig_i, (yk, ylab, bly) in enumerate(
         (
             ("partial", "partial swaps per 1k pair-swaps", bl["partial"]),
-            ("wait_p90", "P90 wait (min)", bl["wait_p90"]),
+            ("wait_p90_peak", "P90 wait at peak (min)", bl["wait_p90_peak"]),
         )
     ):
         fig, ax = plt.subplots(figsize=(8, 5))
@@ -232,21 +382,21 @@ def figures(rows, bl, policies, tag: str) -> None:
             pts = sorted((lv, r) for (lv, q), r in rows.items() if q == p)
             if not pts:
                 continue
-            x = [r["wear_cut"] for _, r in pts]
+            x = [r["wear_cut_ss"] for _, r in pts]
             y = [r[yk] for _, r in pts]
             ax.plot(x, y, "-o", color=col[p], label=f"Guardian, nudges {p}", ms=4)
             for lv, r in pts:
                 lab = f"L{lv}" + (f"\n{r['coins_dd']:.0f}c" if p == "full" else "")
                 ax.annotate(
                     lab,
-                    (r["wear_cut"], r[yk]),
+                    (r["wear_cut_ss"], r[yk]),
                     fontsize=6,
                     color=col[p],
                     xytext=(3, 3),
                     textcoords="offset points",
                 )
         ax.scatter([0], [bly], marker="s", color="k", zorder=5, label="baseline")
-        ax.axvline(bl["ceiling"], color="k", ls="--", lw=1, label="oracle floor (ceiling)")
+        ax.axvline(bl["ceiling_ss"], color="k", ls="--", lw=1, label="oracle floor (ceiling)")
         ax.axhline(
             1.1 * bly if yk == "partial" else bly + 5,
             color="#999",
@@ -254,7 +404,7 @@ def figures(rows, bl, policies, tag: str) -> None:
             lw=1,
             label="pass limit",
         )
-        ax.set_xlabel("wear cut vs baseline (%)")
+        ax.set_xlabel("wear cut vs baseline, steady state after day 14 (%)")
         ax.set_ylabel(ylab)
         ax.set_title(f"Reserve dial frontier ({tag}); c = coins per driver-day (full system)")
         ax.legend(fontsize=7)
@@ -295,20 +445,25 @@ def parse_levels(x: str) -> list[int]:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "report"])
+    ap.add_argument("cmd", choices=["run", "report", "classify"])
     ap.add_argument("root")
     ap.add_argument("--seeds", type=int, nargs="+", required=True)
     ap.add_argument("--levels", default="1-15")
-    ap.add_argument("--policies", nargs="+", default=["off", "spot", "full"])
-    ap.add_argument("--days", type=float, default=14)
+    ap.add_argument("--policies", nargs="*", default=["off", "spot", "full"])
+    ap.add_argument("--days", type=float, default=21)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--tag", default="pass1")
     ap.add_argument("--extra", nargs="*", default=[])
-    a = ap.parse_args()
+    a, unknown = ap.parse_known_args()
+    a.extra = list(a.extra) + unknown  # e.g. --extra --set k=v
     root = Path(a.root)
     lv = parse_levels(a.levels)
     if a.cmd == "run":
         run(root, jobs(root, a.seeds, lv, a.policies, a.days, a.extra), a.workers)
+    elif a.cmd == "classify":
+        c = classify(root, a.seeds)
+        (root / "stress.json").write_text(json.dumps(c, indent=1))
+        print(json.dumps(c, indent=1))
     else:
         res = report(root, a.seeds, lv, a.policies, a.tag)
         (root / f"report_{a.tag}.json").write_text(
@@ -317,8 +472,9 @@ if __name__ == "__main__":
                     "passing": res["passing"],
                     "op": res["op"],
                     "baseline": res["baseline"],
+                    "classes": res["classes"],
                     "rows": {
-                        f"{k[0]}_{k[1]}": {kk: vv for kk, vv in v.items() if kk != "runs"}
+                        f"{k[0]}_{k[1]}_{k[2]}": {kk: vv for kk, vv in v.items() if kk != "runs"}
                         for k, v in res["rows"].items()
                     },
                 },

@@ -5,7 +5,10 @@ every policy. All values are assumptions in `config/sources.yaml` (`queue.*`,
 `shop_react.*`, `chaos.*`, `booking.*`). Code: `src/bg/sim/v2/ripples.py`.
 
 - **Queues:** 1 staff per station (2 where the station has more chargers than the median);
-  a visit takes 2.5 min (+1 per extra pack). A driver whose wait would exceed his own
+  a visit takes 2.5 min (+1 per extra pack). (Session A: now 2.0 min mean, sourced from
+  Battery Smart's "under two minutes", lognormal with CV 0.5. From Session A, the main case
+  is shops following the plan exactly, `scheduler.full_compliance` = 1; the reactive
+  compliance below is the second case.) A driver whose wait would exceed his own
   tolerance (median 10 min, lognormal) leaves for the next shop on his list; booked drivers
   go first. Waits are recorded in minutes (they replace travel minutes as the stand-in).
 - **Shops react:** a shop follows Guardian's "wait" advice with its own compliance: for

@@ -11,3 +11,5 @@ https://evreporter.com/concerns-and-challenges-in-running-a-battery-swapping-sta
 https://www.autocarpro.in/feature/battery-smart-targets-new-customers-and-cities-81417
 https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
 https://doi.org/10.1061/9780784482582.016
+# Session A (queue handover, web search 2026-12-18): Battery Smart says swaps take under two minutes
+https://inc42.com/features/inside-battery-smarts-playbook-for-building-battery-swapping-network-across-50-cities/

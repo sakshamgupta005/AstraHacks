@@ -429,10 +429,15 @@ willingness:  # ADR 015: drivers' nudge willingness changes (hidden truth)
 
 queue:  # ADR 017: queues at stations (hidden truth)
   handover_min:
-    value: 2.5
-    unit: minutes of staff time per visit (+1 per extra pack)
+    value: 2.0
+    unit: mean minutes of staff time per visit (+1 per extra pack)
+    source_url: https://inc42.com/features/inside-battery-smarts-playbook-for-building-battery-swapping-network-across-50-cities/
+    note: "Battery Smart (company-reported): a swap takes under two minutes; Shaastra (IIT-M) says under five"
+  handover_cv:
+    value: 0.5
+    unit: coefficient of variation of the handover time (lognormal)
     assumption: true
-    note: "battery swap handover at the counter"
+    note: "some handovers are slow (payment, a stuck latch, a chat)"
   staff_big:
     value: 2
     unit: staff at stations with more chargers than the median (1 elsewhere)
@@ -521,3 +526,97 @@ booking:  # ADR 017 / Session 8: habit nudges, driver side (hidden truth)
     unit: INR per slot swap
     assumption: true
     note: "worth of a reserved pair and no queue once coins stop"
+late:  # ADR 018: late reservations (hidden truth on the driver side)
+  tap_prob:
+    value: 0.5
+    unit: share of late booked drivers who tap "running late" (with their own ETA)
+    assumption: true
+    note: "half say so; the rest are seen only on GPS and telemetry"
+  tap_eta_sd_log:
+    value: 0.3
+    unit: sd of log error of the driver's own ETA
+    assumption: true
+    note: "drivers guess their delay roughly"
+life:  # ADR 020: life events (hidden truth). Two mechanisms only: day off, plan delay
+  delay_prob_per_day:
+    value: 0.12
+    unit: share of working driver-days with one plan delay (a stop mid-shift)
+    assumption: true
+    note: "story labels: family errand, feeling unwell, festival visit, police check"
+  delay_median_min:
+    value: 40.0
+    unit: minutes (lognormal median)
+    assumption: true
+    note: "a stop of half an hour to an hour"
+  delay_sd_log:
+    value: 0.6
+    unit: sd of log delay
+    assumption: true
+    note: "some stops are long"
+  sick_prob_per_day:
+    value: 0.01
+    unit: extra day-off probability per driver-day
+    assumption: true
+    note: "story label: sick day"
+  festival_off_prob:
+    value: 0.35
+    unit: extra day-off probability on a festival day
+    assumption: true
+    note: "story label: festival; dates are approximate"
+  fatigue_last_h:
+    value: 2.0
+    unit: last hours of the shift
+    assumption: true
+    note: "end-of-day fatigue"
+  fatigue_time_mult:
+    value: 1.5
+    unit: value-of-time multiplier late in the shift
+    assumption: true
+    note: "detours feel dearer when tired"
+  fatigue_tol_mult:
+    value: 0.6
+    unit: queue tolerance multiplier late in the shift
+    assumption: true
+    note: "shorter patience when tired"
+ewa:  # ADR 020: experience-weighted attraction (Camerer and Ho 1999, Econometrica 67(4))
+  phi:
+    value: 0.9
+    unit: decay of past attraction
+    assumption: true
+    note: "within published estimates (about 0.8-1.0)"
+  delta:
+    value: 0.5
+    unit: weight on foregone payoffs of shops not visited
+    assumption: true
+    note: "within published estimates (about 0.2-0.8)"
+  kappa:
+    value: 0.0
+    unit: experience-weight growth (0 = weighted-average learning)
+    assumption: true
+    note: "within published estimates (0-1)"
+  good_rupees:
+    value: 30.0
+    unit: payoff of a good swap (full pack, short wait), INR
+    assumption: true
+    note: "same scale as the trust weight (trust 1.0 x 30); start = 0.7 x 30"
+  partial_rupees:
+    value: 10.0
+    unit: payoff of a partial pack or a long wait
+    assumption: true
+    note: "a poor visit"
+  bad_rupees:
+    value: -10.0
+    unit: payoff of a wasted trip (shut, no pack)
+    assumption: true
+    note: "a failed visit"
+incent:  # ADR 019
+  point_rupees:
+    value: 1.0
+    unit: INR per shop point
+    assumption: true
+    note: "points redeemable at par"
+  habit_rupees:
+    value: 8.0
+    unit: INR a driver values a held priority pair at, once he has kept 3 bookings
+    assumption: true
+    note: "the zero-cost reward: a pair held at rush hour"

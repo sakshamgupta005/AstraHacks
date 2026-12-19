@@ -135,6 +135,13 @@ class WorldV2(World):
         """Booked swap: 'next swap at s1 around t, pair reserved, +N coins'. Hidden truth:
         whether he turns up (his own reliability)."""
         mins = self._detour_min(drv, s1) + S("booking.hassle_min")
+        # ADR 019: once he has kept a few bookings, the held pair at rush hour is worth
+        # something to him by itself (the zero-cost reward), so fewer coins are needed
+        hab = min(float(self.kept_n[drv]) / 3.0, 1.0) * S("incent.habit_rupees")
+        price = float(self._eff_price(drv, "booking")) / float(
+            self.p("coins.swap_redeem_coins_per_rupee")
+        )
+        mins = max(mins - hab / max(price, 1e-6), 0.0)
         ok = self._ask(drv, s1, off, mins, elapsed_s(self))
         if ok:
             self._book(drv, s1, t_epoch - self.start_ts.timestamp())
@@ -149,6 +156,8 @@ class WorldV2(World):
             "t": t_el,
             "k": k,
             "show": bool(self.rng_v2.random() < self.reliab[drv]),
+            "hold": t_el - 2700.0,  # the pair is set aside from 45 min before
+            "until": t_el + 1200.0,  # released if he has not come by then
         }
         self.reserved[s1] += k
 
@@ -156,6 +165,10 @@ class WorldV2(World):
         bk = self.booking.pop(drv, None)
         if bk is None:
             return
+        if not kept and where < 0 and bk["show"]:  # a late show whose pair ran out
+            self.lapsed[drv] = (int(bk["s"]), self._el() + 3 * 3600.0)
+        if kept:
+            self.kept_n[drv] += 1
         self.reserved[bk["s"]] = max(int(self.reserved[bk["s"]]) - bk["k"], 0)
         if kept:
             self.book_stats["kept"] += 1
@@ -165,6 +178,46 @@ class WorldV2(World):
             self.book_stats["no_show"] += 1
         if self.nudger is not None:
             self.nudger.booking_outcome(self, drv, kept, bk["s"])
+
+    def _handoff(self, drv: int, p10_epoch: float, p50_epoch: float, start: list[int]) -> bool:
+        """ADR 018 (Guardian's call): his pair goes to the next customer now; replacement
+        packs go on charge at once and are held from his new earliest arrival (P10).
+        Shop instruction: 'give this pack to the next customer; your regular is covered'."""
+        bk = self.booking.get(drv)
+        if bk is None:
+            return False
+        t0 = self.start_ts.timestamp()
+        bk["hold"] = p10_epoch - t0 - 600.0
+        bk["until"] = max(bk["until"], p50_epoch - t0 + 1800.0)
+        for b in start:
+            self._shop_plug(int(b))
+        self.late_stats["handoffs"] += 1
+        self.handoff_days[self._day] = self.handoff_days.get(self._day, 0) + 1
+        self._log_shop(
+            int(bk["s"]), "handoff", "give this pack to the next customer; your regular is covered"
+        )
+        return True
+
+    def _move_booking(self, drv: int, s1: int, t_epoch: float, start: list | None = None) -> None:
+        """Guardian keeps its promise: 'your pair is at shop s1 at HH:MM' (he follows)."""
+        bk = self.booking.get(drv)
+        if bk is None:
+            return
+        t_el = t_epoch - self.start_ts.timestamp()
+        bk.update(s=int(s1), t=t_el, hold=t_el - 2700.0, until=t_el + 1200.0)
+        for b in start or []:
+            self._shop_plug(int(b))
+        self.late_stats["rebooked"] = self.late_stats.get("rebooked", 0) + 1
+
+    def _hold_longer(self, drv: int, p50_epoch: float) -> None:
+        """ADR 018: no replacement can be ready in time, so his pair stays held longer."""
+        bk = self.booking.get(drv)
+        if bk is None:
+            return
+        u = p50_epoch - self.start_ts.timestamp() + 1800.0
+        if u > bk["until"]:
+            bk["until"] = u
+            self.late_stats["held_longer"] += 1
 
     def _slot_ask(self, drv: int, s1: int, hod: float, off: dict) -> bool:
         """Standing slot: 'your usual pair at s1, every day ~hod, reserved'."""
@@ -467,6 +520,20 @@ class WorldV2(World):
         self.reserved = np.zeros(n_s, dtype=np.int64)
         self.book_stats = {"kept": 0, "no_show": 0, "elsewhere": 0, "slot_days": 0, "slot_skips": 0}
         self.ripple = Ripples(self)
+        # ADR 018: late reservations; ADR 019 habit value; ADR 020 life events and EWA
+        self.kept_n = np.zeros(d.n, dtype=np.int32)
+        self.pause_from = np.full(d.n, np.inf)
+        self.pause_to = np.full(d.n, np.inf)
+        self.lapsed: dict[int, tuple[int, float]] = {}  # drv -> (station, until): booking ran out
+        self.late_stats = {"late": 0, "tapped": 0, "handoffs": 0, "held_longer": 0, "broken": 0}
+        self.handoff_days: dict[int, int] = {}
+        self.broken_diag: list[dict] = []
+        self.life_stats = {"delays": 0, "sick": 0, "festival": 0}
+        self.ewa_phi, self.ewa_delta = S("ewa.phi"), S("ewa.delta")
+        self.ewa_rho = self.ewa_phi * (1.0 - S("ewa.kappa"))
+        self.ewa_neutral = self.w_trust * S("trust.prior")
+        self.ewa_A = np.full((d.n, n_s), self.ewa_neutral)
+        self.ewa_N = np.ones(d.n)
 
     # ------------------------------------------------------------------ helpers
 
@@ -539,7 +606,9 @@ class WorldV2(World):
         if s >= 0:
             if s in self._powered_off():
                 return False
-            if self.rng_v2.random() > self.shops.compliance[s]:  # shop ignored this command
+            if (
+                not self.ripple.full_comp and self.rng_v2.random() > self.shops.compliance[s]
+            ):  # shop ignored this command
                 return False
         return super().start_charging(b, c_rate, target_soc)
 
@@ -553,6 +622,7 @@ class WorldV2(World):
             on_shift(self.local_hour(self.now), d.shift_start_h, d.shift_len_h)
             & ~self.off_today
             & (self.blocked_until <= elapsed_s(self))
+            & ~((self.pause_from <= elapsed_s(self)) & (elapsed_s(self) < self.pause_to))
         )
 
     def _on_duty(self) -> np.ndarray:
@@ -576,6 +646,7 @@ class WorldV2(World):
         for s in np.nonzero(self.shops.closed_today)[0]:
             self._log_shop(int(s), "closed_day", "shop closed today (unannounced)")
         self.off_today = rng.random(d.n) < S("subscription.days_off_per_month") / 30.0
+        self._life_events(day)
         # Busy and quiet days (T1 realism, ADR 014): more or fewer trips today, so faster or
         # slower drain. Own random stream, so every other daily draw is unchanged.
         sd = S("trips.day_to_day_sd")
@@ -613,6 +684,63 @@ class WorldV2(World):
             self._month = month
             self.visits_month[:] = 0
         self._slot_day()
+
+    FESTIVALS = {  # approximate dates (assumption); story label "festival"
+        "2026-03-04",
+        "2026-03-20",
+        "2026-08-28",
+        "2026-10-20",
+        "2026-11-08",
+        "2026-11-09",
+        "2027-03-22",
+        "2027-10-29",
+    }
+
+    def _life_events(self, day: int) -> None:
+        """ADR 020: two mechanisms only, a day off and a plan delay (a stop mid-shift).
+        Festival / sick / errand are labels for the story log."""
+        d = self.drivers
+        rng = np.random.default_rng((self.seed, 7209, day))
+        sick = rng.random(d.n) < S("life.sick_prob_per_day")
+        fest = (self.now + self.tz).date().isoformat() in self.FESTIVALS
+        festoff = rng.random(d.n) < (S("life.festival_off_prob") if fest else 0.0)
+        new_off = (sick | festoff) & ~self.off_today
+        self.off_today |= new_off
+        self.life_stats["sick"] += int((sick & new_off).sum())
+        self.life_stats["festival"] += int((festoff & new_off).sum())
+        delay = (rng.random(d.n) < S("life.delay_prob_per_day")) & ~self.off_today
+        loc = self.now + self.tz
+        mid = loc.replace(hour=0, minute=0, second=0, microsecond=0) - self.tz
+        mid_el = (mid - self.start_ts).total_seconds()
+        start_h = d.shift_start_h + rng.uniform(0.5, 1.0, d.n) * np.maximum(
+            d.shift_len_h - 1.5, 0.5
+        )
+        dur = S("life.delay_median_min") * np.exp(S("life.delay_sd_log") * rng.standard_normal(d.n))
+        self.pause_from = np.where(delay, mid_el + 3600.0 * start_h, np.inf)
+        self.pause_to = np.where(delay, self.pause_from + 60.0 * dur, np.inf)
+        self.life_stats["delays"] += int(delay.sum())
+        if self.story is not None:
+            labels = ("family errand", "feeling unwell", "festival visit", "police check")
+            for i in np.nonzero(delay)[0]:
+                self._log(int(i), "plan_delay", labels[int(rng.integers(4))])
+            for i in np.nonzero(new_off)[0]:
+                self._log(int(i), "day_off", "festival" if festoff[i] else "sick day")
+
+    def _late_shift(self, drv: int) -> bool:
+        d = self.drivers
+        left = (d.shift_start_h[drv] + d.shift_len_h[drv] - self.local_hour(self.now)) % 24.0
+        return float(left) <= S("life.fatigue_last_h")
+
+    def _ewa(self, drv: int, s: int, pay: float) -> None:
+        """Experience-weighted attraction (Camerer and Ho 1999): every shop's attraction
+        decays; the visited shop gets the payoff, the others delta x a neutral payoff."""
+        n0 = float(self.ewa_N[drv])
+        n1 = self.ewa_rho * n0 + 1.0
+        a = self.ewa_A[drv]
+        old = float(a[s])
+        a[:] = (self.ewa_phi * n0 * a + self.ewa_delta * self.ewa_neutral) / n1
+        a[s] = (self.ewa_phi * n0 * old + pay) / n1
+        self.ewa_N[drv] = n1
 
     def _apply_events(self) -> None:
         self.km_factor[:] = 1.0
@@ -824,9 +952,30 @@ class WorldV2(World):
                 if c:
                     self.v2["evening_topups"] += 1
                     self._visit(drv, c, ev, "evening top-up for an early start", el)
+        if self.booking and self.nudger is not None and el >= getattr(self, "_next_late", 0.0):
+            self._next_late = el + 600.0
+            for drv, bk in self.booking.items():  # ADR 018: a late booked driver may tap
+                paused = self.pause_from[drv] <= el < self.pause_to[drv]
+                if (
+                    paused
+                    and bk["show"]
+                    and not bk.get("late")
+                    and self.pause_to[drv] > bk["t"] - 1800.0
+                    and el >= bk["t"] - 3600.0
+                ):
+                    bk["late"] = True
+                    self.late_stats["late"] += 1
+                    if self.rng_v2.random() < S("late.tap_prob"):
+                        self.late_stats["tapped"] += 1
+                        eta = self.pause_to[drv] + 60.0 * self._travel(drv, bk["s"])[1]
+                        guess = el + (eta - el) * float(
+                            np.exp(S("late.tap_eta_sd_log") * self.rng_v2.standard_normal())
+                        )
+                        self.nudger.running_late(self, drv, guess + self.start_ts.timestamp())
+            self.nudger.late_check(self)
         if self.booking:  # booked drivers come in their window; no-shows release the pair
             for drv, bk in list(self.booking.items()):
-                if el > bk["t"] + 1200.0:
+                if el > bk["until"]:
                     self._release(drv, False)
                 elif (
                     bk["show"]
@@ -906,14 +1055,11 @@ class WorldV2(World):
                 self._visit(drv, cands, ev, why, el)
 
     def _choose(self, drv: int, cands: list[int]) -> list[int]:
-        """Logit choice over candidate stations: time cost, trust, noise (Gumbel)."""
+        """Logit choice over candidate stations: time cost, EWA attraction (ADR 020), noise."""
         vot = float(self.drivers.vot[drv])
-        u = np.array(
-            [
-                -self._travel(drv, s)[1] * vot + self.w_trust * float(self.trust[drv, s])
-                for s in cands
-            ]
-        )
+        if self._late_shift(drv):  # end-of-day fatigue: detours feel dearer
+            vot *= S("life.fatigue_time_mult")
+        u = np.array([-self._travel(drv, s)[1] * vot + float(self.ewa_A[drv, s]) for s in cands])
         u = u + self.noise * self.rng_v2.gumbel(size=u.size)
         order = np.argsort(-u)
         return [cands[i] for i in order]
@@ -1001,18 +1147,20 @@ class WorldV2(World):
                 self.counters.closure_wasted_trips += 1
                 self.v2["wasted_trips"] += 1
                 self._bad(drv, s, "station closed")
+                self._ewa(drv, s, S("ewa.bad_rupees"))
                 self.ripple.hurt(self, drv, s, el)
                 continue
             prio = s == own
-            if not prio and tried < n_try and self.ripple.wait_min(s, el) > self.ripple.tol[drv]:
+            tol = self.ripple.tol[drv] * (
+                S("life.fatigue_tol_mult") if self._late_shift(drv) else 1.0
+            )
+            if not prio and tried < n_try and self.ripple.wait_min(s, el) > tol:
                 self.ripple.balks += 1  # the queue is too long: try the next shop
                 self.ripple.hurt(self, drv, s, el)
                 self._log(drv, "left_queue", "queue too long", station=s, soc=soc_in)
                 continue
             # a booked pair is set aside only from 30 min before the booked time
-            held = sum(
-                b["k"] for b in self.booking.values() if b["s"] == s and el >= b["t"] - 1800.0
-            )
+            held = sum(b["k"] for b in self.booking.values() if b["s"] == s and el >= b["hold"])
             r = held - (k if prio else 0)
             hidden = []
             if r > 0:  # pairs reserved for booked drivers are not handed to others
@@ -1039,7 +1187,44 @@ class WorldV2(World):
                     self._disappoint(drv, "detour longer than stated", s)
             for b in hidden:
                 inv.ready[s][b] = None
+            lap = self.lapsed.get(drv)
+            if lap is not None and (lap[1] < el or lap[0] == s):
+                self.lapsed.pop(drv)
+            mine = prio or (lap is not None and lap[0] == s and el <= lap[1])
+            bad_out = outs is None or min(float(self.soc[b]) for b in outs) < self.full_soc
+            early = prio and bk is not None and el < bk["hold"]  # came before his pair was due
+            if mine and bad_out and early:
+                self.late_stats["came_early_not_ready"] = (
+                    self.late_stats.get("came_early_not_ready", 0) + 1
+                )
+            elif mine and bad_out:
+                self.late_stats["broken"] += 1  # he had a reservation; nothing ready
+                why_b = (
+                    "broken_lapsed"
+                    if not prio
+                    else "broken_after_handoff"
+                    if bk is not None and bk["hold"] != bk["t"] - 2700.0
+                    else "broken_on_time"
+                )
+                self.late_stats[why_b] = self.late_stats.get(why_b, 0) + 1
+                if len(self.broken_diag) < 40:
+                    self.broken_diag.append(
+                        {
+                            "h": round(self.local_hour(self.now), 2),
+                            "s": int(s),
+                            "k": k,
+                            "early_min": round((bk["t"] - el) / 60.0, 1) if bk else None,
+                            "full": sum(1 for b in inv.ready[s] if self.soc[b] >= self.full_soc),
+                            "held": held,
+                            "outs": None
+                            if outs is None
+                            else [round(float(self.soc[b]), 1) for b in outs],
+                            "soc_in": round(soc_in, 1),
+                        }
+                    )
+                self._log(drv, "broken_reservation", "arrived, reserved pair not ready", station=s)
             if outs is None:
+                self._ewa(drv, s, S("ewa.bad_rupees"))
                 self.ripple.hurt(self, drv, s, el)
                 self._bad(drv, s, "no full pack")
                 self.attempts.append((el, s, soc_in, 2))
@@ -1098,6 +1283,8 @@ class WorldV2(World):
             if s == habit:
                 self.v2["habit_swaps"] += 1
             wq = self.ripple.serve(s, el, k, prio)
+            good = not poor and wq <= 5.0 and min(soc_outs) >= self.full_soc
+            self._ewa(drv, s, S("ewa.good_rupees") if good else S("ewa.partial_rupees"))
             if wq > 5.0 or min(soc_outs) < self.full_soc and not evening:
                 self.ripple.hurt(self, drv, s, el)
             left = sum(1 for b in inv.ready[s] if self.soc[b] >= self.full_soc)

@@ -1084,3 +1084,31 @@ Frozen at 9bdd482 before the fresh long seeds. Sections 5-6 (B5-B7, projection) 
   flat at 44.6-45.0 %. The first days run as baseline until the forecaster has history, so
   short runs dilute the cut; the earlier 31 % was a 5k x 7 d number. Steady state is about
   45 %. Money claims use the 14-day frontier numbers, stated as a share of the ceiling.
+
+## Session A (2026-12-18/19): measurement rules, model changes, frontier rerun
+- **Rules first:** 21-day runs, steady state after day 14, oracle floor in every run,
+  normal vs stress worlds by Tukey fence on baselines (stress = seed 48), queue handover
+  2.0 min (sourced). Logged before any Guardian result.
+- **Model changes:** late-reservation handoff with 45-min hold and readiness check
+  (ADR 018), incentives with coin taper and habit value (ADR 019), drivers learn by EWA
+  with life events (day off, plan delay) and end-of-shift fatigue (ADR 020), weighted
+  routing (ADR 021), shared reserve and field-team flag in the planner, normal/stress
+  worlds (ADR 023). Broken reservations down from 12-23 to about 6 per run.
+- **Frontier:** pass 1 (43-45, levels 1-15), pass 2 (43-52, levels 1-8), reactive-shop case,
+  shared-reserve A/B. The oracle check was corrected before choosing (acceptance log).
+- **Proposed operating point: level 4** (q 0.80). Normal worlds: wear cut 40.4 % (92 % of
+  ceiling), stranded 223 vs baseline 235, partial 14.97 vs 13.86 (limit 15.25), peak P90
+  wait 0.2 min; nudges off at the same level cut 41.0 % but partial 19.05 and peak wait
+  1.3 min. Coins INR 30k vs saving INR 400k per run, tapering 13.6 -> 5.9 INR per driver
+  per week. Worst shop -42 % income; ~3 shops lose over 10 %, mostly structurally weak.
+- **Open for review:** reactive shops fail the partial rule at every level; shared
+  reserve gives nothing and stays off.
+
+## Where the project stands (2026-12-19)
+- Session A done; **waiting for the user's review of level 4**. `config/params.yaml`
+  still holds the Session 8 operating point (level 1) until approved.
+- Next: Session B (docs/next_session.md): blind test B5-B7 on registered never-used seeds
+  11042-15042 plus the two-year physics projection, the year world with monthly shop
+  income, then the graph demand test.
+- Rules for every session: CLAUDE.md. Ready / not ready: docs/readiness.md. Claimable:
+  docs/claims.md (none approved yet).

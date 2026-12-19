@@ -1,0 +1,55 @@
+# CLAUDE.md: standing rules for this project
+
+These hold in every session. Read `docs/progress.md` (where the project stands),
+`docs/readiness.md` (what is ready to show) and `docs/next_session.md` (the current brief)
+before starting work.
+
+## How to work
+- One Claude Code session at a time on this repo. Never run two sessions that write here.
+- Talk little: no narration between tool calls, just a short summary at the end.
+- Smallest change that solves the task; don't re-read the whole codebase.
+- Tooling: `uv run` for everything; `uv run ruff format` + `uv run ruff check` and
+  `uv run pytest` must pass before any commit.
+
+## Run policy
+- Dev runs: 2k packs x 2 days. Measurement runs: 5k packs (frontier: 21 days, 10 workers).
+- Headline (long or large) runs only when the user asks, or as an end-of-day batch.
+- Announce any run expected to take more than 5 minutes, with the expected time.
+- Keep the machine awake during long batches (a sleep cost 18 h in Session A).
+
+## Seed rules
+- Tune only on seeds 43-52 (5k x 21 d frontier). Seed 48 is the stress world (ADR 023,
+  Tukey fence fixed from baselines before any Guardian result).
+- Blind tests run on never-used seeds, and the seeds are registered in
+  `docs/acceptance_log.md` BEFORE the run. A seed used once is spent for blind tests.
+- Every attempt is logged in `docs/acceptance_log.md`: failed ones and changed rules
+  included, with the reason. Rules (pass criteria, checks) are fixed before results; if a
+  rule turns out to be wrong, the fix and why are logged before it is used.
+
+## Hidden-truth wall
+- Guardian (everything outside `src/bg/sim/`) reads only swap records, telemetry, offers,
+  driver reports and the registered station list. Never the world's hidden attributes.
+- Every new hidden world attribute goes into `HIDDEN` in `src/bg/sim/v2/guard.py` and
+  `HIDDEN_ATTRS` in `tests/test_hidden_truth.py`; the wall test must pass.
+
+## Bots and data
+- Drivers, shops and all bots are plain Python rules. No AI, no LLM, no API keys.
+- No scraping.
+- Every assumption is labelled in `config/sources.yaml`: either `assumption: true`, or a
+  `source_url` plus `note`. Every source URL is also listed in
+  `config/verified_sources.txt` (a test enforces it). `config/params.yaml` (Guardian side)
+  sources start with "assumption".
+- Decisions get an ADR in `docs/decisions/`.
+
+## Claims (`docs/claims.md`)
+- Only what is in `docs/claims.md` may be said publicly (pitch, demo, README). Each claim
+  names its run folder, seeds, commit and the acceptance-log entry it rests on.
+- Money or wear claims are stated as a share of the oracle ceiling, with whole-run and
+  steady-state numbers side by side; no claim from a run that beats the oracle floor.
+- A claim whose evidence changes is updated or struck in the same session.
+- (Rule wording written in Session A from the user's one-line instruction; confirm.)
+
+## Every session
+- Update `docs/readiness.md` (what is ready, what is not, what blocks it).
+- Update `docs/progress.md` so its last section says exactly where the project stands.
+- Commit at the end of a session (only when the user asks to push).
