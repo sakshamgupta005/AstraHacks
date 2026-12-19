@@ -363,9 +363,9 @@ scheduler:
     unit: probability
     source: "assumption (ADR 014, T2): stop threshold = start - gap (hysteresis)"
   service_first_margin:
-    value: 1
+    value: 0
     unit: pairs (singles where 2W dominate)
-    source: "assumption (ADR 012): cover margin above P90 demand over the charge window"
+    source: "assumption (ADR 012): cover margin above P90 demand over the charge window ; Session 9: level 4 interim (margin 0)"
   morning_floor:
     value: true
     unit: bool
@@ -383,13 +383,13 @@ scheduler:
     unit: fraction of charger throughput
     source: "assumption: above this planned load a station charges every pack at once (no just-in-time holding)"
   cover_quantile:
-    value: 0.9
+    value: 0.8
     unit: quantile of forecast demand
-    source: "assumption (Session 8 reserve dial): the cover holds this quantile of demand (0.9 = ADR 012 P90); swept in the frontier experiment"
+    source: "assumption (Session 8 reserve dial): the cover holds this quantile of demand (0.9 = ADR 012 P90); swept in the frontier experiment ; Session 9: level 4 interim, approved on the over-stocked world"
   spare_packs:
-    value: 2
+    value: 1
     unit: packs per station
-    source: "assumption: spare full/charging packs on top of the P90 forecast"
+    source: "assumption: spare full/charging packs on top of the P90 forecast ; Session 9: level 4 interim (1 spare)"
   forecast_noise_frac:
     value: 0
     unit: "+/- fraction"

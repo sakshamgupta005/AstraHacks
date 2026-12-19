@@ -42,12 +42,13 @@ before starting work.
 - Decisions get an ADR in `docs/decisions/`.
 
 ## Claims (`docs/claims.md`)
-- Only what is in `docs/claims.md` may be said publicly (pitch, demo, README). Each claim
-  names its run folder, seeds, commit and the acceptance-log entry it rests on.
-- Money or wear claims are stated as a share of the oracle ceiling, with whole-run and
-  steady-state numbers side by side; no claim from a run that beats the oracle floor.
+- Only numbers in `docs/claims.md` may be said publicly (pitch, demo, README). Each claim
+  cites its runs, seeds, config commit, world (fleet ratio, compliance mode) and whether it
+  is blind or development. Never combine numbers from different configs or experiments.
+- Money claims in INR with low/mid/high assumptions, alongside the share of the ceiling.
+  Wear claims use the terminal-corrected number; quote whole-run share of ceiling only.
 - A claim whose evidence changes is updated or struck in the same session.
-- (Rule wording written in Session A from the user's one-line instruction; confirm.)
+- (Reworded in Session 9 from the user's Part 0 decision.)
 
 ## Every session
 - Update `docs/readiness.md` (what is ready, what is not, what blocks it).

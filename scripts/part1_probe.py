@@ -1,0 +1,256 @@
+"""Session 9, Part 1: one sim_v2 run with evaluation probes (ground truth, never Guardian).
+
+    uv run python scripts/part1_probe.py --seed 43 --policy baseline --batteries 5000 \
+        --days 21 --out data/sim_v2/p1/x [--drivers N --stations N] [--level 4 --nudges full]
+
+Adds to meta.json a "probe" block:
+- charge handed over (histogram, evening packs excluded), hours >= 90 % per pack-day;
+- wear split: calendar by charge band, calendar at 25 C (temperature effect), cycling;
+- terminal state: ready packs and stored kWh on shelves at the end, kWh charged;
+- per-station visits and failed visits (partial handout or stranded) for N_min;
+- oracle floors: unlimited chargers with real charge time ("physical upper bound") and the
+  shop's real charger count ("operational ceiling"), on this run's own handouts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import frontier as F  # noqa: E402
+import sim_v2_run as R  # noqa: E402
+from bg.sim import aging_truth as AT  # noqa: E402
+from bg.sim.v2.world import WorldV2  # noqa: E402
+from bg.sim.world import S_CHARGING, S_COOLING, S_SHELF, elapsed_s  # noqa: E402
+
+P: dict = {}
+
+
+def _install(days: float) -> None:
+    P.update(soc_out=[], hand=[], hi_all=0.0, w=None, kwh_ch=0.0, last_soc=None)
+    P["cal"] = np.zeros(4)  # <50, 50-90, 90-98, >=98
+    P["cal25"] = 0.0
+    P["cyc"] = 0.0
+    P["fail"] = {}  # station -> [visits, failed visits]
+    P["strand"] = {}
+
+    swap0 = WorldV2._do_swap
+
+    def do_swap(self, drv, s, out_b, b_in, ev, slot):
+        so = float(self.soc[out_b])
+        light = bool(getattr(self, "_light_by_choice", False))
+        if not light:
+            P["soc_out"].append(so)
+        # handout record for the oracle floors: time, station, return charge, temp, tau
+        P["hand"].append(
+            (
+                elapsed_s(self),
+                int(s),
+                float(min(self.ret_soc[out_b], so)),
+                float(self.temp[out_b]),
+                float(self.truth.tau[out_b]),
+            )
+        )
+        f = P["fail"].setdefault(int(s), [0, 0, 0])
+        if slot == 0:
+            f[0] += 1
+            f[2] = 0
+        if so < self.full_soc and not light and f[2] == 0:
+            f[1] += 1
+            f[2] = 1  # one failed visit per visit, even for a pair
+        return swap0(self, drv, s, out_b, b_in, ev, slot)
+
+    WorldV2._do_swap = do_swap
+
+    log0 = WorldV2._log
+
+    def _log(self, drv, event, reason, station=-1, soc=float("nan"), **kw):
+        if event == "stranded_at_station":
+            f = P["fail"].setdefault(int(station), [0, 0, 0])
+            f[0] += 1
+            f[1] += 1
+        return log0(self, drv, event, reason, station=station, soc=soc, **kw)
+
+    WorldV2._log = _log
+
+    step0 = WorldV2.step
+
+    def step(self, dt):
+        r = step0(self, dt)
+        h = dt / 3600.0
+        P["hi_all"] += h * float((self.soc >= 90.0).sum())
+        ch = self.state == S_CHARGING
+        if P["last_soc"] is not None and ch.any():
+            d = self.soc[ch] - P["last_soc"][ch]
+            P["kwh_ch"] += float(np.clip(d, 0, None).sum()) / 100.0
+        P["last_soc"] = self.soc.copy()
+        P["w"] = self
+        return r
+
+    WorldV2.step = step
+
+    edges = np.array([50.0, 90.0, 98.0])
+    ts0 = AT.AgingTruth.step
+
+    def tstep(self, temp_c, soc, current_a, bucket, dt_s, active=None):
+        d_cal, d_cyc = ts0(self, temp_c, soc, current_a, bucket, dt_s, active)
+        s_ = np.asarray(soc, float)
+        P["cal"] += np.bincount(np.digitize(s_, edges), weights=d_cal, minlength=4)
+        r_t = AT.calendar_rate(np.asarray(temp_c, float), s_, self.ap)
+        r_25 = AT.calendar_rate(np.full_like(s_, 25.0), s_, self.ap)
+        P["cal25"] += float((d_cal * r_25 / np.maximum(r_t, 1e-30)).sum())
+        P["cyc"] += float(np.asarray(d_cyc).sum())
+        return d_cal, d_cyc
+
+    AT.AgingTruth.step = tstep
+
+
+def oracle_floors(w, hand, c_rate: float, full: float) -> dict:
+    """Extra wear (SoH points) above 'every pack waits at its return charge', for handouts
+    charged just in time: (a) unlimited chargers with real charge time; (b) the station's
+    real charger count (backward list scheduling: each charge ends at the latest moment a
+    free charger allows). Charge is linear at c_rate; tau grows only during the wait.
+    A lower bound on what any policy needs; opening hours are not modelled."""
+    ap = w.truth.ap
+    if not hand:
+        return {"unlimited": 0.0, "limited": 0.0, "wait_h_limited": 0.0}
+    H = np.array(hand)
+    t, st, ret, temp, tau = H[:, 0] / 3600.0, H[:, 1].astype(int), H[:, 2], H[:, 3], H[:, 4]
+    ret = np.minimum(ret, full)
+    dur = (full - ret) / 100.0 / c_rate  # hours on the charger
+    fac = 100.0 / (2.0 * np.sqrt(np.maximum(tau, 1.0)))  # SoH points per (rate x h)
+    r_ret = AT.calendar_rate(temp, ret, ap)
+    # ramp: mean rate over a linear climb ret -> full (5-point quadrature)
+    q = np.linspace(0, 1, 5)
+    r_ramp = np.mean([AT.calendar_rate(temp, ret + x * (full - ret), ap) for x in q], axis=0)
+    ramp = (r_ramp - r_ret) * dur * fac
+    r_full = AT.calendar_rate(temp, np.full_like(ret, full), ap)
+    wait = np.zeros_like(t)
+    k = w.stations.n_chargers
+    for s in np.unique(st):
+        idx = np.nonzero(st == s)[0]
+        idx = idx[np.argsort(-t[idx])]
+        free = np.full(int(k[s]), np.inf)  # each charger: free until this time (backwards)
+        for i in idx:
+            j = int(np.argmax(free))
+            end = min(t[i], free[j])
+            wait[i] = t[i] - end
+            free[j] = end - dur[i]
+    held = (r_full - r_ret) * wait * fac
+    return {
+        "unlimited": round(float(ramp.sum()), 3),
+        "limited": round(float((ramp + held).sum()), 3),
+        "wait_h_limited": round(float(wait.sum()), 1),
+        "wait_h_per_handout": round(float(wait.mean()), 3),
+        "ramp_per_handout": round(float(ramp.mean()), 6),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--policy", choices=["baseline", "scheduler"], default="baseline")
+    ap.add_argument("--batteries", type=int, default=5000)
+    ap.add_argument("--drivers", type=int, default=None)
+    ap.add_argument("--stations", type=int, default=None)
+    ap.add_argument("--days", type=float, default=21)
+    ap.add_argument("--level", type=int, default=4)
+    ap.add_argument("--nudges", choices=["off", "spot", "full"], default="full")
+    ap.add_argument("--set", action="append", default=[])
+    ap.add_argument("--stock-by-demand", action="store_true", help="shop stock multiplier = 1")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    out = Path(a.out)
+    if (out / "meta.json").exists():
+        print("exists", out)
+        return
+    _install(a.days)
+    if a.stock_by_demand:
+        import bg.sim.v2.world as W2
+
+        bs0 = W2.build_shops
+
+        def bs(n, seed):
+            sh = bs0(n, seed)
+            sh.stock_mult[:] = 1.0
+            return sh
+
+        W2.build_shops = bs
+    sets = list(a.set)
+    nud = "off"
+    if a.policy == "scheduler":
+        la = F.level_args(a.level)
+        sets += [la[i + 1] for i in range(0, len(la), 2)]
+        pa = F.POL[a.nudges]
+        nud = pa[1]
+        sets += [pa[i + 1] for i in range(2, len(pa), 2)]
+    m = R.run(
+        "v2",
+        "delhi",
+        a.batteries,
+        a.days,
+        a.seed,
+        a.policy,
+        "2027-02-01",
+        None,
+        story=False,
+        sets=sets,
+        nudges=nud,
+        drivers=a.drivers,
+        stations=a.stations,
+    )
+    w = P["w"]
+    full = float(w.full_soc)
+    so = np.array(P["soc_out"])
+    on_st = ((w.state == S_SHELF) | (w.state == S_COOLING) | (w.state == S_CHARGING)) & (
+        w.station >= 0
+    )
+    kwh = float(w.p("battery.nominal_kwh"))
+    fl = oracle_floors(w, P["hand"], float(w.p("charging.default_c_rate")), full)
+    fail = {int(k): v[:2] for k, v in P["fail"].items()}
+    vis = sum(v[0] for v in fail.values())
+    bad = sum(v[1] for v in fail.values())
+    m["probe"] = {
+        "level": a.level if a.policy == "scheduler" else None,
+        "nudges": a.nudges if a.policy == "scheduler" else None,
+        "packs": int(w.n),
+        "drivers": int(w.drivers.n),
+        "stations": int(w.stations.n),
+        "packs_on_vehicles": int(w.drivers.packs.sum()),
+        "chargers": int(w.stations.n_chargers.sum()),
+        "hist_soc_out": np.histogram(so, bins=[0, 50, 70, 90, 98, 101])[0].tolist(),
+        "hi90_h_per_pack_day": P["hi_all"] / (w.n * a.days),
+        "cal_lt50_50to90_90to98_ge98": P["cal"].tolist(),
+        "cal_at_25c": P["cal25"],
+        "cyc": P["cyc"],
+        "kwh_charged": P["kwh_ch"] * kwh,
+        "end_ready": int(((w.soc >= full) & on_st).sum()),
+        "end_shelf_packs": int(on_st.sum()),
+        "end_kwh_shelf": float((w.soc[on_st] / 100.0).sum() * kwh),
+        # the oracle's shelf packs end at their return charge (charged only before leaving)
+        "end_kwh_shelf_oracle": float(
+            (np.minimum(w.ret_soc[on_st], w.soc[on_st]) / 100.0).sum() * kwh
+        ),
+        "visits": vis,
+        "failed_visits": bad,
+        "fail_rate": bad / max(vis, 1),
+        "station_fail": fail,
+        "floor_instant": m["floor_wear"],
+        "floor_unlimited": m["floor_wear"] + fl["unlimited"],
+        "floor_limited": m["floor_wear"] + fl["limited"],
+        "floor_detail": fl,
+        "visits_per_station_day": vis / (w.stations.n * a.days),
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "meta.json").write_text(json.dumps(m, default=float), encoding="utf-8")
+    pr = {k: v for k, v in m["probe"].items() if k != "station_fail"}
+    print(json.dumps(pr, default=float))
+
+
+if __name__ == "__main__":
+    main()

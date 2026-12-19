@@ -65,10 +65,14 @@ class WorldV2(World):
         cfg = copy.deepcopy(sim_cfg)
         cfg["world"]["bbox"] = dict(self.city.cfg["bbox"])
         cfg["world"]["timezone_offset_hours"] = self.city.tz_h
-        # Pairs: the same share of packs sits in vehicles as in v1 (see docs/sim_design.md)
+        # Fleet (ADR 024): packs per driver (not per vehicle-pack); stations sized for
+        # ~40 visits a day. n_drivers / n_stations override (inventory sweeps, 5.0 world).
         n = int(n_batteries or cfg["world"]["n_batteries"])
-        pair_share = S("segments.share_erickshaw")
-        cfg["world"]["drivers_per_battery"] = cfg["world"]["drivers_per_battery"] / (1 + pair_share)
+        wc = cfg["world"]
+        n_drv = int(wc.get("n_drivers") or round(n / float(wc["v2_packs_per_driver"])))
+        n_stn = int(wc.get("n_stations") or round(n_drv / float(wc["v2_drivers_per_station"])))
+        wc["drivers_per_battery"] = n_drv / n
+        wc["stations_per_battery"] = n_stn / n
         self.story = Story() if story else None
         self.events: list[Event] = []
         super().__init__(cfg, params, policy, start_ts, n, seed_, None)

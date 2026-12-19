@@ -193,3 +193,47 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   -12 to +15, stranding -59 to +80 per seed. 1.5 km passes (same as without), 3 km fails
   normal stranding (241 vs 235). Kept off.
 - **No run beats the oracle** (corrected check), all 48 pass 2 rows, reactive and shared.
+
+## Session 9, Part 1 (2026-12-19): realistic fleet, N_min, terminal correction
+- **Fleet fix (ADR 024)** before any Session 9 result: 2.7 packs per driver (assumption:
+  270k/100k has no verified URL), stations = drivers / 42 (~40 visits per station-day).
+  Level 4 (q 0.80, margin 0, morning floor, 1 spare) set in params.yaml as the interim
+  setting (user decision, Part 0).
+- **N_min rule as given:** smallest total inventory at which the baseline fails at most 1 %
+  of arriving drivers (no full pack, or no full pair, or stranded) and no station above 3 %.
+  Failed visit = a visit handing out any pack below 98 % (evening packs taken by choice
+  excluded) or a stranding at the first station tried.
+- **Attempt 1 (logged, voided for the per-station part):** baseline, 7 days, seeds 43-45,
+  1,852 drivers, 44 stations, totals 5,000-12,000 (data/sim_v2/p1/nmin). Network failed
+  visits: 5,000 31.4 %, 5,500 10.0 %, 6,000 3.9 %, 6,500 2.3 %, 7,000 1.7 %, 8,000 1.1 %,
+  9,500 0.58 %, 12,000 0.45 %. No level passes the station rule: the worst stations have
+  20-40 visits in 7 days (one failure = 3 %), and shelf stock was spread by demand x the
+  shop's random stock level (0.5-1.6), not by demand.
+- **Rule fixes (before attempt 2):** (a) stock spread by each station's demand only (shop
+  stock multiplier set to 1 for the N_min search and sweep; the 5,000-pack default world
+  keeps it); (b) the 3 % station test applies to stations with at least 100 visits in the
+  run, and smaller stations are listed separately; (c) a level passes only if every seed
+  passes.
+- **Attempt 2** (stock by demand only, station test at >= 100 visits; data/sim_v2/p1/nmin2,
+  7 days, seeds 43-45). Network failed visits / worst station:
+  seed 43 passes from 7,500; seed 44 from 8,000; seed 45 passes at no level up to 11,000
+  (network 1.24 % at 9,000, 0.99 % at 11,000; one station at 9-58 %): seed 45 has a demand
+  surge of ~118 extra visits at one station plus a shop closure, which no stock spread by
+  demand fixes. **N_min = 8,000 packs** (4.32 per driver, 2.35 x packs on vehicles), the
+  smallest level passing on every seed without a surge; seed 45 is reported as failing.
+  The 5,000-pack world (2.7 per driver) fails 31 % of baseline visits (7 days, seeds 43-45):
+  in this simulator, 2.7 packs per driver cannot serve the drivers.
+- **Sweep registered before running:** 1.0 / 1.1 / 1.25 / 1.5 / 2.0 x N_min = 8,000 / 8,800 /
+  10,000 / 12,000 / 16,000 packs, 1,852 drivers, 44 stations, stock by demand; seeds 43-47,
+  21 days, baseline and level 4 full (100 % shop compliance). Plus the 5,000-pack default
+  world (shop stock levels as in the world) on seeds 43-52.
+- **Results (data/sim_v2/p1/main, 21 days, level 4 full, 100 % shop compliance;
+  scripts/part1_report.py).** Terminal-corrected wear cut / operational ceiling (both
+  corrected) / share: 5,000 packs (10 seeds) 5.4 % / not meaningful (the oracle charges every
+  handout to full, the starved baseline hands out 30 % partial packs, so its ceiling reads
+  -5 %); 8,000 (1.0 x N_min, 5 seeds) 35.4 % / 37.2 % / 95 %; 8,800 38.8 / 40.1 / 97 %;
+  10,000 42.5 / 43.5 / 98 %; 12,000 46.0 / 47.6 / 97 %; 16,000 48.4 / 52.5 / 92 %. Raw cuts
+  are 0.1-0.8 points higher. Failed visits baseline / Guardian: 5,000 34.0 / 19.3 %; 8,000
+  1.13 / 1.23 %; 8,800 0.99 / 1.02 %; 10,000 0.79 / 0.77 %; 12,000 0.62 / 0.68 %;
+  16,000 0.49 / 0.56 %. Physical and operational ceilings agree within 0.1 point at N_min
+  and above (charger waits 0.02 h per handout). No acceptance decision was taken in Part 1.

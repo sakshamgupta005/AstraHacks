@@ -8,6 +8,13 @@ world:
   # Battery Smart public ratios: ~270k batteries : ~100k drivers : ~1,600 stations
   drivers_per_battery: 0.37037     # 100k / 270k  -> ~18,500 drivers at 50k batteries
   stations_per_battery: 0.0059259  # 1,600 / 270k -> ~296 stations at 50k batteries
+  # Simulation v2 (ADR 024). ASSUMPTION: the 270k packs / 100k drivers ratio above is a
+  # press figure with no URL in config/verified_sources.txt. v2 reads it as 2.7 packs per
+  # DRIVER (Session A wrongly divided drivers by 1.85 packs per vehicle: 5.0 per driver).
+  v2_packs_per_driver: 2.7
+  # Calibration (ADR 024): ~40 driver visits per station-day (evreporter partner station,
+  # config/sources.yaml); stations = drivers / this. Not the 1,600-station ratio.
+  v2_drivers_per_station: 42.0
   # Delhi NCT bounding box (approx)
   bbox:
     lat_min: 28.40

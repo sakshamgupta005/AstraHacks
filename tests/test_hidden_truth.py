@@ -5,6 +5,7 @@ reports. Static import/attribute check plus runtime guards."""
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -12,7 +13,15 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "bg"
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "bg"
+# Extra code the wall also checks (Guardian-side scripts, Codex work). Point it at any new
+# module or folder with BG_WALL_PATHS="path/a.py:path/dir" (os.pathsep-separated).
+EXTRA_ROOTS = [ROOT / "scripts" / "learn"] + [
+    Path(x) if Path(x).is_absolute() else ROOT / x
+    for x in os.environ.get("BG_WALL_PATHS", "").split(os.pathsep)
+    if x
+]
 HIDDEN_MODULES = ("bg.sim.v2", "bg.sim.aging_truth")
 HIDDEN_ATTRS = {
     "truth",
@@ -66,6 +75,10 @@ def _files():
     for p in SRC.rglob("*.py"):
         rel = p.relative_to(SRC).as_posix()
         if not rel.startswith("sim/"):
+            yield rel, ast.parse(p.read_text(encoding="utf-8"))
+    for r in EXTRA_ROOTS:
+        for p in [r] if r.is_file() else sorted(r.rglob("*.py")) if r.is_dir() else []:
+            rel = p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.as_posix()
             yield rel, ast.parse(p.read_text(encoding="utf-8"))
 
 

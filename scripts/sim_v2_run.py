@@ -38,8 +38,14 @@ def run(
     pack_2w: float | None = None,
     nudges: str = "off",
     telemetry: bool = False,
+    drivers: int | None = None,
+    stations: int | None = None,
 ) -> dict:
     cfg, params = load_sim_config(), load_params()
+    if drivers:
+        cfg["world"]["n_drivers"] = drivers
+    if stations:
+        cfg["world"]["n_stations"] = stations
     for kv in sets or []:
         k, v = kv.split("=", 1)
         params.override(k, v)
@@ -338,6 +344,8 @@ def main() -> None:
     ap.add_argument("--pack-2w", type=float, default=None, help="v2: 2W pack kWh")
     ap.add_argument("--nudges", choices=["off", "learn", "naive", "perfect"], default="off")
     ap.add_argument("--telemetry", action="store_true", help="daily pack telemetry export")
+    ap.add_argument("--drivers", type=int, default=None, help="v2: fix the driver count")
+    ap.add_argument("--stations", type=int, default=None, help="v2: fix the station count")
     a = ap.parse_args()
     out = (
         Path(a.out)
@@ -362,6 +370,8 @@ def main() -> None:
         a.pack_2w,
         a.nudges,
         a.telemetry,
+        a.drivers,
+        a.stations,
     )
     print(json.dumps(m))
 

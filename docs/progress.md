@@ -1112,3 +1112,43 @@ Frozen at 9bdd482 before the fresh long seeds. Sections 5-6 (B5-B7, projection) 
   income, then the graph demand test.
 - Rules for every session: CLAUDE.md. Ready / not ready: docs/readiness.md. Claimable:
   docs/claims.md (none approved yet).
+
+## Session 9, Part 1 (2026-12-19): realistic fleet and credibility checks
+Code: ADR 024 (2.7 packs per driver, stations = drivers / 42), `scripts/part1_probe.py`
+(probes, oracle ceilings with real charger counts), `scripts/part1_report.py` (tables,
+terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitignored).
+- **Fleet fix:** 270k/100k has no verified URL, so it is labelled an assumption. At 5,000
+  packs: 1,852 drivers, 44 stations, ~3,426 packs on vehicles (1.46 total / on-vehicle).
+- **Throughput:** 40.2-40.7 visits per station-day once stock is adequate (46-49 in the
+  starved 5,000 world, because drivers retry).
+- **N_min = 8,000 packs** (4.3 per driver), seeds 43-44; seed 45 has a demand surge that
+  fails one station at every stock level. **The 5,000-pack (2.7 per driver) world is not
+  feasible in this simulator:** the baseline fails 34 % of visits over 21 days.
+- **Sweep (terminal-corrected wear cut, share of operational ceiling, failed visits b/G):**
+  1.0x 35.4 % (95 %) 1.13/1.23 %; 1.1x 38.8 % (97 %) 0.99/1.02 %; 1.25x 42.5 % (98 %)
+  0.79/0.77 %; 1.5x 46.0 % (97 %) 0.62/0.68 %; 2.0x 48.4 % (92 %) 0.49/0.56 %. 2.7 world:
+  5.4 %, failed visits 34.0 -> 19.3 %.
+- **Terminal state:** Guardian ends with ~860-1,200 ready packs against 4,560-12,560 for the
+  baseline. The restore correction costs only 0.5-0.8 wear points, but the electricity not
+  bought is INR 77k-237k per run at INR 9/kWh: a one-off stock difference that Part 2's net
+  INR must not count as a saving.
+- **Charge handed over (N_min):** >= 98 % for 99.52 % (baseline) vs 99.37 % (Guardian);
+  Guardian hands out more 90-98 % packs (0.18 vs 0.08 %).
+- **Baseline wear at N_min:** calendar at >= 90 % 64.8 %, calendar < 90 % 28.0 %, cycling
+  7.2 %; Delhi Feb temperatures below 25 C lower calendar wear by 11 % vs 25 C.
+- **Ceilings:** physical (unlimited chargers, real charge time) and operational (real
+  charger counts) agree within 0.1 point from N_min up: chargers seldom bind.
+- **Chart:** docs/figures/p1_wear_vs_hours_full.png (N_min world, baseline plug-in delay
+  0 / 10 min / 2 / 6 / 12 h): wear cut 35.6 % at 14.3 h >= 90 % per pack-day, down to
+  19.4 % at 6.9 h; Guardian stays at 93-96 % of the operational ceiling.
+- **Independent degradation validation:** not run (no network); plan and pass rule in
+  docs/degradation_validation.md; user to download the three datasets.
+- **Codex prep:** AGENTS.md, scripts/codex_setup.sh, scripts/fetch_data.sh; wall test also
+  scans scripts/learn/ and any path in BG_WALL_PATHS.
+
+## Where the project stands (2026-12-19, after Session 9 Part 1)
+- Stopped after Part 1 as the brief says. **Decision needed:** which world is the headline
+  world. 2.7 packs per driver cannot serve the drivers in this simulator (34 % failed
+  visits), so either the ratio, the charger sizing (0.35 per stocked pack) or the visit rate
+  is off; N_min (8,000 packs, 4.3 per driver) is the smallest world the baseline serves.
+- Next: Part 2 (economic frontier) on the world the user picks; then Parts 3-5.
