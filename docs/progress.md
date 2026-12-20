@@ -1,5 +1,11 @@
 # Progress log
 
+> **Latest: Session 10 (2026-12-20), development only.** New standing rule: Guardian is
+> never worse than baseline on service. Level 4 fails it at N_min (3 fixes failed); **level 3
+> passes: 34.8 % wear cut, net INR 0.70 M per month mid** (8,000 packs, seeds 43-52). At
+> 1.25x N_min no level passes; at 1.5x level 2 passes (45.7 %, fragile). No blind test yet.
+> Report: `docs/reports/SESSION10_REPORT.md`.
+
 ## Day 1 — foundation (13 Dec 2026)
 
 ### What works
@@ -1179,3 +1185,12 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   `sample_demand_scenarios` -> HiGHS MILP over 12-24 h -> apply the first step -> replan
   every 10 min; knobs in `param_space.yaml`. Registered for Session 11 (Lane A).
 - Proposer interface for a learned brain: `docs/brain/proposer_interface.md`.
+
+## Where the project stands (2026-12-20, after Session 10)
+- Stopped after Part 2, as the brief says. Report: `docs/reports/SESSION10_REPORT.md`.
+- Guardrail-passing candidate (development): level 3 at N_min, 34.8 % wear cut. Nothing has
+  passed a registered blind test.
+- Built but not run (Session 11 registered): level 4R rush-hour lock, Lane A scenario-MPC,
+  lost-demand comparison, brain ablation, World v3 before/after.
+- Open: chargers-per-pack default (question for the user); Codex's hook requests (branch
+  not pushed); validation datasets not downloaded.

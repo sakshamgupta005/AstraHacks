@@ -441,3 +441,17 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   - Table and figure: `uv run python scripts/s10_report.py frontier`,
     docs/figures/p2_frontier.png. Net INR uses the Session 10 money terms in
     scripts/s10_report.py (electricity stock difference excluded).
+
+## Session 10, Part 1b.3 joint check, REGISTERED (before the run)
+- Why: no single knob brings baseline failed visits at 5,000 packs under 2 % (best: swaps
+  per driver -50 %, 5.6 %; batch A, development). Three combinations, chosen from the
+  sensitivity table before seeing any combined result:
+  - J1: chargers per pack 0.7 + swaps per driver -25 % (km scale 0.75)
+  - J2: chargers per pack 0.5 + swaps per driver -50 % (km scale 0.5)
+  - J3: chargers per pack 0.7 + charge time -25 % (C-rate 0.6667) + swaps per driver -25 %
+- Baseline only, 5,000 packs, 1,852 drivers, 44 stations, 21 days, seeds 43-52 (tuning),
+  same settings as batch A's d5000 runs. Report failed visits % and P90 peak wait; "under
+  2 %" is read on the 10-seed mean. Diagnosis only: no default changes.
+- Data: data/sim_v2/s10/j, run names d5000_J<n>_b_<seed>.
+- **Result (development, 30/30 runs):** J1 7.0 % (4.0-10.3), J2 4.2 % (2.8-7.0), J3 4.9 %
+  (3.3-7.8) failed visits; **none under 2 %**. No default changed.

@@ -41,6 +41,13 @@ before starting work.
   sources start with "assumption".
 - Decisions get an ADR in `docs/decisions/`.
 
+## Service guardrail (standing rule, Session 10)
+- Guardian may never be worse than baseline on service. A configuration passes only if, on
+  paired seeds (Guardian - baseline, same seed): failed visits mean difference <= 0 or upper
+  95 % bound <= +0.05 points, AND partial packs per 1,000 mean difference <= 0 or upper
+  95 % bound <= +0.5. All seeds count (stress seeds 45 and 48 included). A wear saving that
+  fails this is not pitchable.
+
 ## Claims (`docs/claims.md`)
 - Only numbers in `docs/claims.md` may be said publicly (pitch, demo, README). Each claim
   cites its runs, seeds, config commit, world (fleet ratio, compliance mode) and whether it

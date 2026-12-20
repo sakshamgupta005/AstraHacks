@@ -41,3 +41,4 @@ e-rickshaws carry one pack or two? [`sim.world.drivers_per_battery`, `segments.s
 - How many chargers does a typical station have, against how many packs on its shelf?
 - At a busy station, what share of drivers today leave without a full pack, or wait more
   than 5 minutes?
+- How long does a shop charger take to bring a returned pack (about 20 %) to full? (Session 10, Part 1b.3: the model assumes 0.5 C, about 1.7 h.)

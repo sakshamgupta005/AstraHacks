@@ -1,7 +1,7 @@
 # Readiness
 
 Updated every session. Every capability carries one label: **Implemented and measured**,
-**Implemented but unvalidated**, or **Proposed**. Last update: Session 9 (2026-12-19).
+**Implemented but unvalidated**, or **Proposed**. Last update: Session 10 (2026-12-20).
 
 ## Correction (Session 9, Part 0b)
 The standalone planner did **not** pass a registered blind test: Session 7 attempts 1 and 2
@@ -17,7 +17,11 @@ wording in this file that implied otherwise is withdrawn.
 | Realistic fleet (2.7 packs per driver, ~40 visits per station-day) | Implemented and measured | Session 9 Part 1. The 5,000-pack world fails 34 % of baseline visits (21 d, 10 seeds); N_min = 8,000 packs. Headline world needs the user's decision |
 | Oracle ceilings: physical (unlimited chargers) and operational (real charger counts), terminal-corrected | Implemented but unvalidated | `scripts/part1_probe.py`; opening hours not modelled in the operational ceiling |
 | Terminal-state correction ("restore" method) | Implemented and measured | `scripts/part1_report.py` |
-| Overnight planner with reserve dial, level 4 interim | Implemented and measured (development) | Session A frontier on the over-stocked world; Part 2 re-chooses the level on the realistic world |
+| Overnight planner with reserve dial | Implemented and measured (development) | Session 10: at N_min level 3 passes the service guardrail (34.8 % wear cut); level 4 fails after 3 fix attempts; 1.25x N_min: no level passes. **No full configuration has passed a registered blind test yet** |
+| Service guardrail fixes (rush floor, partial headroom, per-station risk) | Implemented and measured: **all fail at level 4** | Session 10 attempts 1-3; flags default off |
+| Brain rule pack (shield, B1-B3, B6, B11), lost-demand flag, scenario API | Implemented but unvalidated | Flags default off; smokes only; Session 11 ablation registered |
+| Scenario-MPC brain (Lane A) | Implemented but unvalidated | Flag `mpc` default off; crash check only; Session 11 registered |
+| World v3 (real Battery Smart sites, TomTom traffic, OSM transit) | Implemented but unvalidated | Behind `world.version: v3` (default v2); before/after test registered, not run |
 | Nudge engine (offers, bookings, standing slots, coin taper, late detection) | Implemented and measured (development) | Session A: service gain at about 1 point of wear |
 | Hidden-truth wall test | Implemented and measured | `tests/test_hidden_truth.py` |
 | Shared reserve across shops | Implemented and measured: **no gain** (−0.3 to +0.8 %) | Kept off (Session A) |
@@ -29,5 +33,8 @@ wording in this file that implied otherwise is withdrawn.
 | Two-year physics projection, year world | Proposed | — |
 
 ## Not ready to show
+- **No full configuration has passed a registered blind test yet.** All Session 10 numbers
+  are development (tuning seeds 43-52).
+- Level 4 (35.4 %): fails the service guardrail; superseded by level 3 at N_min.
 - Any headline number: none rests on the realistic world plus a blind test.
 - Money in INR per month: no year world; no low/mid/high price set yet (Part 2).

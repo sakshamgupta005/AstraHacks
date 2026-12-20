@@ -209,6 +209,9 @@ def sens() -> None:
         ("charge time -25 %", "d5000_fast_b"),
         ("demand spread evenly", "d5000_even_b"),
         ("nightly truck (10 % of shelf)", "d5000_truck_b"),
+        ("J1: chargers/pack 0.7 + swaps -25 %", "d5000_J1_b"),
+        ("J2: chargers/pack 0.5 + swaps -50 %", "d5000_J2_b"),
+        ("J3: chargers/pack 0.7 + charge -25 % + swaps -25 %", "d5000_J3_b"),
     ]
     print("\n### 5,000 packs, baseline, one knob at a time (seeds 43-52, 21 d, development)\n")
     print(
@@ -216,7 +219,8 @@ def sens() -> None:
     )
     print("|---|---|---|---|---|---|---|")
     for lab, pre in knobs:
-        M = [m for s in SEEDS if (m := find(pre, s))]
+        roots = [Path("data/sim_v2/s10/j")] if "_J" in pre else None
+        M = [m for s in SEEDS if (m := find(pre, s, roots))]
         if not M:
             print(f"| {lab} | 0 | | | | | |")
             continue
@@ -383,6 +387,69 @@ def frontier(out: Path) -> None:
     fig.savefig(out, dpi=150)
 
 
+def stations() -> None:
+    """Part 2.3 do-nothing rule, OFFLINE estimate (no new run): per station, net INR/month
+    (mid) from the paired runs = station wear saved - failed-visit and partial-pack cost.
+    A station keeps Guardian's plan if that gain > 0 and its service is not worse (mean
+    paired failed and partial difference <= 0); else it is left alone (today's behaviour).
+    In-sample on the same seeds and ignores station interactions: optimistic, Proposed."""
+    fr = "data/sim_v2/s10/fr"
+    print(
+        "| world | level | seeds | stations left alone | network net INR/month mid: all / rule (estimate) |"
+    )
+    print("|---|---|---|---|---|")
+    for n, L in ((8000, 3), (10000, 1), (12000, 2)):
+        P = [
+            x for x in pair(f"n{n}_b", f"L{L}_n{n}_g", g_root=fr) if "station_wear" in x[1]["probe"]
+        ]
+        ns = len(P[0][1]["probe"]["station_wear"])
+        gain = np.zeros((len(P), ns))
+        bad = np.zeros((len(P), ns))
+        for i, (_, b, g) in enumerate(P):
+            wb = np.array(b["probe"]["station_wear"])
+            wg = np.array(g["probe"]["station_wear"])
+            fb = np.array([b["probe"]["station_fail"].get(str(s), [0, 0])[1] for s in range(ns)])
+            fg = np.array([g["probe"]["station_fail"].get(str(s), [0, 0])[1] for s in range(ns)])
+            pb = np.bincount([d["station"] for d in b["partial_diag"]], minlength=ns)
+            pg = np.bincount([d["station"] for d in g["partial_diag"]], minlength=ns)
+            gain[i] = MONTH * (
+                (wb - wg) * PRICE["mid"] / 20.0
+                - (fg - fb) * FAIL_INR["mid"]
+                - (pg - pb) * PART_INR["mid"]
+            )
+            bad[i] = (fg - fb) + (pg - pb)
+        g_m, risk = gain.mean(axis=0), bad.mean(axis=0) > 0
+        keep = (g_m > 0) & ~risk
+        print(
+            f"| {n:,} | {L} | {','.join(str(x[0]) for x in P)} | {int((~keep).sum())} of {ns} | {g_m.sum():,.0f} / {g_m[keep].sum():,.0f} |"
+        )
+    print(
+        "\nStation wear is not terminal-corrected; service flags use failed visits + partial"
+        " handouts per station. Only seeds whose baseline run recorded per-station wear."
+        " Development."
+    )
+
+
+def shops() -> None:
+    """Part 2.4: shop swap income vs the same seed's baseline (Session A method), N_min,
+    level 3 (the guardrail-passing level): worst and median shop."""
+    P = pair("n8000_b", "L3_n8000_g", g_root="data/sim_v2/s10/fr")
+    D = []
+    for _, b, g in P:
+        gv = np.array(g["shop_visits_daily"], float).sum(axis=0)
+        bv = np.array(b["shop_visits_daily"], float).sum(axis=0)
+        D.append((gv - bv) / np.maximum(bv, 1.0))
+    D = np.array(D)
+    per = D.mean(axis=0)
+    w = int(np.argmin(per))
+    print(
+        f"Shops: {D.shape[1]}, seeds {len(P)}. Income change vs baseline (mean over seeds): "
+        f"worst shop {100 * per[w]:+.1f} % (shop {w}; seed range {100 * D[:, w].min():+.1f} to "
+        f"{100 * D[:, w].max():+.1f} %), median shop {100 * np.median(per):+.1f} %, "
+        f"shops losing > 10 %: {int((per < -0.10).sum())}. Development."
+    )
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "guard":
@@ -391,6 +458,10 @@ if __name__ == "__main__":
             int(sys.argv[3]) if len(sys.argv) > 3 else 8000,
             g_root=sys.argv[4] if len(sys.argv) > 4 else None,
         )
+    elif cmd == "stations":
+        stations()
+    elif cmd == "shops":
+        shops()
     elif cmd == "frontier":
         frontier(Path("docs/figures/p2_frontier.png"))
     elif cmd == "pcause":
