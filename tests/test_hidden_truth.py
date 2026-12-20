@@ -204,3 +204,36 @@ def test_lost_demand_hook_passes_the_guarded_view():
     w = WorldV2("gurugram", cfg, p, Listener(p), datetime(2027, 2, 1, tzinfo=UTC), 600, 3)
     w._tell_lost(0, "failed", 1.0)
     assert seen == [(WorldView, 0, "failed", 1.0)]
+
+
+def test_mpc_planner_sees_only_the_guarded_view():
+    """Lane A scenario-MPC (Session 10): the planner plans a station through WorldView (a
+    hidden read raises), and its modules never name a hidden world attribute."""
+    import re
+
+    from bg.brain.forecast import StationForecaster
+    from bg.brain.mpc import model, planner
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.v2.guard import HIDDEN, WorldView
+    from bg.sim.v2.world import WorldV2
+
+    for mod in (model, planner):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        used = set(re.findall(r"world\.(\w+)", src))
+        assert not used & set(HIDDEN), used & set(HIDDEN)
+    cfg, p = load_sim_config(), load_params()
+    start = datetime(2027, 2, 1, tzinfo=UTC)
+    w = WorldV2("gurugram", cfg, p, BaselinePolicy(p), start, 600, 3)
+    fc = StationForecaster(int(w.stations.n), days=7)
+    for d in range(8):
+        for h in range(24):
+            for s in range(int(w.stations.n)):
+                fc.observe(s, d, h, 1.0)
+    fc.roll(8, 0)
+    pl = planner.MPCPlanner(p)
+    pl.k.n_scenarios, pl.k.horizon_slots = 3, 8
+    v = WorldView(w)
+    for s in range(int(w.stations.n)):
+        out = pl.plan_station(v, start, fc, s, 20.0)
+        assert out is None or all(b in w.inventory.waiting[s] for b in out)

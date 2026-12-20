@@ -16,6 +16,9 @@ unchanged. Flags (all default False):
     lost_demand demand history also counts observable lost demand (failed visits, the
                 missing share of partial packs, drivers redirected away or leaving the
                 queue), so stockout hours are not undercounted
+    mpc         Lane A scenario-MPC: per station, charging starts come from a scenario MILP
+                (src/bg/brain/mpc) instead of the proposer; replanned every refresh_min;
+                the shield (if on) still checks the result
 
 Reads only what Guardian may read: inventory, pack charge and temperature (telemetry),
 charger counts, opening hours, ambient weather, its own swap records.
@@ -58,6 +61,7 @@ FLAGS = (
     "b8_surprise",
     "b11_tariff",
     "lost_demand",
+    "mpc",
 )
 HORIZON_H = 3  # ASSUMPTION: shield look-ahead (2-3 h in the brief)
 FALLBACK_H = 2.0  # ASSUMPTION: hours a station stays on today's behaviour after a trigger
@@ -95,6 +99,10 @@ class BrainPolicy:
         self.b_held_h = np.zeros(24)
         self.b_wear_h = np.zeros(24)
         self.b_swaps_h = np.zeros(24)
+        self.b_params = params
+        self.b_mpc = None  # MPCPlanner, built on first use
+        self.b_mpc_next: dict[int, float] = {}
+        self.b_mpc_every = float(params("forecast.refresh_min")) * 60.0
 
     # proposer attributes (stats, forecasts, pair shares) stay reachable
     def __getattr__(self, name: str) -> Any:
@@ -175,6 +183,8 @@ class BrainPolicy:
                 take = [b for b, _ in view.waiting][: view.free_chargers]
                 out += [ChargeCommand(b, self.b_c_rate, self.b_target) for b in take]
                 continue
+            if self.b_flags["mpc"]:
+                mine = self._mpc_station(world, now, s, mine, amb, t, planned)
             # B6: in the hottest hours drop starts the floor does not need
             hot = self.b_flags["b6_heat"] and heat_hold(amb, loc) and mine
             if hot and view.full + view.soon >= need[s]:
@@ -277,6 +287,34 @@ class BrainPolicy:
             free_chargers=len(inv.free_chargers[s]),
         )
 
+    def _mpc_station(self, world, now, s, mine, amb, t, planned) -> list[ChargeCommand]:
+        """Replace the proposer's starts at station s with the scenario plan's first step.
+        Starts the staff make against the advice (non-complying packs) are kept."""
+        if self.b_mpc is None:
+            from bg.brain.mpc.planner import MPCPlanner
+
+            self.b_mpc = MPCPlanner(self.b_params, costs=self.b_costs)
+        comply = getattr(self.proposer, "complies", lambda b: True)
+        keep = [c for c in mine if not comply(c.battery)]
+        for c in mine:
+            if c not in keep:
+                planned.discard(c.battery)
+        if t < self.b_mpc_next.get(s, -np.inf) or not len(world.inventory.free_chargers[s]):
+            return keep
+        self.b_mpc_next[s] = t + self.b_mpc_every
+        picks = self.b_mpc.plan_station(world, now, self.b_fc, s, amb)
+        if picks is None:  # solve failed: the proposer's plan stands
+            self._note(now, s, "MPC_FALLBACK")
+            for c in mine:
+                planned.add(c.battery)
+            return mine
+        busy = {c.battery for c in keep}
+        free = len(world.inventory.free_chargers[s]) - len(keep)
+        new = [b for b in picks if b not in busy][: max(free, 0)]
+        for b in new:
+            planned.add(b)
+        return keep + [ChargeCommand(b, self.b_c_rate, self.b_target) for b in new]
+
     def _fallback(self, world: Any, now: datetime, s: int, t: float, hour: int) -> bool:
         if self.b_fallback_until.get(s, -np.inf) > t:
             return True
@@ -318,6 +356,8 @@ class BrainPolicy:
                 "cap_binds": self.b_cap_binds,
                 "alt_share": float(np.mean(self.b_alt_share)),
             }
+        if self.b_mpc is not None:
+            out["mpc"] = self.b_mpc.timing()
         if self.b_record:
             out["by_hour"] = {
                 "full_held": self.b_held_h.round(1).tolist(),

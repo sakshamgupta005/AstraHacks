@@ -404,3 +404,27 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 - Development only (tuning seeds). A known bias, stated now: a failed visit or a redirect
   also becomes a swap at another station, so network-wide demand is counted twice for those
   drivers; the comparison is per station, where the undercount is.
+
+## Session 11 Lane A: scenario-MPC brain, PRE-REGISTERED (Session 10; not run)
+- What: brain flag `mpc` (default off, `src/bg/brain/mpc/`). Per station, every
+  `forecast.refresh_min` (10 min): N demand scenarios from `sample_demand_scenarios`
+  (Guardian's own forecast), a scenario MILP over 12-24 h in 15-min slots (charging starts
+  of the waiting packs; chargers, charge time, packs; expected or CVaR cost of full-pack
+  holding wear + a stockout/partial penalty; optional rush-hour lock at baseline stock),
+  HiGHS; only the starts at slot 0 are applied; the shield (if on) checks the result.
+- Development: tuning seeds 43-52, N_min, 21 days, paired against level 4 and level 4R
+  (its own registration above), with the Part 2.1 service guardrail unchanged (failed
+  visits d <= 0 or upper 95 % <= +0.05 pp; partials per 1k d <= 0 or upper <= +0.5; all
+  seeds).
+- Knobs (`src/bg/brain/mpc/param_space.yaml`: scenario count, horizon, stockout penalty,
+  risk level, rush-hour lock) are tuned with Optuna or CMA-ES on tuning seeds 43-52 only;
+  the search, its budget and the chosen knobs are logged here before the blind test.
+- Blind: then one blind test on seeds from 400000 up, registered here with their numbers
+  before the run; same test, same worlds.
+- Keep rule (fixed now): the MPC becomes the brain only if it beats the best rule level
+  that passes the guardrail (in the same world) by >= 2 points of terminal-corrected wear
+  cut, with service no worse (it passes the same guardrail, paired, on the same seeds).
+- Speed (development, not a result): about 0.3-0.7 s per station solve at 12 h with 10-20
+  scenarios, 1-5 s at 24 h or 40 scenarios (one thread). If tuning picks a setting over
+  about 1 s, the fix for later is a fast student model trained on this planner's own
+  decisions (same inputs, so it can learn them).

@@ -1174,4 +1174,8 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   partial-pack shortfalls and redirected drivers to the forecaster's history, so the
   scenario API also sees them. The world calls `policy.on_lost_demand(world, station, now,
   kind, amount)` (guarded view) on any policy that defines it; a learned proposer can listen.
+- **Lane A scenario-MPC** (taken over from Codex): brain flag `mpc` (default off),
+  `src/bg/brain/mpc/` (`docs/brain/mpc.md`). Per station: scenarios from
+  `sample_demand_scenarios` -> HiGHS MILP over 12-24 h -> apply the first step -> replan
+  every 10 min; knobs in `param_space.yaml`. Registered for Session 11 (Lane A).
 - Proposer interface for a learned brain: `docs/brain/proposer_interface.md`.

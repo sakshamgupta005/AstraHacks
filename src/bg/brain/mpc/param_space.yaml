@@ -1,0 +1,31 @@
+# Lane A scenario-MPC knobs (src/bg/brain/mpc). Defaults are ASSUMPTIONS, not tuned.
+# Session 11 tunes them with Optuna / CMA-ES on tuning seeds 43-52 only (docs/acceptance_log.md).
+knobs:
+  n_scenarios:
+    default: 20
+    range: [5, 60]
+    note: "demand scenarios per solve, from sample_demand_scenarios (Guardian's own forecast)"
+  horizon_slots:
+    default: 48
+    range: [48, 96]
+    note: "planning horizon in 15-min slots: 12-24 h"
+  slot_min:
+    default: 15.0
+    range: [15.0, 15.0]
+    note: "slot length, minutes (fixed)"
+  stockout_rupees:
+    default: 60.0
+    range: [20.0, 300.0]
+    note: "penalty per driver not served a full pack in a scenario (stockout or partial); mid case of the B3 assumption"
+  risk_alpha:
+    default: 0.0
+    range: [0.0, 0.9]
+    note: "0 = plan for the average over all scenarios; a = CVaR, plan for the worst (1 - a) share"
+  rush_lock:
+    default: true
+    range: [false, true]
+    note: "inside the station's forecast rush window, never fewer finished packs than the baseline"
+  time_limit_s:
+    default: 5.0
+    range: [0.5, 10.0]
+    note: "per station solve; the best solution found so far is used"
