@@ -51,3 +51,10 @@ demand is uncertain and comes from scenarios, and the solver is HiGHS (open sour
 ## Knobs (`src/bg/brain/mpc/param_space.yaml`)
 Scenario count, horizon, stockout penalty, risk level (CVaR alpha), rush-hour lock, solve
 time limit. Defaults are assumptions; Session 11 tunes them on seeds 43-52 only.
+
+## Crash check (Session 10, development, not a result)
+Seed 43 (tuning), N_min (8,000 packs, 1,852 drivers, 44 stations), level 4 + `mpc`, 3 days
+(the forecaster needs 2 days of swaps, so the planner is live on day 3 only), 1 worker:
+completed without error. 3,042 station solves, 0 failures; solve time median 0.23 s, P90
+0.53 s, max 4.8 s (default knobs: 12 h, 20 scenarios). No wear or service number is read
+from this run.
