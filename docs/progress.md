@@ -1196,3 +1196,6 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   rerun of the affected checks).
 - Open: Codex's hook requests (branch
   not pushed); validation datasets not downloaded.
+- Station lists (raw and cleaned, Delhi and Gurugram) are not in the repo, at the user's
+  request: World v3 needs the raw list in `data/external/stations/`, then `uv run python
+  scripts/build_v3.py delhi` (and `gurugram`). Codex cannot run v3 without it.
