@@ -70,3 +70,24 @@ and writes the tables into this file under "Results". It must not import anythin
 ## Results
 
 Not run (no network in Session 9). Owner: user downloads the three archives.
+
+## To do: low-temperature (plating) term (added Session 10 side work, brain rule B5)
+
+The pass rules above are unchanged. This is a separate open item.
+
+The simulator's truth and brain rule B5 (cold guard) both use the Schimpe 2018 low-temperature
+cycle term (`aging.cycle_low_t.*`). Any B5 gain in the simulator is the model agreeing with
+itself. Before B5 can be claimed, check the term against published LFP cycle-ageing data at
+about 0-10 degC with more than one charge rate. Nothing downloaded, no values taken yet.
+Candidates (coverage of 0-10 degC and of several charge rates still to be confirmed for each):
+
+- Schimpe et al. 2018, JES 165 A181, doi:10.1149/2.1181714jes: the source of the constants.
+  Not independent; listed only to read which temperatures and C-rates the fit covered.
+- Preger et al. 2020, JES 167 120532, doi:10.1149/1945-7111/abae37 (Sandia LFP/NCA/NMC 18650
+  cycling, data on https://www.batteryarchive.org): check whether any LFP cells were cycled
+  below 15 degC.
+- Waldmann et al. 2014, J. Power Sources 262, 129, doi:10.1016/j.jpowsour.2014.03.112
+  (ageing from -20 to 70 degC): check the cell chemistry; if not LFP, use only as a
+  qualitative check of the plating onset.
+- A dataset of LFP cells charged at 0-10 degC at two or more C-rates, with capacity
+  check-ups: none known yet; ask mentors (an OEM or swap operator may hold winter field data).
