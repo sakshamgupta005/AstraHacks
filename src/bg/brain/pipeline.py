@@ -19,6 +19,10 @@ unchanged. Flags (all default False):
     mpc         Lane A scenario-MPC: per station, charging starts come from a scenario MILP
                 (src/bg/brain/mpc) instead of the proposer; replanned every refresh_min;
                 the shield (if on) still checks the result
+    rush_lock   level 4R: inside a station's forecast rush window (rush hours from Guardian's
+                own swap history, plus a 2 h charge lead) it charges like the baseline
+                (every waiting pack as soon as a charger is free); the shield, if on, acts
+                only inside the window; outside it the proposer is unchanged
 
 Reads only what Guardian may read: inventory, pack charge and temperature (telemetry),
 charger counts, opening hours, ambient weather, its own swap records.
@@ -62,6 +66,7 @@ FLAGS = (
     "b11_tariff",
     "lost_demand",
     "mpc",
+    "rush_lock",
 )
 HORIZON_H = 3  # ASSUMPTION: shield look-ahead (2-3 h in the brief)
 FALLBACK_H = 2.0  # ASSUMPTION: hours a station stays on today's behaviour after a trigger
@@ -103,6 +108,11 @@ class BrainPolicy:
         self.b_mpc = None  # MPCPlanner, built on first use
         self.b_mpc_next: dict[int, float] = {}
         self.b_mpc_every = float(params("forecast.refresh_min")) * 60.0
+        # passive forecast check (decides nothing): hourly P50 / P90 per station vs completed
+        # swaps + observable lost demand, kept in every arm so arms score on the same target
+        self.b_eval_pred: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self.b_eval_act: Counter = Counter()
+        self.b_eval_lost: Counter = Counter()
 
     # proposer attributes (stats, forecasts, pair shares) stay reachable
     def __getattr__(self, name: str) -> Any:
@@ -125,17 +135,19 @@ class BrainPolicy:
             self.b_fc = StationForecaster(int(world.stations.n))
         day, hour = self._clock(world, now)
         self.b_fc.observe(int(station), day, hour)
+        self.b_eval_act[day, hour, int(station)] += 1
         self.b_last_swap[int(station)] = now.timestamp()
         self.b_swaps_h[hour] += 1
 
     def on_lost_demand(self, world, station, now, kind: str, amount: float) -> None:
         """Observable lost demand from the shop or app (world._tell_lost). Counted in the
         forecaster's history only with the `lost_demand` flag."""
+        day, hour = self._clock(world, now)
+        self.b_eval_lost[day, hour, int(station)] += float(amount)
         if not self.b_flags["lost_demand"]:
             return
         if self.b_fc is None:
             self.b_fc = StationForecaster(int(world.stations.n))
-        day, hour = self._clock(world, now)
         self.b_fc.observe(int(station), day, hour, amount)
         self.b_codes[f"LOST_{kind.upper()}"] += 1
 
@@ -151,10 +163,17 @@ class BrainPolicy:
         cmds = list(self.proposer.plan_charging(world, now))
         if self.b_record:
             self._record(world, now)
-        if not any(self.b_flags.values()) or self.b_fc is None:
+        if self.b_fc is None:
             return cmds
         day, hour = self._clock(world, now)
         surprise = self.b_fc.roll(day, hour)
+        if self.b_fc.ready and (day, hour) not in self.b_eval_pred:
+            self.b_eval_pred[day, hour] = (
+                self.b_fc.point(hour, 1).copy(),
+                self.b_fc.band(hour, 1, 0.90, False).copy(),
+            )
+        if not any(self.b_flags.values()):
+            return cmds
         if self.b_flags["b8_surprise"] and surprise and hasattr(self.proposer, "_next_refresh"):
             self.proposer._next_refresh = -np.inf  # replan at the next step
             for s in surprise:
@@ -171,6 +190,7 @@ class BrainPolicy:
         for c in cmds:
             by_st.setdefault(int(world.station[c.battery]), []).append(c)
         need = self._need(world, hour, amb, is_open)
+        rush = self._rush_window(loc) if self.b_flags["rush_lock"] else None
         out: list[ChargeCommand] = []
         for s in range(int(world.stations.n)):
             mine = by_st.get(s, [])
@@ -182,6 +202,17 @@ class BrainPolicy:
             if self.b_flags["b1_fallback"] and self._fallback(world, now, s, t, hour):
                 take = [b for b, _ in view.waiting][: view.free_chargers]
                 out += [ChargeCommand(b, self.b_c_rate, self.b_target) for b in take]
+                continue
+            if rush is not None and rush[s]:
+                taken = {c.battery for c in mine}
+                cand = [b for b in inv.waiting[s] if b not in taken and b not in planned]
+                more = self.proposer._plug(world, now, s, view.free_chargers - len(mine), cand)
+                for c in more:
+                    planned.add(c.battery)
+                out += mine + more
+                if more:
+                    self._note(now, s, "RUSH_LOCK", f"+{len(more)}")
+                self._shield(view, need, s, planned, out, now)
                 continue
             if self.b_flags["mpc"]:
                 mine = self._mpc_station(world, now, s, mine, amb, t, planned)
@@ -212,15 +243,31 @@ class BrainPolicy:
                     self._note(now, s, "CHARGE_WARM", f"{n_warm} packs, amb {amb:.1f} C")
                 if n_cold:
                     self._note(now, s, "HOLD_COLD", f"{n_cold} packs, amb {amb:.1f} C")
-            # shield: never below the floor over the horizon
-            if self.b_flags["shield"]:
-                add = shield_station(view, need[s], planned, self.b_full, self.b_c_rate, HORIZON_H)
-                for b in add:
-                    out.append(ChargeCommand(b, self.b_c_rate, self.b_target))
-                    planned.add(b)
-                if add:
-                    self._note(now, s, "SHIELD_OVERRIDE", f"+{len(add)} need {need[s]:.1f}")
+            # shield: never below the floor over the horizon (with rush_lock: only in the window)
+            if not self.b_flags["rush_lock"]:
+                self._shield(view, need, s, planned, out, now)
         return out
+
+    def _shield(self, view, need, s, planned, out, now) -> None:
+        if not self.b_flags["shield"]:
+            return
+        add = shield_station(view, need[s], planned, self.b_full, self.b_c_rate, HORIZON_H)
+        for b in add:
+            out.append(ChargeCommand(b, self.b_c_rate, self.b_target))
+            planned.add(b)
+        if add:
+            self._note(now, s, "SHIELD_OVERRIDE", f"+{len(add)} need {need[s]:.1f}")
+
+    def _rush_window(self, loc: float, lead_h: int = 2) -> np.ndarray:
+        """Stations whose forecast rush window covers now: a rush hour (mean handouts >= 1.5x
+        the station's mean over its active hours, Guardian's own history) within the next
+        `lead_h` hours, so packs charged now are full when the rush starts."""
+        m = np.mean(np.stack(self.b_fc.hist), axis=0)  # (stations, 24)
+        act = m > 0
+        base = np.where(act, m, 0).sum(axis=1) / np.maximum(act.sum(axis=1), 1)
+        rush_h = act & (m >= 1.5 * base[:, None])
+        h = int(loc)
+        return rush_h[:, [(h + k) % 24 for k in range(lead_h + 1)]].any(axis=1)
 
     # ------------------------------------------------------------------ helpers
     def _need(self, world: Any, hour: int, amb: float, is_open: np.ndarray) -> np.ndarray:
@@ -358,6 +405,23 @@ class BrainPolicy:
             }
         if self.b_mpc is not None:
             out["mpc"] = self.b_mpc.timing()
+        if self.b_eval_pred and self.b_fc is not None and self.b_fc.hist:
+            m = np.mean(np.stack(self.b_fc.hist), axis=0)
+            act = m > 0
+            base = np.where(act, m, 0).sum(axis=1) / np.maximum(act.sum(axis=1), 1)
+            rush_h = act & (m >= 1.5 * base[:, None])
+            err, cov = [], []
+            for (d, h), (p50, p90) in self.b_eval_pred.items():
+                for st in np.flatnonzero(rush_h[:, h]):
+                    y = self.b_eval_act[d, h, st] + self.b_eval_lost[d, h, st]
+                    err.append(abs(p50[st] - y))
+                    cov.append(y <= p90[st])
+            out["rush_forecast"] = {
+                "station_hours": len(err),
+                "mae_p50": float(np.mean(err)) if err else None,
+                "p90_coverage": float(np.mean(cov)) if cov else None,
+                "lost_total": float(sum(self.b_eval_lost.values())),
+            }
         if self.b_record:
             out["by_hour"] = {
                 "full_held": self.b_held_h.round(1).tolist(),

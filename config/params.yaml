@@ -370,6 +370,10 @@ scheduler:
     value: 0.0
     unit: quantile of demand held through each rush window (0 = off)
     source: "assumption (Session 10 guardrail fix 1): the cover holds this quantile through each rush window whatever the reserve dial"
+  zero_holdback:
+    value: false
+    unit: bool
+    source: "assumption (Session 11 A/A check): Guardian wired in but never holds back charging or pauses packs, so it should behave like the baseline"
   partial_headroom_min:
     value: 0.0
     unit: minutes (0 = off)

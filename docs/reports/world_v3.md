@@ -63,3 +63,16 @@ Not run (registered; after Session 10's stop point).
   world (min 1.2 %). Official GTFS (DMRC covers Gurugram's metro) would help.
 - Traffic: the New Delhi TomTom pattern is used as a proxy (ASSUMPTION; no Gurugram table).
 - A 31-station v3 world builds (construction only). No runs this session.
+
+## Gurugram demand fix (Session 11, construction only, no runs)
+- Thin transit data (35 stops) let one site take 32 % of demand. Fix, behind Gurugram's
+  city file only (Delhi unchanged): OSM demand anchors (markets, malls and retail land;
+  offices and commercial land; industrial land; residential land), counted per ~0.5 km
+  cell (455 residential, 221 office, 80 market, 66 industrial cells), weighted like one bus
+  route per cell (residential half; ASSUMPTION), plus a cap: no site above 3x the average
+  demand share (ASSUMPTION), excess shared out in proportion.
+- New split (31 sites, seed 43, construction only): busiest site 9.7 % (the 3x cap binds),
+  top three 24.5 %, median 2.1 %, smallest 1.4 %. Before (transit stops only): 32 % busiest
+  (Session 10); 27 % with the same corridor count as now.
+- Rebuild: `uv run python scripts/build_v3.py gurugram` (raw OSM answers cached under
+  data/external/transit/). Gurugram stays off: nothing was run with it.

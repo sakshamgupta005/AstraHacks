@@ -272,6 +272,48 @@ out body;"""
     return list(stops.values()), f"OpenStreetMap route relations ({len(rels)} bus/metro routes)"
 
 
+ANCHOR_TAGS = {
+    "market": ['nwr["amenity"="marketplace"]', 'nwr["shop"="mall"]', 'nwr["landuse"="retail"]'],
+    "office": ['nwr["office"]', 'nwr["landuse"="commercial"]'],
+    "industrial": ['nwr["landuse"="industrial"]'],
+    "residential": ['nwr["landuse"="residential"]'],
+}
+ANCHOR_CELL = 0.005  # degrees (~0.5 km): anchors are counted per cell, one point per cell
+
+
+def anchors_osm(poly, kinds: list[str]) -> list[dict]:
+    """Demand anchors that are not transit stops (Session 11, Gurugram fix): markets, offices,
+    industrial and residential areas from OSM, counted per ~0.5 km cell; a cell's count
+    plays the role of "routes" (its weight before the kind weight)."""
+    s, w, n, e = poly.bounds[1], poly.bounds[0], poly.bounds[3], poly.bounds[2]
+    raw = TRANSIT / f"osm_anchors_{CITY}.json"
+    if not raw.exists():
+        parts = "".join(f"{t}({s},{w},{n},{e});" for k in kinds for t in ANCHOR_TAGS[k])
+        TRANSIT.mkdir(parents=True, exist_ok=True)
+        raw.write_text(
+            json.dumps(overpass(f"[out:json][timeout:600];({parts});out tags center;")),
+            encoding="utf-8",
+        )
+    cells: dict[tuple, dict] = {}
+    for x in json.loads(raw.read_text(encoding="utf-8"))["elements"]:
+        tg = x.get("tags", {})
+        la, lo = (x["lat"], x["lon"]) if "lat" in x else (x["center"]["lat"], x["center"]["lon"])
+        lu = tg.get("landuse")
+        kind = (
+            "market"
+            if tg.get("amenity") == "marketplace" or tg.get("shop") == "mall" or lu == "retail"
+            else "office"
+            if "office" in tg or lu == "commercial"
+            else lu
+        )
+        if kind not in kinds:
+            continue
+        key = (kind, round(la / ANCHOR_CELL), round(lo / ANCHOR_CELL))
+        c = cells.setdefault(key, {"name": "", "kind": kind, "lat": la, "lon": lo, "routes": set()})
+        c["routes"].add(x["id"])
+    return list(cells.values())
+
+
 def main(city: str) -> None:
     global CLEAN, CITY
     cfg = yaml.safe_load((ROOT / "config/cities" / f"{city}.yaml").read_text(encoding="utf-8"))
@@ -289,9 +331,12 @@ def main(city: str) -> None:
     stops, src = g if g else transit_osm(poly)
     from shapely.geometry import Point
 
-    stops = [
-        s for s in _merge_stops(stops) if s["routes"] and poly.contains(Point(s["lon"], s["lat"]))
-    ]
+    stops = _merge_stops(stops)
+    kinds = cfg["v3"].get("anchors") or []
+    if kinds:
+        stops += anchors_osm(poly, kinds)
+        src += f" + OSM demand anchors ({', '.join(kinds)})"
+    stops = [s for s in stops if s["routes"] and poly.contains(Point(s["lon"], s["lat"]))]
     (out / "transit.json").write_text(
         json.dumps(
             {

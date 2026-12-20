@@ -130,7 +130,18 @@ class WorldV3(WorldV2):
         share = np.where(near.any(axis=0), near / np.maximum(near.sum(axis=0), 1), 0.0)
         lone = ~near.any(axis=0)
         share[dmin[:, lone].argmin(axis=0), np.flatnonzero(lone)] = 1.0
-        st.demand_weight = share @ cor.weight + 0.02  # + 0.02 as in v2
+        w = share @ cor.weight + 0.02  # + 0.02 as in v2
+        cap = v3.get("max_share_x")  # Session 11 Gurugram fix: no site above cap x average
+        if cap:
+            for _ in range(50):
+                lim = float(cap) * w.mean()
+                over = w > lim + 1e-9
+                if not over.any():
+                    break
+                extra = (w[over] - lim).sum()
+                w[over] = lim
+                w[~over] += extra * w[~over] / w[~over].sum()
+        st.demand_weight = w
         return st
 
     # ------------------------------------------------------------------ traffic

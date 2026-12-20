@@ -41,6 +41,7 @@ class Ripples:
         cv = S("queue.handover_cv")
         self.hand_sd = float(np.sqrt(np.log(1.0 + cv * cv)))
         self.rng_q = np.random.default_rng((w.seed, 7404))
+        self.w = w
         self.full_comp = bool(float(w.p("scheduler.full_compliance")))
         self._h = 0
         self.wait_hs: list[tuple[float, int, int]] = []  # (local hour, station, wait min x100)
@@ -83,10 +84,13 @@ class Ripples:
     def wait_min(self, s: int, el: float) -> float:
         return max(float(self.free_at[s].min()) - el, 0.0) / 60.0
 
+    def _q(self, s: int) -> np.random.Generator:
+        return self.w._r(10, s) if self.w.crn else self.rng_q
+
     def serve(self, s: int, el: float, k: int, prio: bool) -> float:
         i = int(np.argmin(self.free_at[s]))
         m = self.hand_s * float(
-            np.exp(self.hand_sd * self.rng_q.standard_normal() - 0.5 * self.hand_sd**2)
+            np.exp(self.hand_sd * self._q(s).standard_normal() - 0.5 * self.hand_sd**2)
         )
         dur = m + 60.0 * (k - 1)
         if prio:  # booked: served first, everyone behind waits a little longer
@@ -129,7 +133,7 @@ class Ripples:
                 b = int(b)
                 key = float(w.returned_at[b])
                 if self.decided.get(b, (None,))[0] != key:  # a new return: decide once
-                    self.decided[b] = (key, bool(w.rng_v2.random() < self.comp[s]))
+                    self.decided[b] = (key, bool(w._r(5, s).random() < self.comp[s]))
                     self.decide[s] += 1
                     self.follow[s] += self.decided[b][1] and not self.hoard[s]
                 if self.hoard[s] or not self.decided[b][1]:

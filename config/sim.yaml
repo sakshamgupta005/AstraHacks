@@ -4,6 +4,7 @@
 seed: 42
 
 world:
+  crn: false    # common random numbers (Session 11): per-entity, per-day random streams
   version: v2   # v3 = real station sites, TomTom traffic, transit corridors (src/bg/sim/v3)
   n_batteries: 50000
   # Battery Smart public ratios: ~270k batteries : ~100k drivers : ~1,600 stations

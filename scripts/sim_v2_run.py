@@ -41,10 +41,13 @@ def run(
     drivers: int | None = None,
     stations: int | None = None,
     world_version: str | None = None,
+    crn: bool = False,
 ) -> dict:
     cfg, params = load_sim_config(), load_params()
     if world_version:
         cfg["world"]["version"] = world_version
+    if crn:
+        cfg["world"]["crn"] = True
     if drivers:
         cfg["world"]["n_drivers"] = drivers
     if stations:
@@ -182,6 +185,7 @@ def run(
     meta = {
         "world": world_kind,
         "world_version": cfg["world"].get("version", "v2"),
+        "crn": bool(cfg["world"].get("crn", False)),
         "city": city if world_kind == "v2" else "v1-bbox",
         "batteries": n,
         "days": days,

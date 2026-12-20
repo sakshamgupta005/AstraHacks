@@ -32,6 +32,12 @@ v3:
   kind_weight:
     metro: 3.0
     bus: 1.0
+    market: 1.0        # ASSUMPTION (Session 11): one ~0.5 km cell of market / office / industrial
+    office: 1.0        #   land weighs like one bus route; residential half that
+    industrial: 1.0
+    residential: 0.5
+  anchors: [market, office, industrial, residential]   # Session 11 demand fix (OSM)
+  max_share_x: 3.0     # ASSUMPTION (Session 11): no site above 3x the average demand share
   station_reach_km: 1.5
   demand_reach_km: 1.0
   erickshaw_cap_kmh: 25.0

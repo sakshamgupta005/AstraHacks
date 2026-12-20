@@ -26,6 +26,8 @@ HIDDEN_MODULES = ("bg.sim.v2", "bg.sim.aging_truth")
 HIDDEN_ATTRS = {
     "truth",
     "ripple",
+    "_crn",
+    "rng_v2",
     "reliab",
     "booking",
     "reserved",

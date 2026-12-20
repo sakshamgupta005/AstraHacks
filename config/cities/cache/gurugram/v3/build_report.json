@@ -29,12 +29,16 @@
   "matched_within_100m": 0
  },
  "transit": {
-  "source": "OpenStreetMap route relations (161 bus/metro routes)",
+  "source": "OpenStreetMap route relations (161 bus/metro routes) + OSM demand anchors (market, office, industrial, residential)",
   "stops": {
    "bus": 19,
-   "metro": 16
+   "metro": 16,
+   "office": 221,
+   "market": 80,
+   "residential": 455,
+   "industrial": 66
   },
-  "routes_per_stop_median": 2.0,
+  "routes_per_stop_median": 1.0,
   "gtfs_urls_if_blocked": [
    "https://delhi.transportstack.in/ (formerly otd.delhi.gov.in): Static GTFS, DMRC and DTC/cluster bus; needs a free registration key. Unzip to data/external/transit/dmrc/ and data/external/transit/dtc/ (stops.txt, trips.txt, stop_times.txt), then rerun."
   ]

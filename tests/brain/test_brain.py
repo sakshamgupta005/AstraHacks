@@ -172,3 +172,22 @@ def test_lost_demand_counts_only_with_flag(params):
     on.on_lost_demand(W(), 1, now, "partial", 0.4)
     assert on.b_fc.today[1].sum() == pytest.approx(1.4)
     assert on.b_codes["LOST_FAILED"] == 1 and on.b_codes["LOST_PARTIAL"] == 1
+
+
+def test_rush_window_includes_charge_lead(params):
+    b = BrainPolicy(_Prop(), params, {"rush_lock": True})
+    fc = StationForecaster(2, days=7)
+    for d in range(3):
+        for h in range(6, 22):
+            for _ in range(6 if h == 9 else 2):  # station 0: rush at 09:00; station 1 flat
+                fc.observe(0, d, h)
+                fc.observe(1, d, h) if h != 9 else None
+            if h == 9:
+                fc.observe(1, d, h)
+                fc.observe(1, d, h)
+    fc.roll(3, 0)
+    b.b_fc = fc
+    assert b._rush_window(7.5).tolist() == [True, False]  # 2 h before the rush
+    assert b._rush_window(9.2).tolist() == [True, False]
+    assert b._rush_window(10.1).tolist() == [False, False]
+    assert b._rush_window(6.0).tolist() == [False, False]

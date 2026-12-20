@@ -63,6 +63,9 @@ class WorldV2(World):
             S("trips.corridor_popularity_alpha"),
         )
         cfg = copy.deepcopy(sim_cfg)
+        self.crn = bool(cfg["world"].get("crn", False))  # common random numbers (_r)
+        self._crn: dict[tuple[int, int], np.random.Generator] = {}
+        self._crn_day = -1
         cfg["world"]["bbox"] = dict(self.city.cfg["bbox"])
         cfg["world"]["timezone_offset_hours"] = self.city.tz_h
         # Fleet (ADR 024): packs per driver (not per vehicle-pack); stations sized for
@@ -104,13 +107,29 @@ class WorldV2(World):
                 z = z + S("willingness.busy_log")
         return base * np.exp(z)
 
+    def _r(self, purpose: int, ent: int) -> np.random.Generator:
+        """Random stream for one purpose and one driver or station (CRN), or the shared
+        stream when `world.crn` is off (the Session 10 behaviour, unchanged)."""
+        if not self.crn:
+            return self.rng_v2
+        day = int((self.now - self.start_ts).total_seconds() // 86400)
+        if day != self._crn_day:
+            self._crn.clear()
+            self._crn_day = day
+        g = self._crn.get((purpose, ent))
+        if g is None:
+            g = self._crn[purpose, ent] = np.random.default_rng(
+                (self.seed, 7600 + purpose, ent, day)
+            )
+        return g
+
     def _respond(self, drv: int, coins: int, minutes_true: float, kind: str = "") -> bool:
         """Hidden truth: the driver says yes if the coins (at their swap-redemption value)
         beat his inconvenience (minutes x his price today), with noise."""
         v = 1.0 / float(self.p("coins.swap_redeem_coins_per_rupee"))
         u = (coins - float(self._eff_price(drv, kind)) * minutes_true) * v
         self.offers_seen[drv] += 1
-        return bool(self.rng_v2.random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
+        return bool(self._r(1, drv).random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
 
     def true_price(self) -> np.ndarray:
         """Evaluation only: each driver's base price in coins per minute of inconvenience."""
@@ -159,7 +178,7 @@ class WorldV2(World):
             "s": s1,
             "t": t_el,
             "k": k,
-            "show": bool(self.rng_v2.random() < self.reliab[drv]),
+            "show": bool(self._r(2, drv).random() < self.reliab[drv]),
             "hold": t_el - 2700.0,  # the pair is set aside from 45 min before
             "until": t_el + 1200.0,  # released if he has not come by then
         }
@@ -252,7 +271,7 @@ class WorldV2(World):
             u = (coins - float(self._eff_price(drv, "slot")) * sl["min"]) * v + S(
                 "booking.priority_rupees"
             )
-            keep = not self.off_today[drv] and self.rng_v2.random() < 1 / (
+            keep = not self.off_today[drv] and self._r(3, drv).random() < 1 / (
                 1 + np.exp(-u / self.noise)
             )
             if keep:
@@ -612,7 +631,7 @@ class WorldV2(World):
             if s in self._powered_off():
                 return False
             if (
-                not self.ripple.full_comp and self.rng_v2.random() > self.shops.compliance[s]
+                not self.ripple.full_comp and self._r(4, s).random() > self.shops.compliance[s]
             ):  # shop ignored this command
                 return False
         return super().start_charging(b, c_rate, target_soc)
@@ -970,11 +989,11 @@ class WorldV2(World):
                 ):
                     bk["late"] = True
                     self.late_stats["late"] += 1
-                    if self.rng_v2.random() < S("late.tap_prob"):
+                    if self._r(6, drv).random() < S("late.tap_prob"):
                         self.late_stats["tapped"] += 1
                         eta = self.pause_to[drv] + 60.0 * self._travel(drv, bk["s"])[1]
                         guess = el + (eta - el) * float(
-                            np.exp(S("late.tap_eta_sd_log") * self.rng_v2.standard_normal())
+                            np.exp(S("late.tap_eta_sd_log") * self._r(6, drv).standard_normal())
                         )
                         self.nudger.running_late(self, drv, guess + self.start_ts.timestamp())
             self.nudger.late_check(self)
@@ -1045,7 +1064,7 @@ class WorldV2(World):
                     np.exp(-(self.will_z[drv] + self.disappoint[drv]))
                 )
             p_now = 1.0 / (1.0 + np.exp(-u / self.noise))
-            if self.rng_v2.random() < p_now:
+            if self._r(7, drv).random() < p_now:
                 if bt:
                     self.nudge_stats["best_time_follow"] += 1
                 why = (
@@ -1065,7 +1084,7 @@ class WorldV2(World):
         if self._late_shift(drv):  # end-of-day fatigue: detours feel dearer
             vot *= S("life.fatigue_time_mult")
         u = np.array([-self._travel(drv, s)[1] * vot + float(self.ewa_A[drv, s]) for s in cands])
-        u = u + self.noise * self.rng_v2.gumbel(size=u.size)
+        u = u + self.noise * self._r(8, drv).gumbel(size=u.size)
         order = np.argsort(-u)
         return [cands[i] for i in order]
 
@@ -1417,7 +1436,7 @@ class WorldV2(World):
         gap = (self.full_soc - float(off["soc"])) / max(self.full_soc - float(self.soc[b_in]), 1.0)
         cost = float(d.rigidity[drv]) * float(d.vot[drv]) * 10.0 * gap
         u = self.offer.coins * S("economics.coin_value_rupees") - cost
-        ok = bool(self.rng_v2.random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
+        ok = bool(self._r(9, drv).random() < 1.0 / (1.0 + np.exp(-u / self.noise)))
         self._log(
             drv,
             "offer_accepted" if ok else "offer_ignored",

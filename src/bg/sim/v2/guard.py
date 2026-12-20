@@ -28,6 +28,8 @@ HIDDEN = frozenset(
         "day_mult",
         "day_mult_log",
         "ripple",
+        "_crn",
+        "rng_v2",
         "booking",
         "slot",
         "reliab",

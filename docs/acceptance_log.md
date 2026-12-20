@@ -460,3 +460,66 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 - User decision (2026-12-20): chargers per stocked pack stays at 0.35 for now. It is
 reset only when mentors give the real number; the affected checks (Part 1b sensitivity and
 joint check, N_min, the guardrail and frontier) are then rerun as a new registered test.
+
+## Session 11 (2026-12-20): registrations and clarifications, written before any Session 11 result
+- **Part 0.5 A/A check, as specified:** "level 0" = Guardian (scheduler) wired in with
+  `scheduler.zero_holdback` (new, default off: no holding back, no night pauses), nudges
+  off, vs the existing baselines n8000_b / n10000_b, seeds 43-52, 21 d; the exact Part 2.1
+  guardrail. Data data/sim_v2/s11/aa. Finding before the full run: on 1- and 3-day smokes
+  (seed 43, N_min) level 0 reproduces the baseline exactly (same wear to 3 decimals, same
+  swaps, partials, failed visits); the simulator is deterministic, so a policy that truly
+  changes nothing has a paired difference of exactly 0.
+- **Part 0.5 power (from Session 10 frontier and batch A data, development):** paired SD
+  across seeds of the Guardian - baseline difference, median over levels 1-5: partials per
+  1,000: 3.9 (N_min), 4.1 (1.25x), 2.6 (1.5x); failed visits: 0.18, 0.19, 0.11 points.
+  Monte Carlo of the exact rule for a policy whose true difference is 0: at 10 seeds it
+  passes 25 % of the time (each part passes about half the time, through "mean <= 0"). 80 %
+  needs about 490 seeds at N_min, 540 at 1.25x, 230 at 1.5x (21-day runs). The sample
+  size to use is a decision for the user (see Session 11 report); runs below use seeds
+  43-52 and their verdicts are read only after that decision is logged here.
+- **Part 2 clarification:** with `lost_demand` the brain forecaster changes, but level 4's
+  decisions come from the scheduler's own forecast: level 4 with and without `lost_demand`
+  decides identically. For level 4 only the forecast measure is compared; partials are
+  compared for 4R. Forecast measure, both arms: hourly P50 and P90 of the brain forecaster
+  (recorded at the first plan of each hour) vs completed swaps + observable lost demand
+  (recorded passively in every arm), over each station's rush hours (fix-1 rule on the
+  final history), days 3-21. Arms: level 4 + brain wrapper (no decision flag) vs + 
+  `lost_demand`; 4R vs 4R + `lost_demand`; N_min, seeds 43-52, 21 d. "Helps" (on for later
+  parts) = rush-hour MAE lower AND 4R partials per 1,000 not higher (paired mean).
+- **Part 3, level 4R as built** (brain flags `rush_lock`, `shield`, `b3_newsvendor` on level
+  4, nudges full): rush window = a rush hour (fix-1 rule on Guardian's own swap history)
+  now or within the next 2 h (charge lead: a pack takes about 1.7 h); inside it the
+  station charges like the baseline (every waiting pack, FIFO, as soon as a charger is
+  free), which keeps the "at least one pack within 15 min of full on a charger" condition
+  whenever a charger is free (not enforced separately); the B3 shield floor acts only
+  inside the window; outside, level 4 is unchanged. Runs: N_min and 1.25x, seeds 43-52,
+  21 d (data/sim_v2/s11/r).
+- **Part 5 champion rule (fixed now, before any Part 3-4 result):** the champion is the
+  configuration with the highest confirmed (21-day, all registered tuning seeds)
+  terminal-corrected wear cut that passes the guardrail at N_min, among: the best frontier
+  level (Session 10: level 3), 4R, tuned 4R, tuned MPC. If tuned MPC beats the best rule
+  candidate by less than 2 points, the rule candidate is champion. If none passes, there
+  is no champion and no blind test of a Guardian configuration.
+
+## Session 11: common random numbers, then the guardrail sample-size rule (user decision)
+- User decision (2026-12-20): no sample size registered yet. First check common random
+  numbers (CRN). Finding: v2 drew all policy-dependent randomness (station choice, offer
+  answers, booking shows and keeps, late taps, shop compliance, handover times) from shared
+  streams, so one changed handout shifted every later draw. Built `world.crn` (default
+  off; off reproduces earlier runs exactly, checked on a 1-day seed 43 run): each purpose
+  draws from its own stream per driver or station per day (seed, purpose, entity, day).
+- CRN A/A runs (registered now, before running): baseline, level 0 (`zero_holdback`,
+  nudges off) and level 4 (nudges full), all with `--crn`, N_min and 1.25x, seeds 43-52,
+  21 d (data/sim_v2/s11/crn). Level 0 vs baseline is the A/A as asked. Because level 0 is
+  identical to baseline (paired difference 0 with or without CRN), the paired SD used for
+  power is level 4 vs baseline under CRN (a policy that changes trajectories), per world.
+- Rule to choose the sample size (user's, fixed now): if with CRN <= 30 seeds give >= 80 %
+  power (true difference 0) at the current thresholds, use that seed count (seeds 53-72
+  registered as tuning seeds if needed). If not, a non-inferiority margin: partials per
+  1,000 no more than 5 % above the baseline rate (margin = 0.05 x the baseline's mean
+  partials per 1,000 in that world), failed visits margin unchanged (+0.05 points); pass if
+  the upper 95 % bound of the paired difference is <= the margin, for both; seed count
+  chosen for 80 % power. The final rule applies to every remaining test; the Session 10
+  frontier levels are re-scored under it, old verdicts kept.
+- The non-CRN A/A batch (3 of 20 runs done) was stopped as superseded; the queued Part 2/3
+  runs (not started) will be rebuilt under the registered rule with CRN.

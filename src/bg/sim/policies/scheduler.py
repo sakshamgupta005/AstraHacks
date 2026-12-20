@@ -79,6 +79,7 @@ class OvernightScheduler(BaselinePolicy):
         self.rush_adds = 0
         # fix 2: no partial pack when a full one is this many minutes away (0 = off)
         self.partial_headroom_min = float(params("scheduler.partial_headroom_min"))
+        self.zero_holdback = bool(params("scheduler.zero_holdback"))  # A/A check
         # fix 3: higher cover quantile only at stations flagged high-risk (0 = off)
         self.risk_q = float(params("scheduler.risk_quantile"))
         self.risk_top = float(params("scheduler.risk_top_share"))
@@ -205,7 +206,7 @@ class OvernightScheduler(BaselinePolicy):
         vsoc = world.soc[world.driver_batt]
         self.fc.observe(el, vsoc)
         self._track_early(world, now)
-        self._active = bool(self.fc.days)
+        self._active = bool(self.fc.days) and not self.zero_holdback
         if not self._active:
             return
         intents = (
@@ -560,6 +561,8 @@ class OvernightScheduler(BaselinePolicy):
 
     def pause_charging(self, world: World, now: datetime) -> list[int]:
         self._setup(world)
+        if self.zero_holdback:
+            return []
         inv = world.inventory
         out = []
         for s in np.nonzero(~world.open_mask(now))[0]:
