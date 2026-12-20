@@ -455,3 +455,8 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
 - Data: data/sim_v2/s10/j, run names d5000_J<n>_b_<seed>.
 - **Result (development, 30/30 runs):** J1 7.0 % (4.0-10.3), J2 4.2 % (2.8-7.0), J3 4.9 %
   (3.3-7.8) failed visits; **none under 2 %**. No default changed.
+
+## Decision: chargers per stocked pack (Session 10 close)
+- User decision (2026-12-20): chargers per stocked pack stays at 0.35 for now. It is
+reset only when mentors give the real number; the affected checks (Part 1b sensitivity and
+joint check, N_min, the guardrail and frontier) are then rerun as a new registered test.

@@ -1192,5 +1192,7 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   passed a registered blind test.
 - Built but not run (Session 11 registered): level 4R rush-hour lock, Lane A scenario-MPC,
   lost-demand comparison, brain ablation, World v3 before/after.
-- Open: chargers-per-pack default (question for the user); Codex's hook requests (branch
+- Chargers per pack stays 0.35 until mentors give the real number (then a new registered
+  rerun of the affected checks).
+- Open: Codex's hook requests (branch
   not pushed); validation datasets not downloaded.

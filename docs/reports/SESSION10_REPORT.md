@@ -103,6 +103,10 @@ No default is changed. Proposed ADR, **a question for the user**: chargers per s
 pack (0.35) is unsourced, and it is the biggest lever on baseline failures at 5,000 packs.
 Should it be re-set once mentors answer the chargers-per-station question?
 
+**User decision (2026-12-20):** chargers per stocked pack stays at 0.35 for now. It is
+reset only when mentors give the real number; the affected checks (Part 1b sensitivity and
+joint check, N_min, the guardrail and frontier) are then rerun as a new registered test.
+
 ## Part 1c: stress worlds
 - **Summer** (real Open-Meteo hourly temperatures for Delhi, bundled in
   `config/weather/delhi.csv`; 21 days from 1 May, not May-June). Level 4, N_min, 10 seeds:
