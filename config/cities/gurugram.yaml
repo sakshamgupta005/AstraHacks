@@ -23,3 +23,15 @@ anchors:
   rail: 2.5
   bus_terminal: 2.0
   market: 1.5
+
+# World v3 (behind world.version: v3; built by scripts/build_v3.py gurugram; no runs yet)
+v3:
+  stations_csv: data/external/stations/battery_smart_stations_clean_gurugram.csv   # cleaned by scripts/build_v3.py
+  traffic_csv: data/external/traffic/delhi_hourly_travel_time.csv   # ASSUMPTION: New Delhi TomTom pattern as proxy (no Gurugram table)
+  start_stops: 480
+  kind_weight:
+    metro: 3.0
+    bus: 1.0
+  station_reach_km: 1.5
+  demand_reach_km: 1.0
+  erickshaw_cap_kmh: 25.0

@@ -1,0 +1,42 @@
+{
+ "built": "2026-12-20",
+ "stations": {
+  "raw": 243,
+  "dropped_by_hand": {
+   "ChIJi65gdwnhDDkRC3naztycUE0": "duplicate of ChIJwYRJvaPhDDkRDrKZumWarrE (F-23/24 Dakshinpuri, 110062); this point is 1.50 km from the 110062 centroid and 1.01 km from Dakshinpuri, the kept one 0.13 and 0.43 km"
+  },
+  "duplicates_dropped_30m": 1,
+  "outside_boundary_dropped": 207,
+  "kept": 34,
+  "by_role": {
+   "battery_smart": 31,
+   "competitor": 3
+  },
+  "by_district": {
+   "Gurugram": 34
+  },
+  "columns_mapped": {
+   "name": "name",
+   "lat": "lat",
+   "lon": "lon",
+   "address": "address",
+   "source": "source"
+  }
+ },
+ "osm_cross_check": {
+  "osm_points": 3,
+  "list_stations": 31,
+  "matched_within_100m": 0
+ },
+ "transit": {
+  "source": "OpenStreetMap route relations (161 bus/metro routes)",
+  "stops": {
+   "bus": 19,
+   "metro": 16
+  },
+  "routes_per_stop_median": 2.0,
+  "gtfs_urls_if_blocked": [
+   "https://delhi.transportstack.in/ (formerly otd.delhi.gov.in): Static GTFS, DMRC and DTC/cluster bus; needs a free registration key. Unzip to data/external/transit/dmrc/ and data/external/transit/dtc/ (stops.txt, trips.txt, stop_times.txt), then rerun."
+  ]
+ }
+}

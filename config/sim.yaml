@@ -4,6 +4,7 @@
 seed: 42
 
 world:
+  version: v2   # v3 = real station sites, TomTom traffic, transit corridors (src/bg/sim/v3)
   n_batteries: 50000
   # Battery Smart public ratios: ~270k batteries : ~100k drivers : ~1,600 stations
   drivers_per_battery: 0.37037     # 100k / 270k  -> ~18,500 drivers at 50k batteries

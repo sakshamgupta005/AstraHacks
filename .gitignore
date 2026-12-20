@@ -4,7 +4,17 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
-data/
+data/*
+# World v3 small inputs are committed (Session 10): everything else under data/ stays out
+!data/external/
+data/external/*
+!data/external/stations/
+data/external/stations/*
+!data/external/stations/battery_smart_stations_clean.csv
+!data/external/stations/battery_smart_stations_clean_gurugram.csv
+!data/external/traffic/
+data/external/traffic/*
+!data/external/traffic/delhi_hourly_travel_time.csv
 *.egg-info/
 dist/
 profiles/replay_*.json

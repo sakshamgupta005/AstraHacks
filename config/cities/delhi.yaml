@@ -25,3 +25,15 @@ anchors:
   rail: 2.5
   bus_terminal: 2.0
   market: 1.5
+
+# World v3 (selected by world.version: v3 in config/sim.yaml; built by scripts/build_v3.py)
+v3:
+  stations_csv: data/external/stations/battery_smart_stations_clean.csv   # cleaned by scripts/build_v3.py
+  traffic_csv: data/external/traffic/delhi_hourly_travel_time.csv
+  start_stops: 480            # corridors start at the 480 busiest stops (v2 had 483 anchors)
+  kind_weight:                # ASSUMPTION: riders per route, metro vs bus stop
+    metro: 3.0                #   same weight v2 gave metro anchors
+    bus: 1.0
+  station_reach_km: 1.5       # ASSUMPTION: corridor traffic a station site 'covers' when choosing sites
+  demand_reach_km: 1.0        # ASSUMPTION: a corridor feeds stations within this distance
+  erickshaw_cap_kmh: 25.0     # ASSUMPTION: urban e-rickshaw speed cap (no source found)

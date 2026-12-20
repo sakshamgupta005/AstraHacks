@@ -13,3 +13,5 @@ https://play.google.com/store/apps/details?id=com.batterysmart.driver&hl=en_IN
 https://doi.org/10.1061/9780784482582.016
 # Session A (queue handover, web search 2026-12-18): Battery Smart says swaps take under two minutes
 https://inc42.com/features/inside-battery-smarts-playbook-for-building-battery-swapping-network-across-50-cities/
+https://www.tomtom.com/traffic-index/new-delhi-traffic/
+https://www.openstreetmap.org/copyright

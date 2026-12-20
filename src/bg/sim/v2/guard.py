@@ -20,6 +20,7 @@ HIDDEN = frozenset(
         "story",
         "events",
         "cor",
+        "_cor",  # World v3 corridors (behind the cor property)
         "city",
         "initial_soh",
         "mfg_soh_offset",

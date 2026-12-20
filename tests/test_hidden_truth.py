@@ -57,6 +57,7 @@ HIDDEN_ATTRS = {
     "res_lon",
     "corridor",
     "shops",
+    "_cor",
     "fraud",
     "day_mult",
     "day_mult_log",
@@ -170,3 +171,15 @@ def test_scheduler_runs_behind_the_wall():
     for _ in range(int(86400 / 120)):
         w.step(120)
     assert w.counters.swaps > 0
+
+
+def test_scenario_api_sees_no_world():
+    """Codex's scenario API (Session 10) takes Guardian's forecaster, never a world, and its
+    module is inside the scanned roots (src/bg, outside sim/)."""
+    import inspect
+
+    from bg.brain import forecast
+
+    assert "world" not in inspect.signature(forecast.sample_demand_scenarios).parameters
+    assert "world" not in inspect.getsource(forecast)
+    assert Path(forecast.__file__).resolve().is_relative_to(ROOT / "src" / "bg")

@@ -620,3 +620,49 @@ incent:  # ADR 019
     unit: INR a driver values a held priority pair at, once he has kept 3 bookings
     assumption: true
     note: "the zero-cost reward: a pair held at rush hour"
+v3:  # World v3 (src/bg/sim/v3; config/cities/delhi.yaml v3:), opt-in, Session 10
+  traffic_speed_factor:
+    value: "weekday x 2-hour table, 0.46-1.0"
+    unit: fastest-slot travel time / slot travel time, 10 km
+    source_url: https://www.tomtom.com/traffic-index/new-delhi-traffic/
+    note: "TomTom Traffic Index New Delhi, hour x weekday grid read by the user on 2026-12-20 (data/external/traffic); divided by its 06-22 mean so day km stay calibrated"
+  traffic_day_hours:
+    value: "06:00-22:00"
+    unit: local hours used to normalise the traffic factor
+    assumption: true
+    note: "drivers' working hours; the calibrated v2 speeds are read as averages over them"
+  erickshaw_cap_kmh:
+    value: 25.0
+    unit: km/h
+    assumption: true
+    note: "urban e-rickshaw speed cap; no source found; the slower of this and the traffic speed is used"
+  station_sites:
+    value: "198 Battery Smart sites inside Delhi (243 listed)"
+    unit: sites
+    assumption: true
+    note: "user-supplied list from Google Maps listings, not independently verified; only 1 of 198 matches an OSM swap station within 100 m"
+  transit_route_counts:
+    value: "1,240 stops, 730 routes"
+    unit: routes per stop
+    source_url: https://www.openstreetmap.org/copyright
+    note: "OpenStreetMap route relations (bus, metro) via Overpass, ODbL; official GTFS needs a registration key (delhi.transportstack.in)"
+  kind_weight_metro:
+    value: 3.0
+    unit: corridor-end weight per route, metro stop
+    assumption: true
+    note: "a metro route carries more riders than a bus route; same weight v2 gave metro anchors"
+  kind_weight_bus:
+    value: 1.0
+    unit: corridor-end weight per route, bus stop
+    assumption: true
+    note: "reference weight"
+  station_reach_km:
+    value: 1.5
+    unit: km
+    assumption: true
+    note: "corridor traffic a station site covers when picking which listed sites the scaled world uses"
+  demand_reach_km:
+    value: 1.0
+    unit: km
+    assumption: true
+    note: "a corridor feeds every station within this distance, shared equally"
