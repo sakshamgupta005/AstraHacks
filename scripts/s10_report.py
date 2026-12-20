@@ -326,6 +326,63 @@ def head() -> None:
     print("|---|---|---|---|---|---|")
 
 
+def frontier(out: Path) -> None:
+    """Part 2.2: guardrail verdict, wear cut and net INR/month per (level, world); the
+    most aggressive passing level per world. Level 4 from batch A (n<packs>_g)."""
+    import contextlib
+    import io
+
+    import matplotlib.pyplot as plt
+
+    fr = "data/sim_v2/s10/fr"
+    T = {}
+    for n in (8000, 10000, 12000):
+        for L in (1, 2, 3, 4, 5):
+            with contextlib.redirect_stdout(io.StringIO()):
+                r = guard(f"n{n}_g", n) if L == 4 else guard(f"L{L}_n{n}_g", n, g_root=fr)
+            a = r["all 43-52"]
+            net = {k: np.mean([x["net"][k] for x in a["rows"]]) for k in PRICE}
+            T[n, L] = (a["pass"], a["cut"], net)
+    print(
+        "| world | level | guardrail (all seeds) | wear cut (corr.) | net INR / month low / mid / high |"
+    )
+    print("|---|---|---|---|---|")
+    for (n, L), (ok, cut, net) in T.items():
+        print(
+            f"| {n:,} | {L} | {'PASS' if ok else 'fail'} | {100 * cut:.1f} % "
+            f"| {net['low']:,.0f} / {net['mid']:,.0f} / {net['high']:,.0f} |"
+        )
+    print("\nMost aggressive passing level per world:")
+    for n in (8000, 10000, 12000):
+        ok = [L for L in (1, 2, 3, 4, 5) if T[n, L][0]]
+        if ok:
+            L = max(ok)
+            print(
+                f"- {n:,}: level {L}, wear cut {100 * T[n, L][1]:.1f} %, net mid {T[n, L][2]['mid']:,.0f} INR/month"
+            )
+        else:
+            print(f"- {n:,}: no level passes")
+    fig, ax = plt.subplots(figsize=(7, 4.2))
+    for n, c in ((8000, "#2a6f97"), (10000, "#e07a5f"), (12000, "#6a994e")):
+        xs = [100 * T[n, L][1] for L in (1, 2, 3, 4, 5)]
+        ys = [T[n, L][2]["mid"] / 1e3 for L in (1, 2, 3, 4, 5)]
+        ax.plot(xs, ys, "-", color=c, lw=1.2, label=f"{n:,} packs")
+        for L, x, y in zip((1, 2, 3, 4, 5), xs, ys, strict=True):
+            ok = T[n, L][0]
+            ax.plot(x, y, "o", color=c, mfc=c if ok else "white", ms=7)
+            ax.annotate(
+                str(L), (x, y), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8
+            )
+    ax.set_xlabel("wear cut vs baseline, terminal-corrected (%)")
+    ax.set_ylabel("net INR per month, mid prices (thousand)")
+    ax.set_title(
+        "Part 2.2 frontier, seeds 43-52 (development). Filled = passes guardrail", fontsize=9
+    )
+    ax.legend(fontsize=8, frameon=False)
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "guard":
@@ -334,6 +391,8 @@ if __name__ == "__main__":
             int(sys.argv[3]) if len(sys.argv) > 3 else 8000,
             g_root=sys.argv[4] if len(sys.argv) > 4 else None,
         )
+    elif cmd == "frontier":
+        frontier(Path("docs/figures/p2_frontier.png"))
     elif cmd == "pcause":
         pcause(sys.argv[2], sys.argv[3], Path("docs/figures/p2_partial_cause.png"))
     elif cmd == "sens":

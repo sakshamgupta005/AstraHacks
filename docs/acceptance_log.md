@@ -428,3 +428,16 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   scenarios, 1-5 s at 24 h or 40 scenarios (one thread). If tuning picks a setting over
   about 1 s, the fix for later is a fast student model trained on this planner's own
   decisions (same inputs, so it can learn them).
+- **Part 2.2 result (development, seeds 43-52, all 120 runs complete).** Rule as registered:
+  per world, the most aggressive level passing the Part 2.1 guardrail on all ten seeds.
+  - 8,000 packs (N_min): levels 1-3 pass, 4 and 5 fail. **Level 3: wear cut 34.8 %**
+    (terminal-corrected), net INR 0.70 M / month mid (0.50 M low, 1.09 M high).
+  - 10,000 packs: **no level passes** (all fail on partial packs: d partial/1k mean
+    +0.66 to +4.70).
+  - 12,000 packs: only level 2 passes (45.7 %, net INR 1.50 M / month mid); levels 1 and 3
+    fail. Not monotone: at 1.25x and 1.5x the partial-pack verdict for levels 1-3 hinges on
+    the sign of a mean near zero (upper 95 % bounds +1.3 to +4.4 everywhere, above +0.5),
+    so the 1.5x pass is fragile; reported as is, not re-run.
+  - Table and figure: `uv run python scripts/s10_report.py frontier`,
+    docs/figures/p2_frontier.png. Net INR uses the Session 10 money terms in
+    scripts/s10_report.py (electricity stock difference excluded).
