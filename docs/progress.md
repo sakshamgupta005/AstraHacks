@@ -1152,3 +1152,22 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   visits), so either the ratio, the charger sizing (0.35 per stocked pack) or the visit rate
   is off; N_min (8,000 packs, 4.3 per driver) is the smallest world the baseline serves.
 - Next: Part 2 (economic frontier) on the world the user picks; then Parts 3-5.
+
+## Backlog ownership (Session 10, Part 0.3)
+- **Moved to Codex** (branch `codex/learning`, folders in `AGENTS.md`): the old Session 9
+  Part 5b/5c learning items: expert teacher (hindsight optimiser labels), action-value
+  model, DAgger loop, learning curve.
+- **Claude Code keeps:** persona registry, the demo world, the four-system comparison and
+  the what-if planner.
+
+## For Codex (Session 10)
+- **Forecast scenario API** (read-only): `BrainPolicy.sample_demand_scenarios(station_ids,
+  start, horizon_h, n, seed)` → array (stations, n, horizon_h) of packs per hour; the
+  function form is `bg.brain.forecast.sample_demand_scenarios(fc, ...)`. Drawn only from
+  Guardian's own forecast (P50 seasonal path + a block of the station's recent hourly errors;
+  P10-P90 band spread when a station has too few errors), never simulator truth. `start` is
+  the local hour. Covered by `tests/test_hidden_truth.py::test_scenario_api_sees_no_world`.
+- **Requested simulator hooks (docs/learn_report.md "requests")**: not done. The branch
+  `codex/learning` is not on origin (only `main`), so the requests could not be read.
+  Push the branch and they will be implemented on `main` behind flags.
+- Proposer interface for a learned brain: `docs/brain/proposer_interface.md`.

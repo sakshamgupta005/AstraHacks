@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from statistics import NormalDist
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -72,6 +73,16 @@ class OvernightScheduler(BaselinePolicy):
         self.refresh_s = float(params("forecast.refresh_min")) * 60.0
         self.cfg_full = float(params("charging.full_soc_pct"))
         self.morning_floor = bool(params("scheduler.morning_floor"))
+        # Session 10 guardrail (fix 1): P-quantile protection through each rush window
+        self.rush_q = float(params("scheduler.rush_protect_q"))
+        self.rush_ratio = float(params("scheduler.rush_ratio"))
+        self.rush_adds = 0
+        # fix 2: no partial pack when a full one is this many minutes away (0 = off)
+        self.partial_headroom_min = float(params("scheduler.partial_headroom_min"))
+        # fix 3: higher cover quantile only at stations flagged high-risk (0 = off)
+        self.risk_q = float(params("scheduler.risk_quantile"))
+        self.risk_top = float(params("scheduler.risk_top_share"))
+        self.risk_flags = 0
         self.valve_on: set[int] = set()  # stations in charge-everything-now (ADR 011)
         self.valve_log: list[dict] = []  # each switch with its reason ("because" text)
         self.notice_hour = float(params("scheduler.evening_notice_hour"))
@@ -248,6 +259,8 @@ class OvernightScheduler(BaselinePolicy):
             clean[s, :n] = 0.0
         if self.morning_floor:
             self._morning_floor(world, now, clean)
+        if self.rush_q > 0:
+            self._rush_floor(world, now, clean)
         self._evening_notices(world, now)
         self._fc_log.append((el, clean[:, 0].copy()))
         if self.firm is not None:  # booked drivers are in the habit stream too: move them
@@ -255,6 +268,8 @@ class OvernightScheduler(BaselinePolicy):
             clean[:, :L] = np.maximum(clean[:, :L] - self.firm[:, :L], 0.0)
         prof = self._noisy(clean)
         self._shared(prof)
+        if self.risk_q > 0:
+            self._risk_stations(world)
         self._field(world, now, prof)
         self._valve(world, now, clean)
         self._queue = {
@@ -368,6 +383,56 @@ class OvernightScheduler(BaselinePolicy):
             have = sum(prof[s, k] * dict(self.MORNING)[int(hours[k])] for k in slots)
             if target[s] > have:
                 prof[s, slots[0]] += target[s] - have
+
+    def _rush_floor(self, world: World, now: datetime, prof: np.ndarray) -> None:
+        """Guardrail fix 1 (Session 10): through the next rush window a station holds the
+        rush_q quantile of its demand, whatever the reserve dial. Rush hours come from
+        Guardian's own swap history: recent mean handouts >= rush_ratio x the station's mean
+        over hours with any handouts. Adds the gap at the window's first slot."""
+        if not self.fc.days:
+            return
+        mean_h = np.stack(self.fc.days, axis=1).mean(axis=1)  # (n_s, 24)
+        act = mean_h > 0
+        base = (mean_h * act).sum(axis=1) / np.maximum(act.sum(axis=1), 1)
+        rush = act & (mean_h >= self.rush_ratio * base[:, None])
+        L = prof.shape[1]
+        hours = (int(world.local_hour(now)) + np.arange(L)) % 24
+        z_hi = float(NormalDist().inv_cdf(self.rush_q))
+        for s in range(prof.shape[0]):
+            cfg = self._cfg_s.get(s, self.cfg)
+            r = rush[s, hours]
+            if cfg.z >= z_hi or not r.any():
+                continue
+            k0 = int(np.argmax(r))
+            k1 = k0
+            while k1 + 1 < L and r[k1 + 1]:
+                k1 += 1
+            m = float(prof[s, : k1 + 1].sum())
+            sd = float(np.sqrt(cfg.phi * m + cfg.phi0))
+            extra = np.ceil(m + z_hi * sd) - np.ceil(m + cfg.z * sd)
+            if extra > 0:
+                prof[s, k0] += extra
+                self.rush_adds += 1
+
+    def _risk_stations(self, world: World) -> None:
+        """Guardrail fix 3 (Session 10): a station is high-risk when its forecast rush-hour
+        demand per charger (Guardian's own swap history, same rush definition as fix 1) is
+        in the top risk_top share of stations; there the cover quantile is raised to risk_q."""
+        if not self.fc.days:
+            return
+        mean_h = np.stack(self.fc.days, axis=1).mean(axis=1)
+        act = mean_h > 0
+        base = (mean_h * act).sum(axis=1) / np.maximum(act.sum(axis=1), 1)
+        rush = act & (mean_h >= self.rush_ratio * base[:, None])
+        n_ch = np.asarray(world.stations.n_chargers, dtype=float)
+        load = np.where(rush, mean_h, 0.0).max(axis=1) / np.maximum(n_ch, 1.0)
+        cut = np.quantile(load, 1.0 - self.risk_top)
+        z = float(NormalDist().inv_cdf(self.risk_q))
+        for s in np.flatnonzero((load >= cut) & (load > 0)):
+            c = self._cfg_s.get(int(s), self.cfg)
+            if c.z < z:
+                self._cfg_s[int(s)] = replace(c, z=z)
+                self.risk_flags += 1
 
     def _evening_notices(self, world: World, now: datetime) -> None:
         """At 20:00, queue a notice to early-shift drivers whose registered station opens

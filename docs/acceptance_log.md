@@ -237,3 +237,151 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   1.13 / 1.23 %; 8,800 0.99 / 1.02 %; 10,000 0.79 / 0.77 %; 12,000 0.62 / 0.68 %;
   16,000 0.49 / 0.56 %. Physical and operational ceilings agree within 0.1 point at N_min
   and above (charger waits 0.02 h per handout). No acceptance decision was taken in Part 1.
+
+## Session 10, Part 0 (2026-12-20): decisions and housekeeping
+- ADR 025: reference world N_min (8,000 packs), curves over 1.0/1.25/1.5x N_min, seed 45
+  named stress world "surge station", seed blocks (Codex 100-999 / 50000-50099 /
+  60000-69999; Claude Code blind tests from 400000).
+- `AGENTS.md` edited (factual update, ADR 025): its seed line said "60000 and up are
+  reserved"; now names the sealed test block 60000-69999 and Claude Code's 400000+ block.
+- Independent degradation validation (Part 1.7 plan): **not run**. None of
+  data/external/validation/{naumann2020,stanford_decade,lfp228ah}/ exists.
+
+## Session 10, Part 2.1 (2026-12-20): service guardrail, PRE-REGISTERED before any run
+- **Rule (new standing rule):** Guardian may never be worse than the baseline on service.
+- **Test:** tuning seeds 43-52, reference world N_min (8,000 packs, 1,852 drivers, 44
+  stations, stock by demand, 21 days, 100 % shop compliance). Per seed, paired difference
+  d = Guardian - baseline (same seed). Upper 95 % bound = mean(d) + t(0.975, n-1) x sd(d)/sqrt(n).
+  A configuration passes service only if BOTH hold:
+  (1) failed visits (share of arriving drivers with no full pack/pair or stranded):
+      mean(d) <= 0, or upper bound <= +0.05 percentage points;
+  (2) partial packs per 1,000 pair visits: mean(d) <= 0, or upper bound <= +0.5.
+  The decision uses all 10 seeds. Results are also reported without seed 45 (surge
+  station) and without seed 48 (stress world), for information only.
+- **Fix attempts (max 3, in this order, stop at the first pass), each logged:**
+  1. Protection level: before each forecast rush window a station holds at least the P90 of
+     its forecast demand through that window in full packs; Guardian only holds back
+     charging above that floor. Rush hours come from Guardian's own swap history (an hour
+     is a rush hour if its recent mean handouts are >= 1.5x the station's mean over hours
+     with any handouts). Level 4 otherwise unchanged.
+  2. Fix 1 plus partial headroom: no partial pack is handed out when a full one will be
+     ready within X minutes (X tuned on 43-52).
+  3. Lower aggressiveness only at stations Guardian's forecast flags as high-risk.
+- The surviving wear cut is reported at 1.0x, 1.25x and 1.5x N_min (terminal-corrected).
+- Pre-fix check (level 4 as committed) is run under the same test first, as attempt 0.
+- **Attempt 0 (level 4 as committed, no fix; N_min, seeds 43-52, data/sim_v2/p1/main +
+  s10/a): FAIL.** Failed visits b 1.20 % / G 1.27 %, d +0.064 pp [upper +0.245]; partial per
+  1k pairs 12.9 / 15.9, d +2.97 [upper +6.67]. Wear cut 35.4 % (96 % of op. ceiling).
+- **Attempt 1 (fix 1: rush P90 floor, scheduler.rush_protect_q=0.9; data/sim_v2/s10/g1):
+  FAIL** on partial packs. Failed visits 1.20 / 1.15 %, d -0.056 pp [upper +0.103] (passes:
+  mean <= 0); partial 12.9 / 13.4, d +0.43 [upper +3.58] (fails: mean > 0 and upper > 0.5).
+  Wear cut 35.3 %. Information only: without seed 48 it passes (partial d -0.21), so the
+  stress world decides it.
+- **Attempt 2 registered (fix 2: fix 1 + partial headroom), before any result.** Mechanism:
+  when a shop would hand out a pack below full and the missing full pack(s) will be ready
+  within X minutes on a charger, the driver is asked to wait and comes back once (no second
+  wait; then takes the best pack). Waits are counted (`headroom_waits`, minutes). X is
+  chosen from {5, 10, 15} min on seeds 43-52: the smallest X that passes the guardrail; the
+  three X values together are attempt 2 (pass if any passes). Waiting can raise P90 wait;
+  that is reported, not part of the pass rule (rule set before results, Part 2.1).
+  Amended before any 21-day result: a 3-day smoke at N_min (seed 43, X = 15) shows the
+  headroom wait fires once in 3 days (partial packs go out when no charger pack is near
+  full). A smaller X can only fire less, so X = 15 is run first; if it fails, 5 and 10 are
+  not run and attempt 2 is a FAIL. Data: data/sim_v2/s10/g2, run names h15_g_<seed>.
+  Second amendment, before any 21-day result (user note, Session 10): the first X = 15 batch
+  was stopped unread and rerun with this recording.
+  - Arms: the headroom wait applies to **Guardian only** (it is `scheduler.partial_headroom_min`
+    on Guardian's planner; the baseline has no such setting and never holds a driver). It is
+    a Guardian policy and its cost is on Guardian's side.
+  - The held minutes are added to that driver's queue wait at the return visit, so they are
+    in the reported wait figures (`ripples.wait_mean_min`, `wait_p90_min`, peak mean and
+    P90) and in the driver's experience (a hold counts toward a "bad" visit above 5 min).
+    Each hold is also listed (`v2.headroom_list`: local hour, minutes).
+  - Reported next to partials per 1,000: mean and P90 wait, overall and at peak, for
+    baseline, attempt 1 and attempt 2. If partials fall but peak P90 wait rises, that is
+    reported as a trade, not a pass. The pass rule itself is unchanged.
+  - Verdict on all seeds 43-52; "without 45/48" rows are information only.
+  - If attempt 2 fails: attempt 3 exactly as registered (lower aggressiveness only at
+    stations Guardian's forecast flags as high-risk); no attempt 4. If attempt 3 fails, the
+    guardrail is recorded as failed at level 4 and Part 2.2 picks, per world, the most
+    aggressive level that passes.
+  - Diagnosis only (no tuning): at every partial handout the world records the highest
+    charge among packs on chargers at that station and the minutes until it is full
+    (`v2.partial_charger`), for a histogram in the report.
+- **Attempt 3 registered (fix 3), before any attempt-2 result was read.** Fix 2 (rush floor
+  q 0.9 + headroom X = 15) plus: at each planning refresh, a station is high-risk if its
+  forecast rush-hour demand per charger (max over its rush hours of recent mean handouts,
+  Guardian's own swap history, rush hours as in fix 1, divided by its registered charger
+  count) is in the top 25 % of stations (`scheduler.risk_top_share` 0.25). At high-risk
+  stations the cover quantile is raised from 0.80 to 0.90 (level 2's value,
+  `scheduler.risk_quantile` 0.9); all others stay at level 4. Run only if attempt 2 fails.
+  Same test, all seeds 43-52; data/sim_v2/s10/g3, run names r90_g_<seed>. No attempt 4.
+- **Attempt 2 (fix 2, X = 15; data/sim_v2/s10/g2): FAIL** on partial packs (all seeds
+  43-52). Failed visits 1.20 / 1.16 %, d -0.044 pp [upper +0.123] (passes); partial per 1k
+  12.9 / 13.7, d +0.79 [upper +3.80] (fails). Wear cut 35.1 %. Waits incl. holds: Guardian
+  mean 0.24 / P90 0.17 min, peak mean 0.47 / P90 1.72 min (baseline 0.39 / 1.29 / 0.84 /
+  3.28); 0.7 holds a day, 12.6 min each. Information only: passes without seed 48.
+  X = 5 and 10 not run (registered rule). Diagnosis: at 2,493 partial handouts the fullest
+  pack on a charger was <= 15 min from full in 5 %, 15-30 min in 20 %, 30-60 min in 29 %,
+  60-120 min in 43 %; nothing on charge 1 % (docs/figures/p2_partial_cause.png).
+
+## World v3 before/after test, PRE-REGISTERED (Session 10; run only after Session 10's stop point)
+
+- Code: `src/bg/sim/v3/` (World v3 = v2 + real station sites from the user-supplied list,
+  TomTom time-of-day traffic, corridors between real transit stops, station demand from
+  corridors in reach). Selected per run with `--world-version v3`; default stays v2.
+- Step 0, N_min for v3: the station layout changes, so N_min is rechecked on v3 with the
+  Session 9 N_min rule unchanged (seeds 43-44, demand-only stock, the station test only at
+  >= 100 visits). If v3's N_min differs from 8,000, v3 runs use v3's N_min.
+- Runs: v2 vs v3, baseline vs Guardian at the guardrail-passing level (from Part 2.1 / 2.2;
+  if none passes at level 4, the most aggressive passing level), N_min, seeds 43-52,
+  21 days, same flags as the Session 10 N_min runs (1,852 drivers, 44 stations, stock by
+  demand).
+- Report: terminal-corrected wear cut, failed visits, partials per 1,000, P90 wait at peak,
+  each station's share of swaps (v3 also against its demand weight).
+- **Pass** (the result does not depend on our guesses): |v3 wear cut - v2 wear cut| <= 5
+  percentage points AND the same guardrail verdict (Part 2.1 test, all seeds 43-52).
+  If it moves more, v3 becomes the reference world and every headline is restated on v3.
+- **Attempt 3 (fix 3, data/sim_v2/s10/g3): FAIL** on partial packs (all seeds 43-52).
+  Failed visits 1.20 / 1.14 %, d -0.064 pp [upper +0.044] (passes); partial per 1k
+  12.9 / 13.3, d +0.35 [upper +2.70] (fails). Wear cut 35.0 %. Waits: Guardian peak P90
+  1.73 min vs baseline 3.28; 0.7 holds a day. Information only: passes without seed 48.
+- **Verdict: the guardrail FAILED at level 4** (three registered fixes, none passed). No
+  attempt 4.
+
+## Session 10, Part 2.2 money frontier, PRE-REGISTERED (before any run)
+- Levels 1, 2, 3, 5 as defined in scripts/frontier.py LEVELS, nudges full, no guardrail
+  fixes (the fixes were level-4 attempts and all failed); level 4 from the existing runs.
+- Worlds: 8,000 (N_min), 10,000 (1.25x), 12,000 (1.5x) packs; 1,852 drivers, 44 stations,
+  stock by demand, 21 days, seeds 43-52; baselines from the existing n<packs>_b runs.
+- Each (level, world) gets the Part 2.1 guardrail test against baseline on all ten seeds.
+  Per world the headline candidate is the most aggressive level that passes; its wear cut
+  is the candidate number. If no level passes in a world, that is reported as such.
+- Net INR per month as in the Session 10 brief (wear saved low/mid/high - coins - service
+  cost - terminal restore; electricity stock difference excluded, footnoted).
+- Data: data/sim_v2/s10/fr, run names L<level>_n<packs>_g_<seed>.
+- **Machine shutdown during Part 2.2 (Session 10).** Check of every registered run:
+  batch A 172/172, attempts 1-3 10/10 each, brain smokes 11/11 complete (all meta.json
+  parse); frontier 20/120 complete, 100 not finished (no partial outputs: a run writes
+  meta.json only at its end). The 100 are run as registered: rerun after machine shutdown,
+  no config change (`scripts/run_jobs.sh` skips finished jobs).
+
+## Session 11 candidate: level 4R "rush-hour lock", PRE-REGISTERED (Session 10; not run)
+- Why (diagnosis, Session 10, development): about 73 % of level 4's wear saving is earned
+  off-peak (docs/brain/rules_catalogue.md); the guardrail fails on rush-hour partial packs;
+  at 72 % of partial handouts the fullest charging pack was 30+ minutes from full
+  (docs/figures/p2_partial_cause.png). A new hypothesis from diagnosis, tested on new data:
+  not an attempt 4 of Part 2.1.
+- Rule: inside each station's forecast rush window (fix-1 definition: recent mean handouts
+  >= 1.5 x the station's mean over active hours, Guardian's own swap history), Guardian
+  holds exactly what the baseline would hold (no stock cut), and keeps at least one pack
+  within 15 minutes of full on a charger; the protection floor in the window is brain rule
+  B3 (newsvendor q*, Session 10 settings: ₹60 stockout isolated, a third with an
+  alternative in reach). Outside the window level 4 is unchanged.
+- Development: the Part 2.1 guardrail (failed visits d <= 0 or upper 95 % <= +0.05 pp;
+  partial per 1k d <= 0 or upper <= +0.5), all tuning seeds 43-52, N_min, 21 days; also
+  1.25x and 1.5x N_min reported.
+- Then a blind test on seeds from 400000 up, registered here with their numbers before the
+  run (same test, same worlds).
+- Expected cost: at most about a quarter of level 4's wear saving (the rush-hour share).
+  Reported as the terminal-corrected wear cut against baseline; no pass rule on wear.

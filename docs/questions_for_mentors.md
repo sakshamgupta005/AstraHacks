@@ -35,3 +35,9 @@ on shop shelves at any time? We model 2.7 packs per pack carried (Battery Smart'
 vehicle (3.15 on shelves). The saving depends on it: wear cut 5 % at 1.5 packs per carried
 pack, 24 % at 2.0, 35 % at 2.7, 38 % at 3.0 (`docs/packs_and_sensitivity.md`). Do
 e-rickshaws carry one pack or two? [`sim.world.drivers_per_battery`, `segments.share_erickshaw`]
+
+## Session 10 (2026-12-20): what decides whether 2.7 packs per driver can work
+- How many swaps does a typical e-rickshaw driver do per day?
+- How many chargers does a typical station have, against how many packs on its shelf?
+- At a busy station, what share of drivers today leave without a full pack, or wait more
+  than 5 minutes?

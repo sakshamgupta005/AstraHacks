@@ -470,6 +470,7 @@ class WorldV2(World):
         self._day = None
         self._month = None
         self._hour = None
+        self._held_min: dict[int, float] = {}  # fix 2 headroom waits not yet served
         self.v2 = {  # sim-side measurements (hidden; validation only)
             "visits": 0,
             "packs_moved": 0,
@@ -1233,6 +1234,30 @@ class WorldV2(World):
                 self._bad(drv, s, "no full pack")
                 self.attempts.append((el, s, soc_in, 2))
                 continue
+            hr_min = float(getattr(self.guardian, "partial_headroom_min", 0.0))
+            if (
+                hr_min > 0
+                and min(float(self.soc[b]) for b in outs) < self.full_soc
+                and int(self.offer_waiting[drv]) < 0
+            ):  # Session 10 fix 2: Guardian's shop advice "a full pack is minutes away"
+                n_full = sum(1 for b in inv.ready[s] if self.soc[b] >= self.full_soc)
+                htf = sorted(
+                    float(self._htf[int(np.clip(round(float(self.soc[b]) * 10), 0, 1000))])
+                    for b in inv.charging[s]
+                )
+                short = k - n_full
+                if 0 < short <= len(htf) and htf[short - 1] * 60.0 <= hr_min:
+                    w_min = htf[short - 1] * 60.0
+                    self.v2["headroom_waits"] = self.v2.get("headroom_waits", 0) + 1
+                    self.v2["headroom_wait_min"] = self.v2.get("headroom_wait_min", 0.0) + w_min
+                    self.v2.setdefault("headroom_list", []).append(
+                        [round(self.local_hour(self.now), 2), round(w_min, 1)]
+                    )
+                    self._held_min[drv] = w_min  # added to this driver's next queue wait
+                    self.offer_waiting[drv] = s
+                    self.next_swap_ok[drv] = el + w_min * 60.0 + 1.0
+                    self._log(drv, "waits_for_full", "headroom: full pack soon", station=s)
+                    return
             if k == 1 and self.offer.enabled and self.soc[outs[0]] < self.full_soc:
                 got = self._partial_offer(drv, s, outs[0], int(self.offer_waiting[drv]) >= 0)
                 if got is None:
@@ -1287,6 +1312,12 @@ class WorldV2(World):
             if s == habit:
                 self.v2["habit_swaps"] += 1
             wq = self.ripple.serve(s, el, k, prio)
+            if drv in self._held_min:  # headroom wait is a service cost on Guardian's side
+                hm = self._held_min.pop(drv)
+                wq += hm
+                self.ripple.waits[-1] += hm
+                h0, s0, w0 = self.ripple.wait_hs[-1]
+                self.ripple.wait_hs[-1] = (h0, s0, w0 + hm)
             good = not poor and wq <= 5.0 and min(soc_outs) >= self.full_soc
             self._ewa(drv, s, S("ewa.good_rupees") if good else S("ewa.partial_rupees"))
             if wq > 5.0 or min(soc_outs) < self.full_soc and not evening:
@@ -1332,6 +1363,17 @@ class WorldV2(World):
         )
         full = [self.soc[b] >= self.full_soc for b in outs]
         bad = [b for b, f in zip(outs, full, strict=True) if not f]
+        on_ch = [float(self.soc[b]) for b in inv.charging[s]]
+        top = max(on_ch) if on_ch else None
+        self.v2.setdefault("partial_charger", []).append(  # diagnosis: nearest-to-full pack
+            [
+                round(self.local_hour(self.now), 2),
+                None if top is None else round(top, 1),
+                None
+                if top is None
+                else round(60.0 * float(htf[int(np.clip(round(top * 10), 0, 1000))]), 1),
+            ]
+        )
         g = self.guardian
         queued = {b for _, b in getattr(g, "_queue", {}).get(s, [])}
         if could < k:

@@ -63,8 +63,9 @@ before starting work.
 - Put new code only in `src/bg/learn/`, `scripts/learn/` and `tests/learn/`.
 - Don't edit `src/bg/sim/`, `config/params.yaml`, `docs/acceptance_log.md` or
   `docs/claims.md`. List any simulator change you need as a request in your report.
-- Seed blocks: training 100-999, validation 50000-50099. Seeds 60000 and up are reserved.
-  Never use any seed already named in `docs/acceptance_log.md`.
+- Seed blocks (ADR 025): training 100-999, validation 50000-50099, sealed test
+  60000-69999 (branch `codex/learning`). 43-52 and 400000+ belong to Claude Code. Never use
+  any seed already named in `docs/acceptance_log.md`.
 - Every model input must pass the hidden-truth wall test (`tests/test_hidden_truth.py`).
   It scans `src/bg/` (outside `sim/`) and `scripts/learn/`; point it at any other new
   module or folder with `BG_WALL_PATHS="path/a.py:path/dir" uv run pytest tests/test_hidden_truth.py`

@@ -37,6 +37,7 @@ def _install(days: float) -> None:
     P["cal25"] = 0.0
     P["cyc"] = 0.0
     P["fail"] = {}  # station -> [visits, failed visits]
+    P["st_wear"] = None
     P["strand"] = {}
 
     swap0 = WorldV2._do_swap
@@ -89,6 +90,12 @@ def _install(days: float) -> None:
             d = self.soc[ch] - P["last_soc"][ch]
             P["kwh_ch"] += float(np.clip(d, 0, None).sum()) / 100.0
         P["last_soc"] = self.soc.copy()
+        on = self.station >= 0  # wear of packs at a station (shelf, charger), by station
+        if P.get("st_wear") is None:
+            P["st_wear"] = np.zeros(self.stations.n)
+        P["st_wear"] += np.bincount(
+            self.station[on], weights=self.last_wear[on], minlength=self.stations.n
+        )
         P["w"] = self
         return r
 
@@ -151,6 +158,81 @@ def oracle_floors(w, hand, c_rate: float, full: float) -> dict:
     }
 
 
+def _knobs(a) -> None:
+    """Session 10 Part 1b/1c: change one world assumption for a diagnostic run."""
+    import bg.sim.v2.world as W2
+    from bg.common.weather import HourlyWeather
+
+    if a.km_scale != 1.0:
+        bd0 = W2.build_drivers_v2
+
+        def bd(*args, **kw):
+            d = bd0(*args, **kw)
+            d.daily_km = d.daily_km * a.km_scale
+            return d
+
+        W2.build_drivers_v2 = bd
+    if a.even_demand:
+        from bg.sim.v2 import city as C
+
+        c0 = C.City.corridors
+
+        def cor(self, *args, **kw):
+            c = c0(self, *args, **kw)
+            c.weight = np.full(c.n, 1.0 / c.n)
+            return c
+
+        C.City.corridors = cor
+    if a.temp_offset:
+        am0 = HourlyWeather.ambient_at
+        HourlyWeather.ambient_at = lambda self, e: am0(self, e) + a.temp_offset
+    if a.price_scale != 1.0:
+        ep0 = WorldV2._eff_price
+        WorldV2._eff_price = lambda self, drv, kind: ep0(self, drv, kind) * a.price_scale
+    if a.rebalance > 0:
+        st0 = WorldV2.step
+        state = {"day": None, "moved": 0}
+
+        def step(self, dt):
+            r = st0(self, dt)
+            h = self.local_hour(self.now)
+            d = self._ld()
+            if 2.0 <= h < 2.5 and state["day"] != d:  # one truck run a night, 02:00 local
+                state["day"] = d
+                state["moved"] += _truck(self, a.rebalance)
+            P["truck_moved"] = state["moved"]
+            return r
+
+        WorldV2.step = step
+
+
+def _truck(w, share: float) -> int:
+    """Move idle shelf packs (full first) from stations above their share of observed
+    visits to those below; at most `share` of the shelf stock per night (assumption)."""
+    inv, n_s = w.inventory, w.stations.n
+    vis = np.array([P["fail"].get(s, [0])[0] for s in range(n_s)], float) + 1.0
+    idle = [list(inv.ready[s]) + list(inv.waiting[s]) for s in range(n_s)]
+    stock = np.array([inv.stock(s) for s in range(n_s)], float)
+    target = stock.sum() * vis / vis.sum()
+    gap = target - stock
+    cap = int(share * stock.sum())
+    moved = 0
+    donors = [int(s) for s in np.argsort(gap)]  # most surplus first
+    takers = [int(s) for s in np.argsort(-gap) if gap[s] >= 1]
+    for t in takers:
+        for s in donors:
+            while moved < cap and gap[t] >= 1 and gap[s] <= -1 and idle[s]:
+                b = idle[s].pop(0)
+                inv.remove(s, b)
+                w.station[b] = t
+                g = inv.ready if w.soc[b] >= w.full_soc else inv.waiting
+                g[t][int(b)] = None
+                gap[t] -= 1
+                gap[s] += 1
+                moved += 1
+    return moved
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, required=True)
@@ -163,6 +245,14 @@ def main() -> None:
     ap.add_argument("--nudges", choices=["off", "spot", "full"], default="full")
     ap.add_argument("--set", action="append", default=[])
     ap.add_argument("--stock-by-demand", action="store_true", help="shop stock multiplier = 1")
+    # Session 10 diagnostic knobs (evaluation worlds only; defaults leave the world as is)
+    ap.add_argument("--start", default="2027-02-01")
+    ap.add_argument("--world-version", choices=["v2", "v3"], default=None)
+    ap.add_argument("--km-scale", type=float, default=1.0, help="drivers' daily km x this")
+    ap.add_argument("--even-demand", action="store_true", help="all corridors equally popular")
+    ap.add_argument("--rebalance", type=float, default=0.0, help="nightly truck: share of shelf")
+    ap.add_argument("--temp-offset", type=float, default=0.0, help="ambient + this many C")
+    ap.add_argument("--price-scale", type=float, default=1.0, help="drivers' nudge price x this")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = Path(a.out)
@@ -170,6 +260,7 @@ def main() -> None:
         print("exists", out)
         return
     _install(a.days)
+    _knobs(a)
     if a.stock_by_demand:
         import bg.sim.v2.world as W2
 
@@ -196,13 +287,14 @@ def main() -> None:
         a.days,
         a.seed,
         a.policy,
-        "2027-02-01",
+        a.start,
         None,
         story=False,
         sets=sets,
         nudges=nud,
         drivers=a.drivers,
         stations=a.stations,
+        world_version=a.world_version,
     )
     w = P["w"]
     full = float(w.full_soc)
@@ -245,6 +337,13 @@ def main() -> None:
         "floor_limited": m["floor_wear"] + fl["limited"],
         "floor_detail": fl,
         "visits_per_station_day": vis / (w.stations.n * a.days),
+        "knobs": {
+            k: getattr(a, k)
+            for k in ("start", "km_scale", "even_demand", "rebalance", "temp_offset", "price_scale")
+        },
+        "truck_moved": P.get("truck_moved", 0),
+        "station_wear": [round(float(x), 4) for x in P.get("st_wear", [])],
+        "wait_p90_peak_min": m.get("ripples", {}).get("wait_p90_peak_min"),
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "meta.json").write_text(json.dumps(m, default=float), encoding="utf-8")

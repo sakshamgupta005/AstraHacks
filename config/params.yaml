@@ -366,6 +366,26 @@ scheduler:
     value: 0
     unit: pairs (singles where 2W dominate)
     source: "assumption (ADR 012): cover margin above P90 demand over the charge window ; Session 9: level 4 interim (margin 0)"
+  rush_protect_q:
+    value: 0.0
+    unit: quantile of demand held through each rush window (0 = off)
+    source: "assumption (Session 10 guardrail fix 1): the cover holds this quantile through each rush window whatever the reserve dial"
+  partial_headroom_min:
+    value: 0.0
+    unit: minutes (0 = off)
+    source: "assumption (Session 10 guardrail fix 2): the shop asks the driver to wait instead of handing out a partial pack when a full one is at most this many minutes away; tuned on 43-52"
+  risk_quantile:
+    value: 0.0
+    unit: cover quantile at high-risk stations (0 = off)
+    source: "assumption (Session 10 guardrail fix 3): level 2 cover quantile 0.90 at stations flagged high-risk; set before results"
+  risk_top_share:
+    value: 0.25
+    unit: share of stations flagged
+    source: "assumption (Session 10 guardrail fix 3): top quarter of stations by forecast rush-hour demand per charger"
+  rush_ratio:
+    value: 1.5
+    unit: x the station's mean handouts per active hour
+    source: "assumption (Session 10 guardrail fix 1): an hour is a rush hour if its recent mean handouts are at least this multiple of the station mean"
   morning_floor:
     value: true
     unit: bool

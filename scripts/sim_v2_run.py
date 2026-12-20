@@ -40,8 +40,11 @@ def run(
     telemetry: bool = False,
     drivers: int | None = None,
     stations: int | None = None,
+    world_version: str | None = None,
 ) -> dict:
     cfg, params = load_sim_config(), load_params()
+    if world_version:
+        cfg["world"]["version"] = world_version
     if drivers:
         cfg["world"]["n_drivers"] = drivers
     if stations:
@@ -54,7 +57,10 @@ def run(
     if world_kind == "v2":
         from bg.sim.v2.world import WorldV2
 
-        w = WorldV2(
+        W = WorldV2
+        if cfg["world"].get("version", "v2") == "v3":  # real sites, traffic, transit
+            from bg.sim.v3.world import WorldV3 as W
+        w = W(
             city,
             cfg,
             params,
@@ -175,6 +181,7 @@ def run(
     c = w.counters
     meta = {
         "world": world_kind,
+        "world_version": cfg["world"].get("version", "v2"),
         "city": city if world_kind == "v2" else "v1-bbox",
         "batteries": n,
         "days": days,
@@ -346,6 +353,7 @@ def main() -> None:
     ap.add_argument("--telemetry", action="store_true", help="daily pack telemetry export")
     ap.add_argument("--drivers", type=int, default=None, help="v2: fix the driver count")
     ap.add_argument("--stations", type=int, default=None, help="v2: fix the station count")
+    ap.add_argument("--world-version", choices=["v2", "v3"], default=None, help="v2 world flavour")
     a = ap.parse_args()
     out = (
         Path(a.out)
@@ -372,6 +380,7 @@ def main() -> None:
         a.telemetry,
         a.drivers,
         a.stations,
+        a.world_version,
     )
     print(json.dumps(m))
 
