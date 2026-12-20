@@ -21,6 +21,15 @@ dependencies = [
     "scikit-learn>=1.10.0",
 ]
 
+[project.optional-dependencies]
+learn = [
+    "ortools>=9.15.6755",
+    "pandas>=3.1.2",
+    "scipy>=1.18.1",
+    "torch>=2.6,<2.10",
+    "torch-geometric>=2.8.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
@@ -39,6 +48,11 @@ sim = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+explicit = true
+url = "https://download.pytorch.org/whl/cpu"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bg"]
@@ -61,3 +75,6 @@ markers = ["integration: needs the docker compose stack (make up)"]
 python_version = "3.12"
 ignore_missing_imports = true
 files = ["src"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }

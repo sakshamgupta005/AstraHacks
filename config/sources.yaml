@@ -666,3 +666,75 @@ v3:  # World v3 (src/bg/sim/v3; config/cities/delhi.yaml v3:), opt-in, Session 1
     unit: km
     assumption: true
     note: "a corridor feeds every station within this distance, shared equally"
+
+learning:  # Stage 1–3 offline experiment assumptions, separate from simulator settings
+  fixed_visits:
+    value: true
+    unit: bool
+    assumption: true
+    note: "Replay holds arrivals, pair assignments, return charge and stranded visits fixed across policies."
+  fixed_temperature:
+    value: true
+    unit: bool
+    assumption: true
+    note: "Use observed temperature and commissioning age at station entry throughout each residence."
+  fixed_charger_order:
+    value: true
+    unit: bool
+    assumption: true
+    note: "Keep baseline plug order on each assigned charger and restore each pack to its baseline endpoint."
+  p10_reflection:
+    value: true
+    unit: bool
+    assumption: true
+    note: "Mirror the forecaster's upper spread about P50 and floor at zero to approximate P10."
+  nearby_drivers:
+    value: 4
+    unit: drivers per station
+    assumption: true
+    note: "Use nearest GPS observations and weight station messages twice as heavily inside redirect range."
+  deferral:
+    value: 5
+    unit: minutes
+    assumption: true
+    note: "The tested controller may delay a plug request once when ready stock covers P90 plus a pair."
+  rollout:
+    value: 3
+    unit: hours
+    assumption: true
+    note: "Project the focal order until handout or window end. A short assigned pack counts as a shortage even if alternatives exist."
+  closed_loop_tick:
+    value: 300
+    unit: seconds
+    assumption: true
+    note: "Five-minute integration for every matched learning arm, including the level 4 control."
+  closed_loop_horizon:
+    value: 48
+    unit: hours
+    assumption: true
+    note: "Include the cold start and the next full operating day in each wear and service comparison."
+  teacher_buffer:
+    value: 6
+    unit: packs
+    assumption: true
+    note: "Protect an extra three pairs against changes in arrival order."
+  teacher_turnaround:
+    value: 6
+    unit: hours
+    assumption: true
+    note: "Require full cover for this interval, then credit one pack per plug per interval until closing."
+  rush_fraction:
+    value: 0.8
+    unit: fraction
+    assumption: true
+    note: "Treat current forecast demand at least this share of the positive local peak as a rush. Precharge when the peak is within one charge lead rounded up."
+  closed_loop_neighbors:
+    value: 4
+    unit: stations
+    assumption: true
+    note: "Pool inverse-distance messages from the closest registered shops and add a unit weight for the redirect destination."
+  positive_weight:
+    value: 5
+    unit: multiplier
+    assumption: true
+    note: "Upweight nonzero orders equally in both station-slot learners to limit all-hold collapse."
