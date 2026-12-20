@@ -150,3 +150,25 @@ def test_demand_scenarios_from_own_forecast_only():
     assert x[1].mean() > x[0].mean()  # busier station, busier paths
     assert (x == sample_demand_scenarios(fc, [0, 2], 8, 6, 200, seed=1)).all()
     assert "world" not in inspect.signature(sample_demand_scenarios).parameters
+
+
+def test_lost_demand_counts_only_with_flag(params):
+    class W:
+        class stations:
+            n = 2
+
+        start_ts = datetime(2027, 2, 1, tzinfo=UTC)
+        tz = timedelta(hours=5, minutes=30)
+
+        def local_hour(self, now):
+            return ((now + self.tz).hour + (now + self.tz).minute / 60.0) % 24
+
+    now = datetime(2027, 2, 1, 3, tzinfo=UTC)
+    off = BrainPolicy(_Prop(), params)
+    off.on_lost_demand(W(), 1, now, "failed", 1.0)
+    assert off.b_fc is None
+    on = BrainPolicy(_Prop(), params, {"lost_demand": True})
+    on.on_lost_demand(W(), 1, now, "failed", 1.0)
+    on.on_lost_demand(W(), 1, now, "partial", 0.4)
+    assert on.b_fc.today[1].sum() == pytest.approx(1.4)
+    assert on.b_codes["LOST_FAILED"] == 1 and on.b_codes["LOST_PARTIAL"] == 1

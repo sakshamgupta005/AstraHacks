@@ -385,3 +385,22 @@ moves in Part B. Seeds 6042-10042 are now seen. Part B acceptance uses fresh see
   run (same test, same worlds).
 - Expected cost: at most about a quarter of level 4's wear saving (the rush-hour share).
   Reported as the terminal-corrected wear cut against baseline; no pass rule on wear.
+
+## Session 11: demand censoring comparison, PRE-REGISTERED (Session 10; not run)
+- Why: Guardian's demand history counts only completed swaps, so stockout hours undercount
+  real demand. Brain flag `lost_demand` (default off) adds observable lost demand to the
+  forecaster's history (and so to `sample_demand_scenarios`): +1 per failed visit, +1 per
+  driver redirected away or leaving the queue, + the missing share of a partial pack
+  ((full - charge out) / full, summed over the packs handed out). All are seen at the shop
+  or in the app; the world tells the policy through the guarded view (wall test
+  `test_lost_demand_hook_passes_the_guarded_view`).
+- Arms (paired, same seed): with vs without `lost_demand`, everything else equal; for
+  level 4 and for level 4R (its own registration above). Seeds 43-52, N_min, 21 days.
+- Measures: (1) rush-hour forecast error: mean absolute error of the hourly P50 against
+  completed swaps + lost demand, over each station's rush hours (fix-1 definition), and the
+  hourly P90 band coverage in those hours; (2) partials per 1,000 pair visits for level 4
+  and for 4R, with the Part 2.1 paired test (d <= 0 or upper 95 % <= +0.5) of with vs
+  without; failed visits reported alongside.
+- Development only (tuning seeds). A known bias, stated now: a failed visit or a redirect
+  also becomes a swap at another station, so network-wide demand is counted twice for those
+  drivers; the comparison is per station, where the undercount is.

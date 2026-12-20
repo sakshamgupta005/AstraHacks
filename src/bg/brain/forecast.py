@@ -38,7 +38,7 @@ class StationForecaster:
         idx = [(hour + k) % 24 for k in range(h)]
         return m[:, idx].sum(axis=1)
 
-    def observe(self, s: int, day: int, hour: int, k: int = 1) -> None:
+    def observe(self, s: int, day: int, hour: int, k: float = 1.0) -> None:
         self.roll(day, hour)
         self.today[s, hour] += k
 

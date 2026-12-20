@@ -13,6 +13,9 @@ unchanged. Flags (all default False):
     b6_heat     heat guard: drop starts not needed in the hottest hours (HOLD_HOT)
     b8_surprise event-triggered replan when arrivals surprise the forecast
     b11_tariff  time-of-day price hook (no effect: flat tariff)
+    lost_demand demand history also counts observable lost demand (failed visits, the
+                missing share of partial packs, drivers redirected away or leaving the
+                queue), so stockout hours are not undercounted
 
 Reads only what Guardian may read: inventory, pack charge and temperature (telemetry),
 charger counts, opening hours, ambient weather, its own swap records.
@@ -54,6 +57,7 @@ FLAGS = (
     "b6_heat",
     "b8_surprise",
     "b11_tariff",
+    "lost_demand",
 )
 HORIZON_H = 3  # ASSUMPTION: shield look-ahead (2-3 h in the brief)
 FALLBACK_H = 2.0  # ASSUMPTION: hours a station stays on today's behaviour after a trigger
@@ -115,6 +119,17 @@ class BrainPolicy:
         self.b_fc.observe(int(station), day, hour)
         self.b_last_swap[int(station)] = now.timestamp()
         self.b_swaps_h[hour] += 1
+
+    def on_lost_demand(self, world, station, now, kind: str, amount: float) -> None:
+        """Observable lost demand from the shop or app (world._tell_lost). Counted in the
+        forecaster's history only with the `lost_demand` flag."""
+        if not self.b_flags["lost_demand"]:
+            return
+        if self.b_fc is None:
+            self.b_fc = StationForecaster(int(world.stations.n))
+        day, hour = self._clock(world, now)
+        self.b_fc.observe(int(station), day, hour, amount)
+        self.b_codes[f"LOST_{kind.upper()}"] += 1
 
     def _clock(self, world: Any, now: datetime) -> tuple[int, int]:
         loc = world.local_hour(now)

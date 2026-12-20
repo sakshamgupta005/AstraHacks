@@ -183,3 +183,24 @@ def test_scenario_api_sees_no_world():
     assert "world" not in inspect.signature(forecast.sample_demand_scenarios).parameters
     assert "world" not in inspect.getsource(forecast)
     assert Path(forecast.__file__).resolve().is_relative_to(ROOT / "src" / "bg")
+
+
+def test_lost_demand_hook_passes_the_guarded_view():
+    """Observable lost demand (Session 10) reaches the policy through the wall."""
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.v2.guard import HiddenTruthError, WorldView
+    from bg.sim.v2.world import WorldV2
+
+    seen = []
+
+    class Listener(BaselinePolicy):
+        def on_lost_demand(self, world, station, now, kind, amount):
+            seen.append((type(world), station, kind, amount))
+            with pytest.raises(HiddenTruthError):
+                _ = world.truth
+
+    cfg, p = load_sim_config(), load_params()
+    w = WorldV2("gurugram", cfg, p, Listener(p), datetime(2027, 2, 1, tzinfo=UTC), 600, 3)
+    w._tell_lost(0, "failed", 1.0)
+    assert seen == [(WorldView, 0, "failed", 1.0)]

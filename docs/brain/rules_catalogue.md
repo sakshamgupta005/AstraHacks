@@ -25,6 +25,7 @@ station list. `src/bg/brain/` sits under `src/bg/` outside `sim/`, so
 | B9 two-choice redirect | n/a | Already present: `src/bg/learn/nudge.py:_route` (lowest total cost shop, including a strain term). | | | | already present, skipped | n/a |
 | B10 first-full-first-out | n/a | Already present: `src/bg/sim/policies/baseline.py:BaselinePolicy.pick_handout` (oldest ready first; inherited by `OvernightScheduler`). | | | | already present, skipped | n/a |
 | B11 tariff hook | `b11_tariff` | Price per kWh by local hour; default flat ₹9 (ASSUMPTION), so no effect. A hook only; no saving claimed. | Time-of-day tariffs, if Delhi ever adopts them for EV charging | none | yes | Proposed (hook) | no effect by construction |
+| Lost demand (censoring fix) | `lost_demand` | Adds observable lost demand to the forecaster's history: +1 per failed visit, +1 per driver redirected away or leaving the queue, + the missing share of a partial pack. Feeds the floor and `sample_demand_scenarios`. | Stockout hours undercount demand when only completed swaps are recorded (censored demand) | LOST_FAILED, LOST_PARTIAL, LOST_REDIRECTED | yes (shop / app events, through the guarded view) | Proposed; comparison registered for Session 11 | not run |
 
 ## Verdicts (Session 10, development results, smoke seed 43)
 

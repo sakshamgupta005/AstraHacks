@@ -1170,4 +1170,8 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
 - **Requested simulator hooks (docs/learn_report.md "requests")**: not done. The branch
   `codex/learning` is not on origin (only `main`), so the requests could not be read.
   Push the branch and they will be implemented on `main` behind flags.
+- **Lost demand (censoring)**: brain flag `lost_demand` (default off) adds failed visits,
+  partial-pack shortfalls and redirected drivers to the forecaster's history, so the
+  scenario API also sees them. The world calls `policy.on_lost_demand(world, station, now,
+  kind, amount)` (guarded view) on any policy that defines it; a learned proposer can listen.
 - Proposer interface for a learned brain: `docs/brain/proposer_interface.md`.

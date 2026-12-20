@@ -1108,6 +1108,8 @@ class WorldV2(World):
                 s1 = int(off["target"])
                 extra = self._travel(drv, s1)[1] - self._travel(drv, order[0])[1]
                 if self._ask(drv, order[0], off, max(extra, 0.0) + 2.0, el):
+                    if s1 != order[0]:
+                        self._tell_lost(order[0], "redirected", 1.0)
                     order = [s1] + [x for x in order if x != s1]
                     self.promise[drv] = (s1, "redirect", float(off["minutes_est"]), extra + 2.0)
                     self.v2["redirects"] = self.v2.get("redirects", 0) + 1
@@ -1163,6 +1165,7 @@ class WorldV2(World):
                 self.ripple.balks += 1  # the queue is too long: try the next shop
                 self.ripple.hurt(self, drv, s, el)
                 self._log(drv, "left_queue", "queue too long", station=s, soc=soc_in)
+                self._tell_lost(s, "redirected", 1.0)
                 continue
             # a booked pair is set aside only from 30 min before the booked time
             held = sum(b["k"] for b in self.booking.values() if b["s"] == s and el >= b["hold"])
@@ -1229,6 +1232,7 @@ class WorldV2(World):
                     )
                 self._log(drv, "broken_reservation", "arrived, reserved pair not ready", station=s)
             if outs is None:
+                self._tell_lost(s, "failed", 1.0)
                 self._ewa(drv, s, S("ewa.bad_rupees"))
                 self.ripple.hurt(self, drv, s, el)
                 self._bad(drv, s, "no full pack")
@@ -1270,6 +1274,8 @@ class WorldV2(World):
             soc_outs = [float(self.soc[b]) for b in outs]
             if min(soc_outs) < self.full_soc:
                 self._diag_partial(drv, s, outs, k, el)
+                miss = sum(max(self.full_soc - x, 0.0) for x in soc_outs) / self.full_soc
+                self._tell_lost(s, "partial", miss)
             evening = False
             if self.nudger is not None and min(soc_outs) >= self.full_soc:
                 off = self.nudger.propose(
@@ -1343,6 +1349,13 @@ class WorldV2(World):
             station=order[0],
             soc=float(self.soc[self.driver_batt[drv]]),
         )
+
+    def _tell_lost(self, s: int, kind: str, amount: float) -> None:
+        """Observable lost demand (seen at the shop or in the app: a failed visit, a partial
+        pack, a driver redirected away or leaving the queue), told to the policy if it
+        listens (`on_lost_demand`). The policy gets the guarded world view."""
+        if getattr(self.guardian, "on_lost_demand", None) is not None:
+            self.policy.on_lost_demand(self, int(s), self.now, kind, float(amount))
 
     def _diag_partial(self, drv: int, s: int, outs: list[int], k: int, el: float) -> None:
         """Evaluation only (ground truth): why was this handout partial?
