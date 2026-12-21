@@ -57,3 +57,20 @@ minutes saved), testing coins per week.
   promises are counted (and, in the simulator, disappoint the driver).
 - **Evening packs off** (budget share 0) until B5 measures their wear saving. Redirect
   radius 5 km (3 km left most stations without a neighbour). Best-time suggestions wired in.
+
+## Look-ahead offer follow-through
+
+A confirmed booking takes priority over a new look-ahead offer. The offer log records
+the driver's reply, estimated distance to the proposed shop, and the first completed
+swap observed after acceptance. The observation window follows the offer's usual
+expiry, two hours after the estimated swap time. Where the window elapses without a
+swap record, the outcome is recorded as `no_swap_observed`. A swap record measures
+completed service at a shop. A reported broken promise records a visit to the target
+independently of the completed swap outcome. Pending and superseded windows are
+censored for later calibration.
+
+Confirmed bookings and accepted look-ahead offers reduce the forecast spare available
+to make further offers. Booking holds count from their scheduled start, and look-ahead
+acceptances count from their estimated arrival. A completed swap, a reported target visit,
+or expiry releases the projected look-ahead demand. Eligibility uses full pack counts.
+The charging planner's arrival forecast still weights booking arrivals by observed reliability.

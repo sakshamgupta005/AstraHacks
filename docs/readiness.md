@@ -1,7 +1,7 @@
 # Readiness
 
 Updated every session. Every capability carries one label: **Implemented and measured**,
-**Implemented but unvalidated**, or **Proposed**. Last update: Session 10 (2026-12-20).
+**Implemented but unvalidated**, or **Proposed**. Last update includes the offline Codex planning and forecasting checks.
 
 ## Correction (Session 9, Part 0b)
 The standalone planner did **not** pass a registered blind test: Session 7 attempts 1 and 2
@@ -23,13 +23,20 @@ wording in this file that implied otherwise is withdrawn.
 | Scenario-MPC brain (Lane A) | Implemented but unvalidated | Flag `mpc` default off; crash check only; Session 11 registered |
 | World v3 (real Battery Smart sites, TomTom traffic, OSM transit) | Implemented but unvalidated | Behind `world.version: v3` (default v2); before/after test registered, not run |
 | Nudge engine (offers, bookings, standing slots, coin taper, late detection) | Implemented and measured (development) | Session A: service gain at about 1 point of wear |
+| Redirect eligibility (battery reserve and opening hours at arrival) and public traffic estimates | Implemented but unvalidated | Hand-authored decision tests in `tests/learn/test_nudge_routing.py`. Paired effects on driver service and wear are pending. |
+| Booking availability in immediate redirects | Implemented but unvalidated | Redirects account for active holds at the original shop and at alternatives. Decision tests cover standing slots, relocation, late handoff, extended holds, and release. |
+| Look-ahead redirect follow-through and future stock commitments | Implemented but unvalidated | Offers reserve forecast capacity after acceptance. The log distinguishes replies, reported target visits and completed swaps. A grouped calibration backtest is ready for recorded outcomes. |
+| Global station-hour demand backtest | Implemented but unvalidated | Rolling one-hour forecasts, separate interval calibration, and two seasonal baselines. Testing used synthetic observations. Evaluation on recorded pack handouts is pending. |
+| Joint cluster charging and redirects | Implemented but unvalidated | Offline plan for 3–8 sites with forecast demand, a caller-supplied local service floor, full inbound capacity, posted closures, and charger outages. Live policy integration and paired validation are pending. |
+| Station MPC student | Implemented but unvalidated | Learns first-slot starts from the existing MPC on forecast snapshots. The replay compared separate synthetic training and held-out cases. Recorded snapshots and paired policy results are pending. |
+| Next-swap timing backtest | Implemented but unvalidated | Six timing windows with explicit no-swap-today labels, live-drain comparison and optional preselected busy days. Verification used synthetic scheduler exports. |
 | Hidden-truth wall test | Implemented and measured | `tests/test_hidden_truth.py` |
 | Shared reserve across shops | Implemented and measured: **no gain** (−0.3 to +0.8 %) | Kept off (Session A) |
 | Reactive shop compliance | Implemented and measured: **fails the partial rule at every level** | A primary case from Part 2 on; compensation pool (Part 4) is the fix to test |
 | Storage-charge effect (Schimpe 2018) | Implemented but unvalidated | `docs/degradation_validation.md`: plan written; data must be downloaded by the user |
 | Fraud radar (B6), stock moves (B7) | Implemented but unvalidated | Written, not wired into the world; blind test not run |
 | Battery-age routing | **Dropped** (Session 9) | Only moves wear between packs |
-| Graph / network forecast, fulfilment model, what-if planner, learned policy, persona registry, audit mode | Proposed | Session 9 Parts 3-7 |
+| Graph / network forecast, what-if planner, live learned policy, persona registry, audit mode | Proposed | Session 9 Parts 3-7 |
 | Two-year physics projection, year world | Proposed | — |
 
 ## Not ready to show
