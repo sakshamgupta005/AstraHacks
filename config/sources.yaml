@@ -165,6 +165,16 @@ swaps:
     unit: "% SoC points"
     assumption: true
     note: "calibration v4 knob: delivery riders' threshold, tuned to their sourced 3-5 swaps a day (0 in v2/v3)"
+  published_hours_on_arrival:
+    value: 0
+    unit: flag
+    assumption: true
+    note: "note 7 (v4): drivers check a shop's published hours and lunch break for their arrival time and do not drive to a shop scheduled to be shut; only unannounced closures (closed days, closures, opening jitter) waste a trip. 0 in v2/v3"
+  wait_for_opening_max_min:
+    value: 0.0
+    unit: min
+    assumption: true
+    note: "note 7 (v4): if no candidate shop is open on arrival but one opens within this many minutes by its published hours, the driver waits for it (queue time); 30 in v4, 0 in v2/v3"
   window_topups_only:
     value: 0
     unit: flag

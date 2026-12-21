@@ -129,8 +129,10 @@ def run(
             (project_root() / "config" / "calibration_v4.yaml").read_text(encoding="utf-8")
         )
         src_sets = {**{k: e["value"] for k, e in cal["sources"].items()}, **src_sets}
+        set_keys = {kv.split("=", 1)[0] for kv in sets or []}
         for k, e in cal["params"].items():
-            params.override(k, str(e["value"]))
+            if k not in set_keys:  # an explicit --set wins over the v4 default
+                params.override(k, str(e["value"]))
     set_overrides(src_sets)
     pol = BaselinePolicy(params) if policy == "baseline" else OvernightScheduler(params)
     t0 = datetime.fromisoformat(start).replace(tzinfo=UTC)

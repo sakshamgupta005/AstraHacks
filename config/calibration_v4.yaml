@@ -21,6 +21,10 @@ params:
     value: 2.0
     source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512
     note: "Battery Smart packs about 2 kWh lithium-ion (user-supplied figure, Session 11)"
+  stations.chargers_per_pack:
+    value: 1.0
+    assumption: true
+    note: "assumption: typical swap racks charge every slot (station photos); mentor question. Note 7 default for v4; 0.35 (v2/v3 value) is the tornado sensitivity arm"
 sources:
   swaps.pack_kwh_2w:
     value: 2.0
@@ -38,6 +42,14 @@ sources:
     value: 1
     assumption: true
     note: "the 11:00-17:00 preference comes from a plug-in charging survey: in v4 it applies only to optional top-ups; swaps happen when each driver's battery reaches his threshold (user, Session 11)"
+  swaps.published_hours_on_arrival:
+    value: 1
+    assumption: true
+    note: "note 7: drivers know published hours (and lunch breaks) and do not drive to a shop scheduled shut on arrival"
+  swaps.wait_for_opening_max_min:
+    value: 30.0
+    assumption: true
+    note: "note 7: a driver may wait up to 30 min for a shop that opens by its published hours"
   swaps.subscriber_share:
     value: 0.5
     source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512

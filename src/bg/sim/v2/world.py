@@ -506,6 +506,8 @@ class WorldV2(World):
         self._part_drv: set[int] = set()  # left the last swap with a partial pack
         self._om, self._om_t = None, None  # real open mask cache for start_charging (W3)
         self._win_topups_only = bool(S("swaps.window_topups_only"))  # calibration v4
+        self._pub_hours = bool(S("swaps.published_hours_on_arrival"))  # note 7 (v4)
+        self._wait_max_min = float(S("swaps.wait_for_opening_max_min"))
         self.v2 = {  # sim-side measurements (hidden; validation only)
             "visits": 0,
             "packs_moved": 0,
@@ -925,6 +927,48 @@ class WorldV2(World):
         km = dk * self.circ
         return km, km / float(self.travel_kmh[drv]) * 60.0 * self.ripple.travel_mult
 
+    def _pub_open_in_h(self, s: int, h: float) -> float:
+        """Hours until shop s is open by its published hours (and published lunch break) at
+        local hour h: 0 if open, inf if not today."""
+        if self.is24[s]:
+            return 0.0
+        o, c = float(self.open_h[s]), float(self.close_h[s])
+        if h < o:
+            return o - h
+        if h >= c:
+            return np.inf
+        sh = self.shops
+        if sh.lunch[s]:
+            l0 = float(sh.lunch_start_h[s])
+            l1 = l0 + float(sh.lunch_len_h[s])
+            if l0 <= h < l1:
+                return l1 - h
+        return 0.0
+
+    def _published_order(self, drv: int, order: list[int], el: float) -> list[int]:
+        """Note 7 (v4): drivers know published hours and do not drive to a shop that will
+        be shut on arrival. If none of the shops is open on arrival but one opens within
+        `swaps.wait_for_opening_max_min`, the driver waits for it (assumption): the wait
+        is queue time (driver minutes) and he goes when it opens."""
+        h = self.local_hour(self.now)
+        ok, wait = [], []
+        for s in order:
+            gap = self._pub_open_in_h(s, (h + self._travel(drv, s)[1] / 60.0) % 24)
+            if gap == 0.0:
+                ok.append(s)
+            elif gap * 60.0 <= self._wait_max_min:
+                wait.append((gap, s))
+        if ok:
+            return ok
+        self.v2["skipped_published_shut"] = self.v2.get("skipped_published_shut", 0) + 1
+        if wait:
+            gap, s = min(wait)
+            self.v2["waits_for_opening"] = self.v2.get("waits_for_opening", 0) + 1
+            self.v2["queue_min"] = self.v2.get("queue_min", 0.0) + gap * 60.0
+            self.next_swap_ok[drv] = el + gap * 3600.0
+            self.next_decide[drv] = el + gap * 3600.0
+        return []
+
     def _candidates(self, drv: int, is_open: np.ndarray) -> list[int]:
         st = self.stations
         dd = np.hypot(st.lat - self.drv_lat[drv], (st.lon - self.drv_lon[drv]) * 0.877)
@@ -1173,6 +1217,10 @@ class WorldV2(World):
             own = int(bk["s"])
             order = [own] + [x for x in order if x != own]
             self.promise[drv] = (own, "booking", 0.0, 0.0)
+        if self._pub_hours and why != "tow" and order:  # note 7: published hours on arrival
+            order = self._published_order(drv, order, el)
+            if not order:
+                return
         first = order[0] if order else -1
         inv = self.inventory
         tried = 0

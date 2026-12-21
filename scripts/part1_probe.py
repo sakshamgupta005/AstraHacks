@@ -36,7 +36,9 @@ def _install(days: float) -> None:
     P["cal"] = np.zeros(4)  # <50, 50-90, 90-98, >=98
     P["cal25"] = 0.0
     P["cyc"] = 0.0
-    P["fail"] = {}  # station -> [visits, failed visits]
+    P["fail"] = {}  # station -> [visits, failed visits] (visits = attempt chains, note 7)
+    P["chain"] = set()  # drivers stranded since their last successful swap
+    P["retry"] = [0, 0]  # retry attempts: [all, stranded again]
     P["st_wear"] = None
     P["strand"] = {}
 
@@ -58,9 +60,15 @@ def _install(days: float) -> None:
             )
         )
         f = P["fail"].setdefault(int(s), [0, 0, 0])
+        retry = int(drv) in P["chain"]  # note 7: a retry ends the chain, counted once
         if slot == 0:
-            f[0] += 1
-            f[2] = 0
+            if retry:
+                P["chain"].discard(int(drv))
+                P["retry"][0] += 1
+                f[2] = 1  # the chain's failure is already counted
+            else:
+                f[0] += 1
+                f[2] = 0
         if so < self.full_soc and not light and f[2] == 0:
             f[1] += 1
             f[2] = 1  # one failed visit per visit, even for a pair
@@ -73,9 +81,14 @@ def _install(days: float) -> None:
 
     def _log(self, drv, event, reason, station=-1, soc=float("nan"), **kw):
         if event == "stranded_at_station":
-            f = P["fail"].setdefault(int(station), [0, 0, 0])
-            f[0] += 1
-            f[1] += 1
+            if int(drv) in P["chain"]:  # a retry stranded again (note 7)
+                P["retry"][0] += 1
+                P["retry"][1] += 1
+            else:
+                P["chain"].add(int(drv))
+                f = P["fail"].setdefault(int(station), [0, 0, 0])
+                f[0] += 1
+                f[1] += 1
         return log0(self, drv, event, reason, station=station, soc=soc, **kw)
 
     WorldV2._log = _log
@@ -336,6 +349,9 @@ def main() -> None:
         "failed_visits": bad,
         "partial_visits": int(P.get("part_visits", 0)),  # included in failed_visits
         "fail_rate": bad / max(vis, 1),
+        "retry_attempts": int(P["retry"][0]),
+        "retry_stranded": int(P["retry"][1]),
+        "visit_unit": "attempt chain (note 7)",
         "station_fail": fail,
         "floor_instant": m["floor_wear"],
         "floor_unlimited": m["floor_wear"] + fl["unlimited"],
