@@ -17,7 +17,7 @@ wording in this file that implied otherwise is withdrawn.
 | Realistic fleet (2.7 packs per driver, ~40 visits per station-day) | Implemented and measured | Session 9 Part 1. The 5,000-pack world fails 34 % of baseline visits (21 d, 10 seeds); N_min = 8,000 packs. Headline world needs the user's decision |
 | Oracle ceilings: physical (unlimited chargers) and operational (real charger counts), terminal-corrected | Implemented but unvalidated | `scripts/part1_probe.py`; opening hours not modelled in the operational ceiling |
 | Terminal-state correction ("restore" method) | Implemented and measured | `scripts/part1_report.py` |
-| Overnight planner with reserve dial | Implemented and measured (development) | Session 10: at N_min level 3 passes the service guardrail (34.8 % wear cut); level 4 fails after 3 fix attempts; 1.25x N_min: no level passes. **No full configuration has passed a registered blind test yet** |
+| Overnight planner with reserve dial | Implemented and measured (development) | Session 10: at N_min level 3 passes the old service guardrail (34.8 % wear cut; provisional, being re-scored under the Session 11 driver-minutes rule); level 4 fails after 3 fix attempts; 1.25x N_min: no level passes. **No full configuration has passed a registered blind test yet** |
 | Service guardrail fixes (rush floor, partial headroom, per-station risk) | Implemented and measured: **all fail at level 4** | Session 10 attempts 1-3; flags default off |
 | Brain rule pack (shield, B1-B3, B6, B11), lost-demand flag, scenario API | Implemented but unvalidated | Flags default off; smokes only; Session 11 ablation registered |
 | Scenario-MPC brain (Lane A) | Implemented but unvalidated | Flag `mpc` default off; crash check only; Session 11 registered |
@@ -37,4 +37,5 @@ wording in this file that implied otherwise is withdrawn.
   are development (tuning seeds 43-52).
 - Level 4 (35.4 %): fails the service guardrail; superseded by level 3 at N_min.
 - Any headline number: none rests on the realistic world plus a blind test.
-- Money in INR per month: no year world; no low/mid/high price set yet (Part 2).
+- Money in INR per year: no year world. Per-month figures are 21-day runs scaled by 30/21 for this 44-station slice (development, claims.md).
+- Service verdicts from the old guardrail rule (level 3 at N_min, level 2 at 1.5x) are provisional: that rule passes a policy equal to baseline about 25 % of the time; re-scored under the Session 11 driver-minutes rule.

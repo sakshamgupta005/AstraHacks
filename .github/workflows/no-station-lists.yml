@@ -1,0 +1,12 @@
+name: no-station-lists
+# The station lists are kept out of this public repo (user's request, Session 10 close).
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail if a station list is committed
+        run: |
+          bad=$(git ls-files | grep -Ei '^data/external/stations/|stations[^/]*\.csv$' || true)
+          if [ -n "$bad" ]; then echo "Station lists must not be committed:"; echo "$bad"; exit 1; fi

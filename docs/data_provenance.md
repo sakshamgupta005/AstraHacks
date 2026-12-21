@@ -11,12 +11,17 @@ a file the user gave us, not independently verified; "assumption" = labelled in
 | City boundary | bbox (assumption) | real public data | OSM / Nominatim "Delhi, India", 2026-12-20 (ODbL) | yes (`.../v3/boundary.geojson`) |
 | Station sites | synthetic grid on corridor traffic | user-supplied list | Battery Smart listings (Google Maps) from the user's teammate, 2026-12-20: 243 rows, 1 mislocated duplicate dropped by hand, 1 duplicate within 30 m, 36 outside Delhi (Gurugram etc.), 198 Battery Smart + 7 competitor kept. OSM cross-check: 26 OSM swap/brand points, 1 of 198 within 100 m (OSM barely maps these). | no: kept out of the repo at the user's request (Session 10 close); `scripts/build_v3.py` rebuilds the cleaned copy from the user's raw list, which must be placed in `data/external/stations/` |
 | Chargers, packs per station | assumption (N_min logic) | same | ADR 024 / 025 | - |
+| Cost of a partial pack to the driver (`PART_INR`, `scripts/s10_report.py`) | assumption: INR 10 / 20 / 40 (low / mid / high) per partial | same | no source found; to be added to the tornado chart | - |
+| Cost of a failed visit (`FAIL_INR`, `scripts/s10_report.py`) | assumption: INR 30 / 60 / 120 (low / mid / high) per failed visit | same | no source found; to be added to the tornado chart | - |
 | Rush-hour traffic | none (flat speed) | real public data | TomTom Traffic Index, New Delhi, weekday x 2 h travel time for 10 km, read 2026-12-20 | yes (`data/external/traffic/delhi_hourly_travel_time.csv`) |
 | E-rickshaw speed cap | - | assumption (25 km/h) | no source found | - |
 | Transit anchors | OSM metro, rail, bus terminals, markets | real public data (structure) | OSM route relations via Overpass, 2026-12-20: 730 bus/metro routes, 1,036 bus + 204 metro stops after merging platforms (ODbL). Official DMRC / DTC GTFS (delhi.transportstack.in, formerly otd.delhi.gov.in) needs a registration key: not downloaded. | yes (`.../v3/transit.json`); raw Overpass answer not committed: `scripts/build_v3.py` rebuilds it |
 | Corridor popularity | Zipf over a random ranking (assumption) | routes serving each end stop x kind weight (structure real, weight assumption) | no station-level ridership found | - |
 | Station demand | nearest corridor midpoint | corridors within 1 km, shared (assumption on reach) | - | - |
 | Weather | real public data | same | Open-Meteo archive | yes |
+| Swap rate check (not an input) | sim: 0.96 visits / 1.74 packs per driver-day | v3 fixed: 0.92 / 1.67 | Battery Smart, Aug 2024 (Autocar Professional, see docs/data-sources.md): about 2 swaps per driver per day; unit of a "swap" not stated | - |
+| Station throughput check (not an input) | sim: 40 visits / 73 packs per station-day | v3 fixed: 39 / 70 | Battery Smart, Aug 2024: about 91 swaps per station per day, all-city average | - |
+| Pack capacity | assumption 2.56 kWh (51.2 V x 50 Ah) | same | Battery Smart packs about 2 kWh (Autocar Professional, see docs/data-sources.md); default not changed this session | - |
 
 ## To switch to official GTFS
 Register at https://delhi.transportstack.in/, download the DMRC and DTC static GTFS, unzip to

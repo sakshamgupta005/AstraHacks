@@ -52,3 +52,16 @@ Every behavioural parameter is in `config/sources.yaml` with value, unit, source
 `assumption: true`, and a one-line note. Station positions stay synthetic unless entered by
 hand in `config/cities/<city>_stations_manual.yaml` (source "noted manually from app map");
 nothing is scraped.
+
+## Battery Smart published network figures (calibration check, Session 11)
+
+Supplied by the user on 2026-12-21; the links have not been re-opened by Claude. Used for
+a calibration comparison only: no simulator default is set from them.
+- Aug 2024: 1 lakh (100,000) daily swaps, 50,000+ drivers, 1,100 stations in 30+ cities
+  ([Autocar Professional](https://www.autocarpro.in/news/battery-smart-achieves-1-lakh-daily-swaps-on-its-ev-battery-swapping-network-121925)).
+  Network averages: about 2 swaps per driver per day, about 91 swaps per station per day.
+- Later: 1,600+ stations, 50+ cities, 90,000+ active users, 95 M+ cumulative swaps
+  ([Inc42](https://inc42.com/features/inside-battery-smarts-playbook-for-building-battery-swapping-network-across-50-cities/)).
+- Packs about 2 kWh lithium-ion, suppliers such as Livguard
+  ([Autocar Professional](https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512)).
+- What one published "swap" counts (a vehicle visit, or a pack) is not stated.
