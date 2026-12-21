@@ -64,6 +64,7 @@ def _install(days: float) -> None:
         if so < self.full_soc and not light and f[2] == 0:
             f[1] += 1
             f[2] = 1  # one failed visit per visit, even for a pair
+            P["part_visits"] = P.get("part_visits", 0) + 1  # review U2: partial among failed
         return swap0(self, drv, s, out_b, b_in, ev, slot)
 
     WorldV2._do_swap = do_swap
@@ -326,12 +327,14 @@ def main() -> None:
         "end_ready": int(((w.soc >= full) & on_st).sum()),
         "end_shelf_packs": int(on_st.sum()),
         "end_kwh_shelf": float((w.soc[on_st] / 100.0).sum() * kwh),
+        "end_kwh_vehicle": float((w.soc[w.station < 0] / 100.0).sum() * kwh),  # review T3
         # the oracle's shelf packs end at their return charge (charged only before leaving)
         "end_kwh_shelf_oracle": float(
             (np.minimum(w.ret_soc[on_st], w.soc[on_st]) / 100.0).sum() * kwh
         ),
         "visits": vis,
         "failed_visits": bad,
+        "partial_visits": int(P.get("part_visits", 0)),  # included in failed_visits
         "fail_rate": bad / max(vis, 1),
         "station_fail": fail,
         "floor_instant": m["floor_wear"],

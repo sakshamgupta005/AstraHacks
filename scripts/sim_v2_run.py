@@ -205,12 +205,20 @@ def run(
         "wall_s": round(time.time() - wall, 1),
     }
     if world_kind == "v2":
+        w.settle_holds()  # review T1
         meta["v2"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in w.v2.items()}
         meta["shop_reports"] = len(w.shops.reports)
         meta["pair_visits"] = int(w.v2["packs_moved"] - w.v2["visits"])
+        # Review U1 (Session 11): partial pair visits per 1,000 pair visits (was: every
+        # partial pack, singles included, over pair visits). Partial visits of any kind per
+        # 1,000 visits alongside. Old metas keep the old definition.
         meta["partial_per_1k_pairs"] = round(
-            1000 * c.partial_swaps / max(meta["pair_visits"], 1), 2
+            1000 * w.v2.get("partial_pair_visits", 0) / max(meta["pair_visits"], 1), 2
         )
+        meta["partial_per_1k_visits"] = round(
+            1000 * w.v2.get("partial_visits", 0) / max(w.v2["visits"], 1), 2
+        )
+        meta["metric_defs"] = "s11"  # partial metrics per review U1
         meta["partial_diag"] = w.partial_diag
         pv = np.array([v[4] for v in w.visit_log]) if w.visit_log else np.zeros(0)
         st_v = np.array([v[2] for v in w.visit_log], dtype=int) if w.visit_log else np.zeros(0, int)

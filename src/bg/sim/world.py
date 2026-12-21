@@ -331,6 +331,17 @@ class World:
                 m[c["station"]] = False
         return m
 
+    def scheduled_open_mask(self, ts: datetime | None = None) -> np.ndarray:
+        """What Guardian may know (Session 11, W3): published hours minus announced closures.
+        Unannounced closures, closed days, hour jitter and lunch stay hidden."""
+        ts = ts or self.now
+        h = self.local_hour(ts)
+        m = (self.open_h <= h) & (h < self.close_h)
+        for c in self.known_closures(ts):
+            if c["start"] <= ts:
+                m[c["station"]] = False
+        return m
+
     def known_closures(self, now: datetime) -> list[dict[str, Any]]:
         """Announced closures that have not ended (what the scheduler may plan around)."""
         return [

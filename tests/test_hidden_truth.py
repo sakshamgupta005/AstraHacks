@@ -8,7 +8,7 @@ import ast
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -77,7 +77,7 @@ ALLOWED = {
 def _files():
     for p in SRC.rglob("*.py"):
         rel = p.relative_to(SRC).as_posix()
-        if not rel.startswith("sim/"):
+        if not rel.startswith("sim/") or rel.startswith("sim/policies/"):  # W1: Guardian
             yield rel, ast.parse(p.read_text(encoding="utf-8"))
     for r in EXTRA_ROOTS:
         for p in [r] if r.is_file() else sorted(r.rglob("*.py")) if r.is_dir() else []:
@@ -239,3 +239,90 @@ def test_mpc_planner_sees_only_the_guarded_view():
     for s in range(int(w.stations.n)):
         out = pl.plan_station(v, start, fc, s, 20.0)
         assert out is None or all(b in w.inventory.waiting[s] for b in out)
+
+
+# ---- Session 11, code review 1: W1 (policies scanned above), W2 (whitelist), W3 (hours)
+ESCAPES = {"_w", "_o", "_ok", "nudger_raw", "guardian", "__getattribute__", "__dict__"}
+# bg/loyalty/nudges.py reads world.policy.fc (v1 path, never attached to a v2 world; under
+# v2 it would raise at runtime because `policy` is not in the observation API).
+
+
+def test_guardian_code_uses_no_escape_hatches():
+    bad = []
+    for rel, tree in _files():
+        if rel in ALLOWED:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in ESCAPES:
+                bad.append(f"{rel}:{node.lineno} .{node.attr}")
+    assert not bad, bad
+
+
+def test_worldview_is_a_read_only_whitelist():
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.baseline import BaselinePolicy
+    from bg.sim.v2.guard import HiddenTruthError, WorldView
+    from bg.sim.v2.world import WorldV2
+
+    cfg, p = load_sim_config(), load_params()
+    w = WorldV2("gurugram", cfg, p, BaselinePolicy(p), datetime(2027, 2, 1, tzinfo=UTC), 600, 3)
+    v = WorldView(w)
+    for name in (
+        "_w",
+        "guardian",
+        "policy",
+        "nudger_raw",
+        "offer_log",
+        "promise",
+        "will_z",
+        "closures",
+        "events",
+        "rng",
+    ):
+        with pytest.raises(HiddenTruthError):
+            getattr(v, name)
+    for name in ("demand_weight", "shelf_offset_c"):
+        with pytest.raises(HiddenTruthError):
+            getattr(v.stations, name)
+    with pytest.raises(HiddenTruthError):
+        v.soc = None
+    with pytest.raises(HiddenTruthError):
+        v.drivers._o  # noqa: B018
+    # W3: Guardian sees the published hours minus announced closures, not the shops' state
+    w.closures.append(
+        {"station": 0, "start": w.now, "end": w.now + timedelta(hours=3), "announced_at": None}
+    )
+    assert v.open_mask(w.now)[0] == w.scheduled_open_mask(w.now)[0]
+    assert not w.open_mask(w.now)[0]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        None,
+        {"shield": True, "rush_lock": True, "b3_newsvendor": True, "lost_demand": True},
+        {"mpc": True},
+    ],
+)
+def test_guardian_configs_run_behind_the_whitelist(flags):
+    """Runtime check: a Guardian day (scheduler, nudges, brain flags, MPC) through the
+    whitelist; any read outside the observation API raises HiddenTruthError."""
+    from bg.brain.pipeline import BrainPolicy
+    from bg.brain.rules import Costs
+    from bg.common.config import load_params, load_sim_config
+    from bg.sim.policies.scheduler import OvernightScheduler
+    from bg.sim.v2.world import WorldV2
+
+    cfg, p = load_sim_config(), load_params()
+    pol = sched = OvernightScheduler(p)
+    if flags:
+        pol = BrainPolicy(pol, p, flags, Costs(pack_rupees=20000.0), False)
+    w = WorldV2("gurugram", cfg, p, pol, datetime(2027, 2, 1, tzinfo=UTC), 800, 5, story=False)
+    from bg.learn.nudge import NudgeEngine
+
+    eng = NudgeEngine(p, "learn", 42)  # what --nudges full runs
+    eng.planner = sched
+    w.attach_nudger(eng)
+    for _ in range(int(3 * 86400 / 120)):
+        w.step(120)
+    assert w.counters.swaps > 0

@@ -523,3 +523,119 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
   frontier levels are re-scored under it, old verdicts kept.
 - The non-CRN A/A batch (3 of 20 runs done) was stopped as superseded; the queued Part 2/3
   runs (not started) will be rebuilt under the registered rule with CRN.
+- CRN A/A result (2026-12-20, development, seeds 43-52, 21 d): level 0 vs baseline is
+  identical with CRN as without (paired difference 0, SD 0), so it passes trivially and
+  says nothing about spread. Level 4 vs baseline under CRN: paired SD of partials per 1k
+  5.93 (N_min) and 4.70 (1.25x); failed visits 0.288 and 0.209 points. These are not
+  smaller than the non-CRN spreads (median over levels 1-5: 3.93 and 4.10; 0.175 and 0.191).
+  Seeds for 80 % power (true difference 0): old rule 1,207 (N_min) and 752 (1.25x);
+  non-inferiority margin (5 % of the baseline rate: 0.58 and 0.31 per 1k) 827 and 1,940.
+  Neither branch of the registered rule gives a runnable seed count, so no sample size is
+  registered yet; the question goes back to the user. A like-for-like check (level 3 with
+  CRN vs the Session 10 level 3 without CRN, 20 runs) is running to show whether CRN
+  helps at all.
+
+## Session 11 note 2 (2026-12-21): rule changes, logged before use (user decision)
+- **World v3 stocking fix (rule change, before any rerun).** The registered N_min recheck
+  (data/sim_v2/s11/v3nmin, 7 d, seeds 43/44, 7,000-16,000 packs) found no N_min: on seed 44,
+  station 41 (list row 37, New Delhi) failed 29-49 % of visits at every stock level. Cause:
+  v3 spread shelf packs, and so chargers, by drivers' home stations, while arrivals follow
+  v3's corridor demand. Station 41 had 1.42 % of demand but 4 packs and 2 chargers. The user
+  ruled this an inconsistency inside v3, not tuning: v3 now stocks by its own corridor demand
+  (`WorldV3._stock_demand`, the arrival share). At 10,000 packs, station 41 goes from
+  4 packs / 2 chargers to 87 / 30. v2 is unchanged. The old v3nmin results are kept and
+  marked pre-fix; the recheck and Part 1 are redone as registered, on the fixed v3
+  (data/sim_v2/s11/v3nmin_fix, same grid).
+- **Service rule replaced (user decision).** Both non-inferiority branches needed 750+
+  seeds, and CRN did not shrink the spread, so the spread is real differences between
+  worlds, not draw noise. New rule for every remaining test (CRN on):
+  1. Primary metric: driver battery minutes per driver-day = travel to stations for swaps
+     (every trip, including trips to a shut or empty station) + queue waiting + minutes
+     held by the headroom rule, summed over all drivers and divided by drivers x days
+     (equal to the per-driver mean). Extra trips caused by partial packs are real trips in
+     the sim and are counted through their travel and queue minutes; the minutes of trips
+     that follow a partial pack are also reported on their own (`after_partial_min`).
+     Measured by new counters in world v2 (`queue_min`, `hold_min`, `after_partial_min`;
+     `travel_min` existed). Return legs are not separate in the sim: the driver resumes
+     from the station.
+  2. Hard cap: failed visits, paired mean difference <= 0 (point estimate).
+  3. Partials per 1,000 pairs: reported for every run, not a gate.
+  4. Margin: +0.5 driver-minutes per driver-day (about INR 1 of a driver's time at
+     INR 2/min). Pass: upper 95 % bound of the paired difference <= +0.5 min, and the
+     failed-visit cap. Seed count: power is computed from the paired SD of the new metric on
+     the CRN level 0, 3 and 4 runs. If 30 seeds or fewer give >= 80 % power, the smallest
+     such n is used (seeds 53-72 registered as tuning seeds if more than 10 are needed); if
+     30 are not enough, 30 seeds are used and the power is stated in every verdict.
+  5. **Provisional:** this metric was designed after seeing Session 10's partial-pack
+     results, so development verdicts under it are provisional. The registered blind test
+     on fresh seeds is the real check.
+  6. The Session 10 frontier levels and 4R are re-scored under it; old verdicts stay above.
+- The existing CRN runs predate the new counters (they have `travel_min` but no queue or
+  hold minutes), so the CRN baseline, level 0, level 3 and level 4 runs (seeds 43-52, N_min
+  and 1.25x) are rerun with the counters before the paired SD is computed. The sim is
+  deterministic and the counters draw no random numbers, so the reruns reproduce the same
+  trajectories.
+- Like-for-like CRN check (level 3, seeds 43-52, 21 d; Session 10 runs without CRN vs
+  Session 11 runs with CRN): paired SD of partials per 1k 3.93 -> 5.41 (N_min) and
+  4.10 -> 3.96 (1.25x); failed visits 0.164 -> 0.291 and 0.220 -> 0.204. CRN does not reduce
+  the spread here. Under CRN the level 3 mean partial difference at N_min is +1.52 (no CRN:
+  -0.51), so the Session 10 level 3 pass leaned on favourable draws. CRN stays on, as the
+  user decided, for every remaining test.
+
+## Session 11: review findings 1 (2026-12-21)
+- claims.md / readiness.md: per-month money is now labelled as a 21-day run scaled by
+  30/21 for this 44-station, 1,852-driver slice (development; pack price assumption INR
+  15k/20k/30k); "not claimable" now covers per-year only; the stale "no low/mid/high price"
+  line is removed. Level 3 (N_min) and level 2 (1.5x) guardrail passes are marked
+  provisional: the old rule passes a policy equal to baseline ~25 % of the time.
+- `s10_report.guard` is marked LEGACY (reproduces old verdicts only); new verdicts come
+  only from `s11_report.dm_verdict` (driver-minutes rule).
+- `PART_INR` and `FAIL_INR` added to docs/data_provenance.md as unsourced assumptions
+  (tornado chart: later Part).
+- `codex/nudge-routing` (7bca8ab, based on fcdf4aa): reserved/held counts come from the
+  nudger's own booking records (`self.bk`), not simulator driver state. Wall test plus
+  tests/learn with `BG_WALL_PATHS=src/bg/learn:scripts/learn` on the branch: 69 passed.
+  Not merged yet: merging now would change nudge behaviour in the middle of the Session 11
+  measurement runs (nudges full). Merge after Session 11's Parts 1-3, then the full suite
+  and a paired development run before any blind test uses it.
+- `codex/learning` (PR #1): not merged (old base, would delete newer work); untouched.
+- CI: `.github/workflows/no-station-lists.yml` fails if anything under
+  `data/external/stations/` or any `*stations*.csv` is committed.
+
+## Session 11 note 3 (2026-12-21): after code review 1 (user decision)
+- Code review 1 (docs/reports/code_review_1.md, independent sub-agent): 33 findings,
+  16 bugs. W3 confirmed by reading the code: Guardian (scheduler, brain, nudge engine)
+  calls `world.open_mask()`, which includes hidden shop availability (unannounced closed
+  days, hour jitter, lunch, unannounced closures).
+- **Superseded** (reason: W3 hidden-truth leak + review bugs; see code_review_1.md): every
+  Guardian verdict and number in claims.md, the money rows, and the Session 10 level 3
+  (N_min) and level 2 (1.5x) verdicts. The old verdicts stay in this log as they were.
+- Plan (user): the running batch finishes (its baselines stay useful); the planned 40-run
+  level 3/4 rerun is dropped. Order: W1 and W2 (close the doors), W3, the other bugs that
+  change numbers (H1, T1, U1, U2, U3, V1 and any other result-affecting bug; each open item
+  decided in writing), S2 (honest power incl. the point-estimate failed-visit cap, stated
+  in every verdict), S1 (development verdicts state the best-of-levels selection bias; the
+  final claim comes only from the registered blind test), full suite + wall test. Then
+  calibration v4 on the fixed code, with one headline rerun (baseline, levels 2-4, 4R, MPC;
+  v4, CRN, driver-minutes rule, seeds 43-52) reported beside the leaky Session 10 numbers.
+- Source edits wait until the batch finishes, so no queued run picks up half-changed code.
+- Codex's prep branch merges only after W1/W2 are closed and its code passes the stricter
+  wall test; its ADRs 025/026 are renumbered to the next free numbers at merge, references
+  fixed.
+- Batch data/sim_v2/s11/dm (60 CRN runs: baseline, level 3, level 4 with driver-minute
+  counters) **stopped after code review; superseded by W1-W3 fixes and calibration v4**
+  (user, 2026-12-21). 11 runs had finished and are kept; no partial outputs. The v3 recheck
+  on the fixed stocking (data/sim_v2/s11/v3nmin_fix, 12 runs) had finished before the stop.
+- Fixes for code review 1 applied (W1, W2, W3, U1, U2, U3 pairs, H1, T1, T3, C1, C3, V1,
+  S2, S3, S4, S7, T4 legacy note, M1 flag); open items decided in writing
+  (docs/reports/code_review_1.md, "Resolution"). Baseline unchanged (1-day seed 43 check).
+- **Driver-minutes power (note 2 rule), registered now, before any result on fixed code.**
+  Paired SD of d driver-minutes from the 6 kept pre-fix CRN pairs (data/sim_v2/s11/dm,
+  level 3 / level 4 vs baseline, seeds 43-44): differences +0.59 to +0.77 min/driver-day,
+  SD under 0.1 within an arm, so the minutes part has power near 1 at 10 seeds. The
+  failed-visit cap (paired mean <= 0, a point estimate) passes a policy equal to baseline
+  about 50 % of the time at any seed count, so the joint power for an equal policy is about
+  0.5 and does not reach 80 % at 30 seeds. Per the user's rule: **the rule is registered with
+  30 seeds (43-72; seeds 53-72 registered as tuning seeds now), and every verdict states its
+  power.** Note 3 named seeds 43-52 for the headline rerun; that conflict goes to the user
+  before the headline runs.

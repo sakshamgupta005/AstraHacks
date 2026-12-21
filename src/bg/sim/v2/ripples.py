@@ -172,7 +172,8 @@ class Ripples:
                 self._from_station(w, gain, ("s", s), el, "lost traffic to a neighbour")
             elif bal:
                 self.comp[s] = min(self.base[s], self.comp[s] + S("shop_react.recover"))
-                if self.hoard[s] and rng.random() < S("shop_react.stop_prob"):
+                g = w._r(11, s) if w.crn else rng  # review C1: own stream per station
+                if self.hoard[s] and g.random() < S("shop_react.stop_prob"):
                     self.hoard[s] = False
             if not self.hoard[s]:
                 busy_full = [
@@ -180,7 +181,8 @@ class Ripples:
                     for n in self.nb[s]
                     if (self.hoard[n] or self.full_share[n] >= 0.6) and v[n] > v[s]
                 ]
-                if busy_full and rng.random() < S("shop_react.copy_prob"):
+                g = w._r(12, s) if w.crn else rng
+                if busy_full and g.random() < S("shop_react.copy_prob"):
                     self.hoard[s] = True
                     w._log_shop(s, "starts_hoarding", "copies a busy, always-full neighbour")
                     self._from_station(w, busy_full, ("s", s), el, "copied a hoarding neighbour")

@@ -39,6 +39,8 @@ LOW_POOR_SOC = 60.0  # a handed pack below this is a poor visit
 
 
 class WorldV2(World):
+    HOURLY_APPLY = False  # v3 re-applies its traffic factor every hour
+
     def __init__(
         self,
         city: str,
@@ -106,6 +108,17 @@ class WorldV2(World):
             ):
                 z = z + S("willingness.busy_log")
         return base * np.exp(z)
+
+    def settle_holds(self) -> None:
+        """Review T1: headroom holds still open at the end of the run count as waiting."""
+        hm = float(sum(self._held_min.values()))
+        self._held_min.clear()
+        self.v2["hold_min"] = self.v2.get("hold_min", 0.0) + hm
+        self.v2["queue_min"] = self.v2.get("queue_min", 0.0) + hm
+
+    def _stock_demand(self, d, n_s: int) -> np.ndarray:
+        """Shelf packs (and so chargers) follow the drivers' home stations."""
+        return np.bincount(d.home, weights=d.packs.astype(float), minlength=n_s) + 1.0
 
     def _r(self, purpose: int, ent: int) -> np.random.Generator:
         """Random stream for one purpose and one driver or station (CRN), or the shared
@@ -430,7 +443,7 @@ class WorldV2(World):
         self.soc[take] = self.soc[self.driver_batt[pairs]]
         # restock the rest by demand x the shop's stock level, rebuild the inventory
         rest = np.nonzero(self.state == S_SHELF)[0]
-        demand = np.bincount(d.home, weights=d.packs.astype(float), minlength=n_s) + 1.0
+        demand = self._stock_demand(d, n_s)
         w = demand * self.shops.stock_mult
         self.station[rest] = rng.choice(n_s, size=rest.size, p=w / w.sum())
         amb = self.weather.ambient_c(self.start_ts)
@@ -490,6 +503,8 @@ class WorldV2(World):
         self._month = None
         self._hour = None
         self._held_min: dict[int, float] = {}  # fix 2 headroom waits not yet served
+        self._part_drv: set[int] = set()  # left the last swap with a partial pack
+        self._om, self._om_t = None, None  # real open mask cache for start_charging (W3)
         self.v2 = {  # sim-side measurements (hidden; validation only)
             "visits": 0,
             "packs_moved": 0,
@@ -628,11 +643,17 @@ class WorldV2(World):
     def start_charging(self, b: int, c_rate: float, target_soc: float) -> bool:
         s = int(self.station[b])
         if s >= 0:
+            if self._om_t != self.now:  # Session 11 (W3): Guardian plans on the published
+                self._om, self._om_t = self.open_mask(), self.now  # hours; staff at a shop
+            if not self._om[s]:  # that is really shut (closed day, lunch, closure) cannot plug
+                return False
             if s in self._powered_off():
                 return False
             if (
-                not self.ripple.full_comp and self._r(4, s).random() > self.shops.compliance[s]
-            ):  # shop ignored this command
+                not self.ripple.full_comp
+                and type(self.guardian).__name__ != "BaselinePolicy"  # shop's own plugging
+                and self._r(4, s).random() > self.ripple.comp[s]
+            ):  # shop ignored Guardian's command (review C3: reacting compliance)
                 return False
         return super().start_charging(b, c_rate, target_soc)
 
@@ -802,7 +823,7 @@ class WorldV2(World):
         if hour != self._hour:
             self._hour = hour
             self.now, prev = nxt, self.now
-            if self.events:
+            if self.events or self.HOURLY_APPLY:  # v3: traffic every hour (review V1)
                 self._apply_events()
             self._shop_reports()
             self.ripple.hourly(self)
@@ -1128,7 +1149,7 @@ class WorldV2(World):
                 extra = self._travel(drv, s1)[1] - self._travel(drv, order[0])[1]
                 if self._ask(drv, order[0], off, max(extra, 0.0) + 2.0, el):
                     if s1 != order[0]:
-                        self._tell_lost(order[0], "redirected", 1.0)
+                        self._tell_lost(order[0], "redirected", float(k))
                     order = [s1] + [x for x in order if x != s1]
                     self.promise[drv] = (s1, "redirect", float(off["minutes_est"]), extra + 2.0)
                     self.v2["redirects"] = self.v2.get("redirects", 0) + 1
@@ -1154,10 +1175,23 @@ class WorldV2(World):
         inv = self.inventory
         tried = 0
         n_try = len(order[:2])
+        ap = drv in self._part_drv  # this trip follows a partial pack (driver minutes)
+        self._part_drv.discard(drv)
+        # Review H1/T1: a headroom hold means the driver waits at the shop. The sim lets him
+        # drive on and come back, so for driver minutes the hold counts as waiting (once,
+        # here, whether or not this visit succeeds) and this return trip's travel does not.
+        hm0 = self._held_min.pop(drv, None)
+        if hm0 is not None:
+            self.v2["hold_min"] = self.v2.get("hold_min", 0.0) + hm0
+            self.v2["queue_min"] = self.v2.get("queue_min", 0.0) + hm0
         for s in order[:2]:
             tried += 1
             km, mins = self._travel(drv, s)
             self.v2["travel_min"] += mins
+            if hm0 is not None:
+                self.v2["held_return_min"] = self.v2.get("held_return_min", 0.0) + mins
+            if ap:
+                self.v2["after_partial_min"] = self.v2.get("after_partial_min", 0.0) + mins
             e = self._need_soc(drv, km)
             for b in (self.driver_batt[drv], self.driver_batt2[drv]):
                 if b >= 0:
@@ -1184,7 +1218,7 @@ class WorldV2(World):
                 self.ripple.balks += 1  # the queue is too long: try the next shop
                 self.ripple.hurt(self, drv, s, el)
                 self._log(drv, "left_queue", "queue too long", station=s, soc=soc_in)
-                self._tell_lost(s, "redirected", 1.0)
+                self._tell_lost(s, "redirected", float(k))
                 continue
             # a booked pair is set aside only from 30 min before the booked time
             held = sum(b["k"] for b in self.booking.values() if b["s"] == s and el >= b["hold"])
@@ -1251,7 +1285,7 @@ class WorldV2(World):
                     )
                 self._log(drv, "broken_reservation", "arrived, reserved pair not ready", station=s)
             if outs is None:
-                self._tell_lost(s, "failed", 1.0)
+                self._tell_lost(s, "failed", float(k))
                 self._ewa(drv, s, S("ewa.bad_rupees"))
                 self.ripple.hurt(self, drv, s, el)
                 self._bad(drv, s, "no full pack")
@@ -1337,12 +1371,18 @@ class WorldV2(World):
             if s == habit:
                 self.v2["habit_swaps"] += 1
             wq = self.ripple.serve(s, el, k, prio)
-            if drv in self._held_min:  # headroom wait is a service cost on Guardian's side
-                hm = self._held_min.pop(drv)
-                wq += hm
-                self.ripple.waits[-1] += hm
+            if hm0 is not None:  # the hold is part of this driver's wait (P90 wait figures)
+                self.ripple.waits[-1] += hm0
                 h0, s0, w0 = self.ripple.wait_hs[-1]
-                self.ripple.wait_hs[-1] = (h0, s0, w0 + hm)
+                self.ripple.wait_hs[-1] = (h0, s0, w0 + hm0)
+            self.v2["queue_min"] = self.v2.get("queue_min", 0.0) + wq  # holds counted above
+            if ap:
+                self.v2["after_partial_min"] = self.v2.get("after_partial_min", 0.0) + wq
+            if min(soc_outs) < self.full_soc and not evening:
+                self._part_drv.add(drv)
+                self.v2["partial_visits"] = self.v2.get("partial_visits", 0) + 1
+                if k == 2:  # review U1: partial pair visits, for the per-1,000-pairs metric
+                    self.v2["partial_pair_visits"] = self.v2.get("partial_pair_visits", 0) + 1
             good = not poor and wq <= 5.0 and min(soc_outs) >= self.full_soc
             self._ewa(drv, s, S("ewa.good_rupees") if good else S("ewa.partial_rupees"))
             if wq > 5.0 or min(soc_outs) < self.full_soc and not evening:

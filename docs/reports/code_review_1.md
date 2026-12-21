@@ -104,3 +104,35 @@ run or a decision to settle. "Numbers" = which reported numbers it could move.
 10. **T4, S4, S7, W1, W2:** these change no current claim (T4 only superseded rows). W1 and W2 should be fixed before Codex's merge.
 
 Not checked: `bg.forecast.model.FleetForecaster` and `bg.scheduler.core` internals beyond what they read from the world; `learn/nudge.py` beyond its world reads; I ran no simulations, so every "open" item still needs a run or data check.
+
+## Resolution (Session 11, 2026-12-21, after the batch was stopped)
+
+All fixes are in the working tree; every Guardian number before them is superseded
+(claims.md, acceptance log). Baseline (today's shops) is unchanged by W1-W3: a 1-day seed 43
+baseline run reproduces 77.653 wear, 2,990 swaps, 14 partials, 13 failed visits.
+
+| id | resolution |
+|---|---|
+| W1 | Fixed. The static wall scan now includes `src/bg/sim/policies/`; new static test bans escape hatches (`_w`, `_o`, `nudger_raw`, `guardian`, `__getattribute__`, `__dict__`) in Guardian code. |
+| W2 | Fixed. `WorldView` is a read-only whitelist (`WORLD_VISIBLE`, plus `stations`, `inventory`, `drivers` whitelists); names were recorded from real Guardian runs (scheduler levels, nudges, brain flags, MPC) and checked as observable; writes raise; no raw slot is reachable by attribute. Runtime test: 3-day Guardian runs (scheduler + nudges; brain flags; MPC) must finish without a `HiddenTruthError`. |
+| W3 | Fixed. Guardian's `open_mask` is `scheduled_open_mask`: published hours minus announced closures. The world refuses a plug command at a shop that is really shut (closed day, lunch, unannounced closure), since no staff are there. |
+| U1 | Fixed. `partial_per_1k_pairs` = partial pair visits per 1,000 pair visits; `partial_per_1k_visits` added (any partial visit per 1,000 visits). New metas carry `metric_defs: s11`. |
+| U2 | Fixed. Money charges a partial visit once (`PART_INR` per partial visit) and `FAIL_INR` only for visits with no pack; month scaling uses the run's own days (U4 hardening). Legacy metas keep the old formula (superseded rows only). |
+| U3 | Pairs: fixed (lost demand in packs). Double counting (a redirect is lost at the first shop and a swap at the next): **not a bug**: the forecaster is per station, and each shop did see that demand. |
+| U5 | Decided: the MPC penalty is per pack (documented in `param_space.yaml`). |
+| R2 | **Not a bug** for paired verdicts (both arms see the same weather), but the CIs are conditional on Feb-Mar 2027 weather; stated as a caveat in the claims. Seasonal worlds are the check (summer stress world). |
+| S1 | Wording: every development verdict states the best-of-levels selection bias (`s11_report.CAVEAT`); only the registered blind test supports a claim. |
+| S2 | Fixed. `dm_power` includes the point-estimate failed-visit cap; every verdict line prints its power. |
+| S3 | Fixed inside S2: (d minutes, d failed) are drawn jointly with their observed correlation. |
+| S4 | Fixed (ddof = 1 in the displayed spreads). |
+| S6 | **Not a bug**: every run goes through `part1_probe.py`, which never turns `telemetry` on, so no pair mixes flags. |
+| S7 | Fixed (docstring now lists only the commands that exist). |
+| H1 | Fixed. A headroom hold counts once, as waiting (the driver would wait at the shop), and that return trip's travel is excluded (`held_return_min`, subtracted in the metric). The feature is off (`partial_headroom_min = 0`) in every arm planned. |
+| T1 | Fixed. Holds still open at the end are counted (`settle_holds`); a hold counts when the next visit starts, whether or not it succeeds. |
+| T3 | Fixed. The terminal correction includes the charge left on vehicles (`end_kwh_vehicle`). |
+| T4 | `frontier.py` metrics marked legacy (raw wear); no new number uses them. |
+| C1 | Fixed. Shop hoarding draws use per-station CRN streams (purposes 11, 12). |
+| C2 | **Open, accepted as a limitation**: streams fall out of step within a day when an entity draws a different number of times. Not fixed: CRN gave no variance reduction (Session 11 A/A), and the paired spread of the primary metric (driver minutes) is already small. |
+| C3 | Fixed. A shop's refusal uses the reacting compliance and applies only to Guardian's commands (only when `full_compliance = 0`). |
+| V1 | Fixed. v3 re-applies its traffic factor every hour. |
+| M1 | MPC timing now reports `time_limit_hits`; a run with 0 hits is reproducible, any MPC result with hits is flagged. |

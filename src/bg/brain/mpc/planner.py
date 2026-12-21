@@ -127,4 +127,7 @@ class MPCPlanner:
             "solve_s_median": float(np.median(t)),
             "solve_s_p90": float(np.quantile(t, 0.9)),
             "solve_s_max": float(t.max()),
+            # review M1: a solve stopped by the wall-clock limit depends on machine load;
+            # a run with 0 hits is reproducible
+            "time_limit_hits": int((t >= 0.95 * self.k.time_limit_s).sum()) if self.solve_s else 0,
         }

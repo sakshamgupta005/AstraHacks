@@ -159,6 +159,9 @@ def classify(root: Path, seeds) -> dict:
 
 
 def metrics(d: Path, b: dict) -> dict:
+    """LEGACY (review T4): wear_cut and saving_rupees here are raw wear, not terminal-
+    corrected. Only the superseded Session A rows used them; new numbers come from
+    s10_report.row / s11_report (terminal-corrected)."""
     m = json.loads((d / "meta.json").read_text())
     n = m.get("nudges", {})
     rp = m["ripples"]

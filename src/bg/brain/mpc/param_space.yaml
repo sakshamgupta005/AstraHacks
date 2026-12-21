@@ -16,7 +16,7 @@ knobs:
   stockout_rupees:
     default: 60.0
     range: [20.0, 300.0]
-    note: "penalty per driver not served a full pack in a scenario (stockout or partial); mid case of the B3 assumption"
+    note: "penalty per PACK not served full in a scenario (stockout or partial; an e-rickshaw pair short counts twice). Review U5 (Session 11): the MILP works in packs, like the forecaster; mid case of the B3 assumption"
   risk_alpha:
     default: 0.0
     range: [0.0, 0.9]

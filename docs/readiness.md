@@ -38,4 +38,5 @@ wording in this file that implied otherwise is withdrawn.
 - Level 4 (35.4 %): fails the service guardrail; superseded by level 3 at N_min.
 - Any headline number: none rests on the realistic world plus a blind test.
 - Money in INR per year: no year world. Per-month figures are 21-day runs scaled by 30/21 for this 44-station slice (development, claims.md).
+- **Every Guardian number is SUPERSEDED (Session 11): W3 hidden-truth leak (Guardian read hidden shop availability) + review bugs; see docs/reports/code_review_1.md.** Nothing is pitchable until the fixed code, calibration v4 and a registered blind test.
 - Service verdicts from the old guardrail rule (level 3 at N_min, level 2 at 1.5x) are provisional: that rule passes a policy equal to baseline about 25 % of the time; re-scored under the Session 11 driver-minutes rule.

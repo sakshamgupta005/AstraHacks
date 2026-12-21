@@ -61,10 +61,11 @@ def find(prefix: str, seed: int, roots=None) -> dict | None:
     return None
 
 
-def pair(bp: str, gp: str, seeds=SEEDS, g_root=None) -> list[tuple[int, dict, dict]]:
+def pair(bp: str, gp: str, seeds=SEEDS, g_root=None, b_root=None) -> list[tuple[int, dict, dict]]:
     out = []
     for s in seeds:
-        b, g = find(bp, s), find(gp, s, [Path(g_root)] if g_root else None)
+        b = find(bp, s, [Path(b_root)] if b_root else None)
+        g = find(gp, s, [Path(g_root)] if g_root else None)
         if b and g:
             out.append((s, b, g))
     return out
@@ -76,12 +77,19 @@ def row(b: dict, g: dict, ci: float) -> dict:
     wg = g["truth_wear"] + corr(b, g, pg["end_kwh_shelf"], pg["end_ready"])
     co = corr(b, b, pb["end_kwh_shelf_oracle"], 0)
     coins = g.get("nudges", {}).get("coins_paid", 0) * ci
-    d_fail = pg["failed_visits"] - pb["failed_visits"]
-    d_part = g["partial_swaps"] - b["partial_swaps"]
+    if "partial_visits" in pg and "partial_visits" in pb:  # review U2 (Session 11 metas)
+        # a failed visit with a partial pack is charged once, as a partial visit; FAIL_INR
+        # covers only visits that got no pack (strandings)
+        d_part = pg["partial_visits"] - pb["partial_visits"]
+        d_fail = pg["failed_visits"] - pb["failed_visits"] - d_part
+    else:  # legacy metas: the Session 10 (double-charging) formula, superseded rows only
+        d_fail = pg["failed_visits"] - pb["failed_visits"]
+        d_part = g["partial_swaps"] - b["partial_swaps"]
     net = {}
+    month = 30.0 / g.get("days", 21.0)  # review U4: scale by the run's own length
     for k in PRICE:
         saved = (wb - wg) * PRICE[k] / 20.0
-        net[k] = MONTH * (saved - coins - d_fail * FAIL_INR[k] - d_part * PART_INR[k])
+        net[k] = month * (saved - coins - d_fail * FAIL_INR[k] - d_part * PART_INR[k])
     return {
         "cut": 1 - wg / wb,
         "cut_raw": 1 - g["truth_wear"] / wb,
@@ -106,6 +114,9 @@ def upper(x: np.ndarray) -> float:
 
 
 def guard(gp: str, n: int = 8000, bp: str | None = None, label: str = "", g_root=None) -> dict:
+    """LEGACY Session 10 guardrail (mean <= 0 or upper <= limit): only to reproduce old
+    verdicts. A policy equal to baseline passes it ~25 % of the time. New verdicts come from
+    the registered driver-minutes rule, `s11_report.dm_verdict`."""
     bp = bp or f"n{n}_b"
     ci = coin_inr()
     P = pair(bp, gp, g_root=g_root)
@@ -133,7 +144,7 @@ def guard(gp: str, n: int = 8000, bp: str | None = None, label: str = "", g_root
         print(
             f"| {lab} | {len(R)} | {np.mean([r['fail_b'] for r in R]):.2f} / {np.mean([r['fail_g'] for r in R]):.2f} "
             f"| {df.mean():+.3f} [{uf:+.3f}] | {np.mean([r['part_b'] for r in R]):.1f} / {np.mean([r['part_g'] for r in R]):.1f} "
-            f"| {dp.mean():+.2f} [{up:+.2f}] | {'PASS' if ok else 'fail'} | {100 * cut.mean():.1f} ± {100 * cut.std():.1f} % | {100 * cut.mean() / ce.mean():.0f} % |"
+            f"| {dp.mean():+.2f} [{up:+.2f}] | {'PASS' if ok else 'fail'} | {100 * cut.mean():.1f} ± {100 * cut.std(ddof=1):.1f} % | {100 * cut.mean() / ce.mean():.0f} % |"
         )
         res[lab] = {"pass": ok, "cut": cut.mean(), "rows": R}
     waits(P)

@@ -53,36 +53,101 @@ class HiddenTruthError(AttributeError):
     pass
 
 
-class _DriversView:
-    __slots__ = ("_d",)
+# Session 11 (code review 1, W2): Guardian sees a whitelisted observation API, nothing else.
+# Every name below was recorded from real Guardian runs (scheduler levels, nudges, brain
+# flags, MPC) and checked as observable: swap records and station stock (inventory, soc,
+# station, driver_batt, returned_at), telemetry (drv_lat, drv_lon), the registered station
+# list and published hours (stations.*, open_h, close_h, is24, nearest_24h, tz,
+# local_hour), announced closures (known_closures), the clock (now, start_ts) and constants.
+# open_mask is the published schedule minus announced closures (W3), not the shops' real
+# state. plug_rest_s is the shops' own resting practice: read only by the baseline logic
+# that runs when Guardian hands a station back to the shop. seed: Guardian's own stream.
+# loyalty is None in v2 runs (the v1 loyalty simulator is wall debt, never attached).
+# station_ids / driver_ids: registration records; weather: public hourly weather; temp:
+# pack temperature telemetry. ACTIONS are the app's requests to drivers (offers, bookings,
+# slots, hand-offs): the world returns only the driver's answer, as the app would see it.
+ACTIONS = frozenset(
+    {"_book_ask", "_slot_ask", "_lookahead_ask", "_handoff", "_hold_longer", "_move_booking"}
+)
+WORLD_VISIBLE = ACTIONS | frozenset(
+    {
+        "driver_ids",
+        "station_ids",
+        "temp",
+        "weather",
+        "close_h",
+        "driver_batt",
+        "drv_lat",
+        "drv_lon",
+        "full_soc",
+        "inventory",
+        "is24",
+        "known_closures",
+        "local_hour",
+        "loyalty",
+        "nearest_24h",
+        "now",
+        "open_h",
+        "open_mask",
+        "plug_rest_s",
+        "returned_at",
+        "seed",
+        "soc",
+        "start_ts",
+        "station",
+        "stations",
+        "tz",
+    }
+)
+STATIONS_VISIBLE = frozenset({"lat", "lon", "n", "n_chargers"})
+INVENTORY_VISIBLE = frozenset({"ready", "charging", "waiting", "free_chargers", "stock"})
 
-    def __init__(self, d: Any) -> None:
-        object.__setattr__(self, "_d", d)
 
-    def __getattr__(self, name: str) -> Any:
-        if name not in DRIVER_VISIBLE:
-            raise HiddenTruthError(f"drivers.{name} is hidden from Guardian")
-        return getattr(self._d, name)
+class _Whitelist:
+    """Read-only proxy: only the listed names, no writes, no private slots."""
+
+    __slots__ = ("_o", "_ok", "_what")
+
+    def __init__(self, o: Any, ok: frozenset, what: str) -> None:
+        object.__setattr__(self, "_o", o)
+        object.__setattr__(self, "_ok", ok)
+        object.__setattr__(self, "_what", what)
+
+    def __getattribute__(self, name: str) -> Any:
+        ok = object.__getattribute__(self, "_ok")
+        what = object.__getattribute__(self, "_what")
+        if name not in ok:
+            raise HiddenTruthError(f"{what}.{name} is not in Guardian's observation API")
+        return getattr(object.__getattribute__(self, "_o"), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise HiddenTruthError(f"Guardian may not write {name}")
 
 
 class WorldView:
-    """Read-and-act proxy of the world handed to policies."""
+    """Guardian's whole view of the world: a whitelist (W2), read-only, no raw world."""
 
-    __slots__ = ("_w", "_drivers")
+    __slots__ = ("_w",)
 
     def __init__(self, world: Any) -> None:
         object.__setattr__(self, "_w", world)
-        object.__setattr__(self, "_drivers", _DriversView(world.drivers))
 
-    def __getattr__(self, name: str) -> Any:
-        if name in HIDDEN:
-            raise HiddenTruthError(f"world.{name} is hidden from Guardian")
+    def __getattribute__(self, name: str) -> Any:
+        w = object.__getattribute__(self, "_w")  # the world rebuilds these after init
         if name == "drivers":
-            return self._drivers
-        return getattr(self._w, name)
+            return _Whitelist(w.drivers, DRIVER_VISIBLE, "drivers")
+        if name == "stations":
+            return _Whitelist(w.stations, STATIONS_VISIBLE, "stations")
+        if name == "inventory":
+            return _Whitelist(w.inventory, INVENTORY_VISIBLE, "inventory")
+        if name == "open_mask":
+            return w.scheduled_open_mask
+        if name in HIDDEN or name not in WORLD_VISIBLE:
+            raise HiddenTruthError(f"world.{name} is not in Guardian's observation API")
+        return getattr(w, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        setattr(self._w, name, value)
+        raise HiddenTruthError(f"Guardian may not write world.{name}")
 
 
 class GuardedPolicy:

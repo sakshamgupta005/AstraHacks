@@ -37,6 +37,8 @@ TRAFFIC = "data/external/traffic/delhi_hourly_travel_time.csv"
 
 
 class WorldV3(WorldV2):
+    HOURLY_APPLY = True
+
     def __init__(self, city: str, sim_cfg: dict[str, Any], params: Params, *a, **k):
         seed = k.get("seed", a[3] if len(a) > 3 else None)
         self._v3_seed = int(seed if seed is not None else sim_cfg["seed"])
@@ -143,6 +145,11 @@ class WorldV3(WorldV2):
                 w[~over] += extra * w[~over] / w[~over].sum()
         st.demand_weight = w
         return st
+
+    def _stock_demand(self, d, n_s: int) -> np.ndarray:
+        """Session 11 fix: v3 stocks by its own corridor demand (the arrival share)."""
+        w = np.asarray(self.stations.demand_weight, float)
+        return w / w.sum() * float(d.packs.sum()) + 1.0
 
     # ------------------------------------------------------------------ traffic
     def _tf(self) -> float:

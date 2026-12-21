@@ -64,7 +64,10 @@ def corr(b: dict, x: dict, e_x: float, n_x: float) -> float:
     pb = b["probe"]
     cyc_kwh = pb["cyc"] / max(pb["kwh_charged"], 1e-9)
     ramp = pb["floor_detail"]["ramp_per_handout"]
-    return (pb["end_kwh_shelf"] - e_x) * cyc_kwh + (pb["end_ready"] - n_x) * ramp
+    e_v = 0.0  # review T3: charge left on vehicles too (Session 11 metas)
+    if "end_kwh_vehicle" in pb and "end_kwh_vehicle" in x["probe"]:
+        e_v = pb["end_kwh_vehicle"] - x["probe"]["end_kwh_vehicle"]
+    return (pb["end_kwh_shelf"] - e_x + e_v) * cyc_kwh + (pb["end_ready"] - n_x) * ramp
 
 
 def compare(root: Path, specs: list[str]) -> None:
@@ -129,7 +132,7 @@ def compare(root: Path, specs: list[str]) -> None:
             )
         r = np.array(R)
         m = r.mean(axis=0)
-        sd = r.std(axis=0)
+        sd = r.std(axis=0, ddof=1)  # review S4
         print(
             f"| {lab} | {len(ss)} | {100 * m[0]:.1f} ± {100 * sd[0]:.1f} % | {100 * m[1]:.1f} ± {100 * sd[1]:.1f} % "
             f"| {100 * m[2]:.1f} % | {100 * m[3]:.1f} % | {100 * m[1] / m[3]:.0f} % | {m[4]:.0f} / {m[5]:.0f} "

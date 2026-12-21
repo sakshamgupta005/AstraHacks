@@ -21,6 +21,10 @@ replaces an assumption; the parameter is in brackets.
    1.74 packs, per driver per day. (Swing 1.6 points for ±25 %.) At −25 % our cut becomes
    35.7 %; at +25 % it becomes 34.1 %. If a swap means a visit, our demand is about half the
    real one, so N_min would rise. (Proposed ADR 026.) [driver km per day, kWh per km]
+3b. **Hourly swap profile at a typical station.** How are a typical station's swaps spread
+   over the day (swaps per hour, or the busiest hour's share of the day)? We assume 86 % of
+   drivers prefer 11:00-17:00, which makes a sharp midday peak. A flatter real profile
+   would need fewer packs and chargers. (Not in the tornado; proposed ADR 026 tests it.)
 4. **Swaps per station per day in Delhi.** The network average is about 91 per station per
    day (all cities). Our Delhi slice does 40 visits, or 73 packs. Is Delhi busier or quieter
    than average? (Not in the tornado.)
