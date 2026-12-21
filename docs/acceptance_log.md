@@ -752,3 +752,118 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
 - Old-timing profile runs moved to data/sim_v2/s11/prof_oldtiming (information only). The
   registered N_min recheck and ADR 026 profile test (same jobs as registered above) now run
   on v4 with the note 5 changes and the grid 2 picks.
+- **Code commit for v4: 7f67180** (ruff clean; full suite incl. the hidden-truth wall:
+  167 passed, 2 skipped). The running v4 N_min recheck and profile test started on exactly
+  this code (no source edits since they began). The headline rerun will be registered with
+  this hash (or a later tested commit, logged) before it starts. Ride-hail riders at 1.6
+  visits per active day stay as they are (small segment, no knob registered); flagged in
+  the report. Rule from now on (user): no edits to `src/` while a batch is queuing jobs;
+  code changes during runs go in a separate worktree.
+
+## Session 12 note 1 (2026-12-21): Part A (snapshot-and-branch), registered before any use
+- **Warm-up length K (rule fixed before computing).** Welch's method on baseline daily
+  metrics: per seed, daily increments of truth wear, failed visits (stranded + partial
+  swaps) and packs at stations at midnight (the runs record stock, not full packs: corrected
+  before computing); averaged over seeds, smoothed with a
+  centred 3-day moving average. K = the first day from which every smoothed metric stays
+  within +/-10 % of its own mean over the last 7 days of the run, rounded up to a whole
+  day, minimum 3. Input: the finished v4 baseline runs at 5,000 packs, 21 d, CRN, seeds
+  43-49 (data/sim_v2/s11/prof/a_*, code 7f67180). Rechecked on the N_min world when the
+  warm-up library is built (that world's runs, same rule); the larger K wins.
+- **Warm-up = Guardian at level 0** (`scheduler.zero_holdback=1`): identical to the
+  baseline (CRN A/A, Session 11 note), while the forecaster learns from the swap records.
+  One snapshot per (seed, world) serves the baseline arm and every Guardian arm. Hand-over
+  (bg.sim.branch) carries over only what Guardian observed; no extra hand-over days.
+- **Screening is not evidence.** Runs that start from a snapshot are labelled "screening",
+  never enter docs/claims.md, and only decide what gets a full run. Registered verdicts and
+  blind tests stay full runs from day 1 on their own registered seeds.
+- **K result (rule above, v4 5,000 packs, seeds 43-49): Welch K = 3 days** (the minimum;
+  daily wear, failed visits and station stock are flat within +/-10 % from day 2: this world
+  is saturated, 45,000 failed visits a day). Chart: docs/figures/s12_warmup_k.png.
+- **Rule addition (logged before any snapshot or screening use):** K = max(Welch K,
+  `forecast.habit_days` = 7). Reason: Guardian's forecaster uses a 7-day swap-log window
+  for its habit signal; a 3-day hand-over would screen arms with an immature forecaster.
+  So **K = 7 days** for now; rechecked at N_min (same rule, larger K wins).
+- **Part A build (branch `s12-fast-experiments`, worktree; not yet merged: a batch was
+  running on main).** `bg.sim.snapshot` (save/restore the whole world, RNG streams, policy,
+  forecaster, nudge engine, v4 overlay); `bg.sim.branch.handover` (level-0 warm-up -> any
+  Guardian arm; world-behaviour keys refused); `scripts/warmup_library.py`,
+  `scripts/warmup_k.py`, `scripts/screen.py` (Optuna Hyperband, rungs 3/9/27 days, shared
+  journal = asynchronous across workers), `scripts/champion_round.py`,
+  `config/tuning_space.yaml`, `config/champion.yaml` (start: level 3 + full nudges).
+  **Test (registered in the brief): restore + N days = uninterrupted run, exact,** on 3
+  seeds (v2, Guardian + nudges + CRN) and on v4 (sites, traffic, transit): every array, RNG
+  state and counter equal (tests/test_snapshot.py).
+- **Two behaviour notes found while building (logged before any use):** (1)
+  `ripples.ev_id` was keyed by `id(event)` (a memory address): stale after a restore and
+  open to reuse after garbage collection in a normal run. Now keyed by the event's position
+  in the append-only `w.events`. Runs with an id collision would change; none known.
+  (2) `part1_probe.py`: `--set` now wins over `--level` arguments (before, the level won
+  silently); `--level 0` = knobs only from `--set`. No registered job combines the two.
+- **Champion-vs-challenger rule (fixed now):** objective = wear INR saved (terminal-
+  corrected, mid price) - driver minutes x INR 2 - coins INR. Screening (from snapshots,
+  seeds 43-52 only) ranks challengers; the top 3 at the last rung get full 21 d development
+  runs with the champion and the baseline on the same seeds. A challenger becomes champion
+  only if its paired objective vs the champion is > 0 (mean over all seeds) AND it passes the
+  service guardrail vs the baseline. Every round goes to docs/champion_log.md. Choosing the
+  best of several on the same seeds is biased upward: only a registered blind test counts.
+- **Part B (fleet right-sizing) registered as ADR 027**, runs after the v4 blind test.
+- **v4 N_min recheck result (code 7f67180; 7 d, seeds 43-44; rule: network <= 1 % and
+  every station with >= 100 visits <= 3 %, every seed): no total from 10,000 to 20,000
+  passes.**
+
+  | packs | seed 43: network / worst station | seed 44: network / worst station |
+  |---|---|---|
+  | 10,000 | 1.48 % / 18.0 % (st 40) | 1.43 % / 19.3 % (st 42) |
+  | 12,000 | 1.28 % / 5.5 % (st 40) | 1.32 % / 14.7 % (st 42) |
+  | 14,000 | 1.12 % / 4.1 % (st 4) | 0.85 % / 11.2 % (st 16) |
+  | 16,000 | 0.98 % / 4.4 % (st 27) | 0.71 % / 3.9 % (st 28) |
+  | 18,000 | 1.05 % / 5.2 % (st 4) | 0.68 % / 2.9 % (st 28) |
+  | 20,000 | 0.92 % / 5.5 % (st 4) | 0.53 % / 3.7 % (st 28) |
+
+  The worst-station rate stops falling at about 4-5 % from 14,000 packs: small stations
+  (about 55-70 visits a day, 1.5-2 % of visits; 14-23 failed visits in 7 days) that more
+  packs network-wide do not fix. Cause not yet diagnosed. Headline NOT registered or run.
+- **ADR 026 profile test on v4 (5,000 packs = 2.7 per driver, 21 d, seeds 43-52): the world
+  collapses.** 98.7 % of visits fail in all three arms (3,404 packs sit on vehicles, 1,596
+  on shelves with 557 chargers, against about 3.4 packs per driver-day of demand); failed
+  drivers retry, so "visits" balloon to about 280 per station-day. The arms do not differ
+  (the profile is flat at 7-8 % an hour, 08:00-18:00: retries, not swaps). Validation
+  against the held-out fact fails: at Battery Smart's 2.7 packs per driver v4 cannot serve
+  its own demand. The test says nothing about timing at this pack count.
+
+## Session 11 note 6 (2026-12-21): v4 diagnosis (DIAGNOSTIC runs, not measurements)
+- **Registered before running.** Harness `scripts/diag_v4.py` (wraps part1_probe; records
+  charge sessions, first attempts vs retries, hourly station state, charge left at swap by
+  subscriber flag). Code: 7f67180 plus the hidden `subscriber` flag on drivers (added to
+  HIDDEN and HIDDEN_ATTRS) and the harness. Runs: baseline, v4, CRN, 7 d, seeds 43 and 44,
+  1,852 drivers, 44 stations, stock by demand; 5,000 and 16,000 packs; arms: (base) as is,
+  (H2) `stations.chargers_per_pack` 1.0 instead of 0.35 (sensitivity only; mentor question).
+  8 runs in data/sim_v2/s11/diag. Nothing is tuned to pass; any fix is registered before
+  use. Retry definition for the diagnosis: an attempt within 3 h after the same driver was
+  stranded. Failure rate in the diagnosis = stranded first attempts / first attempts
+  (partials are reported by the probe as before).
+- Code read before running: H1 charging is current-limited CC with a taper above 90 %
+  (0.5 C), so charge time scales with the missing charge (not a fixed time). H3: staff plug
+  packs only while open (10 min rest); a session running at closing finishes overnight,
+  but no new pack is plugged until opening. H4: a stranded driver may try again after
+  `drivers.min_minutes_between_swaps` (10 min), and the probe counts every attempt as a
+  visit, so retries inflate visits and the failure rate.
+- **Third behaviour note (logged before use):** `load_sim_config()` and `load_params()` are
+  cached, and `scripts/sim_v2_run.run()` edited them in place (world version, CRN, driver
+  and station counts, `--set` overrides). Harmless for one run per process (every
+  registered job), wrong for several runs in one process (the tests). `run()` now
+  deep-copies both. Review fixes too: Windows-safe Optuna journal lock, warm-up K in the
+  screening baseline cache name, `meta["restored"]`; restored runs keep world counters and
+  scheduler logs cumulative from day 1 (screening diffs them; documented).
+- **Diagnosis result (data/sim_v2/s11/diag; report docs/reports/v4_diagnosis.md).**
+  2.7 packs/driver collapse: chargers bind (0.35 per stocked pack, unsourced): about
+  5,750-6,050 charges a day possible against about 6,340 packs needed; with 1.0 chargers per
+  pack, first-attempt strandings fall from 58-61 % to 12.6-20.9 % (shelf turnover 4/day then
+  binds). Retries are 61-64 % of attempts at 5,000 packs (metric bug: counted as visits).
+  Stuck small stations at 16,000 packs: not stock (station 4: 271 shelf packs, never < 2
+  ready while open); every stranding falls at 08:04-08:28 or 14:15-14:42 (opening jitter,
+  lunch closures), both candidate shops tried. H1 not a bug (charge time scales with the
+  missing charge). H6: subscribers swap with a median 51-52 % left. Proposed fixes (H4
+  metric, H5 wait-for-opening) are NOT applied; each is registered before use. Headline
+  waits.

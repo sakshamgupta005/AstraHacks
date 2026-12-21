@@ -195,7 +195,7 @@ def build_drivers_v2(
     )
     if shift.any():
         thr = np.clip(thr + shift, S("swaps.threshold_soc_low"), S("swaps.threshold_soc_high"))
-    return DriversV2(
+    dv = DriversV2(
         segment=seg2,
         home=home,
         shift_start_h=start % 24,
@@ -218,3 +218,5 @@ def build_drivers_v2(
         rigidity=rig,
         detour_km=rng.uniform(0.1, S("trips.detour_m_max") / 1000.0, n),
     )
+    dv.subscriber = sub  # v4 hidden: subscriber (True) or pay-per-swap; diagnostics only
+    return dv

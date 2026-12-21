@@ -13,6 +13,7 @@ from typing import Any
 HIDDEN = frozenset(
     {
         "truth",
+        "subscriber",
         "last_wear",
         "answer_key",
         "shops",
