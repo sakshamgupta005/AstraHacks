@@ -23,6 +23,7 @@ wording in this file that implied otherwise is withdrawn.
 | Scenario-MPC brain (Lane A) | Implemented but unvalidated | Flag `mpc` default off; crash check only; Session 11 registered |
 | World v3 (real Battery Smart sites, TomTom traffic, OSM transit) | Implemented but unvalidated | Behind `world.version: v3` (default v2); before/after test registered, not run |
 | Nudge engine (offers, bookings, standing slots, coin taper, late detection) | Implemented and measured (development) | Session A: service gain at about 1 point of wear |
+| Stage 3 learned charge start slots | Implemented and measured (offline validation) | `docs/learn_report_03.md`. Trees and graph use longer delays and fail the original all-trace service gate. |
 | Hidden-truth wall test | Implemented and measured | `tests/test_hidden_truth.py` |
 | Shared reserve across shops | Implemented and measured: **no gain** (−0.3 to +0.8 %) | Kept off (Session A) |
 | Reactive shop compliance | Implemented and measured: **fails the partial rule at every level** | A primary case from Part 2 on; compensation pool (Part 4) is the fix to test |

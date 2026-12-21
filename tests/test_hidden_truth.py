@@ -124,7 +124,9 @@ def test_guardian_never_calls_sim_only_routes():
 def test_guardian_imports_do_not_load_hidden_modules():
     code = (
         "import sys; import bg.scheduler.core, bg.scheduler.offer, bg.forecast.model, "
-        "bg.loyalty.nudges, bg.ledger.engine, bg.sim.policies.scheduler; "
+        "bg.loyalty.nudges, bg.ledger.engine, bg.sim.policies.scheduler, "
+        "bg.learn.worlds, bg.learn.expert, bg.learn.dataset, bg.learn.value_model, "
+        "bg.learn.validation, bg.learn.closed, bg.learn.imitation; "
         "bad=[m for m in sys.modules if m.startswith(('bg.sim.v2','bg.sim.aging_truth'))]; "
         "print(bad); sys.exit(1 if bad else 0)"
     )
