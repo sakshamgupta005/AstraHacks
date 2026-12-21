@@ -145,6 +145,31 @@ swaps:
     unit: "% SoC"
     assumption: true
     note: "the most careful drivers swap at 40 % (2W riders often higher, partial-charge swaps)"
+  subscriber_share:
+    value: 0.0
+    unit: share of e-rickshaw drivers
+    source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512
+    note: "0 in v2/v3. v4: about 50 % subscribers (unlimited swaps) and 50 % pay-per-swap, per Autocar Professional's interview with Battery Smart's co-founder (user-supplied, Session 11)"
+  threshold_shift_subscriber_pct:
+    value: 0.0
+    unit: "% SoC points"
+    assumption: true
+    note: "calibration v4 knob: subscribers swap earlier (0 in v2/v3; tuned in config/calibration_v4.yaml)"
+  threshold_shift_payperswap_pct:
+    value: 0.0
+    unit: "% SoC points"
+    assumption: true
+    note: "calibration v4 knob: pay-per-swap drivers swap later (0 in v2/v3; tuned)"
+  threshold_shift_delivery_pct:
+    value: 0.0
+    unit: "% SoC points"
+    assumption: true
+    note: "calibration v4 knob: delivery riders' threshold, tuned to their sourced 3-5 swaps a day (0 in v2/v3)"
+  window_topups_only:
+    value: 0
+    unit: flag
+    assumption: true
+    note: "v4: the 11:00-17:00 preference (from a plug-in charging survey) applies only to optional top-ups above the driver's threshold; 0 in v2/v3"
   packs_per_swap_erickshaw:
     value: 2
     unit: packs

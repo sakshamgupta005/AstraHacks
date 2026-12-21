@@ -8,6 +8,7 @@ uv run python scripts/s11_report.py sd          # driver-minutes paired SD and p
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import numpy as np
 from scipy import stats
@@ -88,6 +89,7 @@ def aa() -> None:
 
 DM = "data/sim_v2/s11/dm"
 MARGIN = 0.5  # driver-minutes per driver-day (note 2 rule)
+FAIL_MARGIN = 0.15  # failed visits, percentage points: NI cap (note 4, replaces mean <= 0)
 
 
 def dmin(m: dict) -> float:
@@ -104,25 +106,25 @@ def dm_rows(bp, gp, root=DM, seeds=R.SEEDS):
     return P, dd, dp, df
 
 
-def dm_power(sd_m, sd_f=0.0, rho=0.0, n=10, sims=40000, seed=0) -> float:
-    """P(pass) under the registered rule for a policy truly equal to baseline (review S2,
-    S3): upper 95 % bound of d driver-minutes <= MARGIN AND mean d failed visits <= 0 (a
-    point estimate, so ~50 % on its own). Paired seeds: (d minutes, d failed) drawn jointly
-    with correlation rho."""
+def dm_power(sd_m, sd_f=0.0, rho=0.0, n=30, sims=40000, seed=0) -> float:
+    """Joint power for a policy truly equal to baseline (reviews S2, S3; note 4 rule):
+    upper 95 % bound of d driver-minutes <= MARGIN AND upper 95 % bound of d failed visits
+    (pp) <= FAIL_MARGIN; (d minutes, d failed) drawn jointly with correlation rho."""
     rng = np.random.default_rng(seed)
-    cov = [[1.0, rho], [rho, 1.0]]
-    z = rng.multivariate_normal([0.0, 0.0], cov, size=(sims, n))
-    dm, df = z[..., 0] * sd_m, z[..., 1] * max(sd_f, 1e-12)
-    up = dm.mean(1) + stats.t.ppf(0.975, n - 1) * dm.std(1, ddof=1) / np.sqrt(n)
-    ok = up <= MARGIN
-    if sd_f > 0:
-        ok &= df.mean(1) <= 0
+    z = rng.multivariate_normal([0.0, 0.0], [[1.0, rho], [rho, 1.0]], size=(sims, n))
+    tq = stats.t.ppf(0.975, n - 1) / np.sqrt(n)
+    ok = np.ones(sims, bool)
+    for col, sd, lim in ((0, sd_m, MARGIN), (1, sd_f, FAIL_MARGIN)):
+        if sd > 0:
+            x = z[..., col] * sd
+            ok &= x.mean(1) + tq * x.std(1, ddof=1) <= lim
     return float(ok.mean())
 
 
 def dm_verdict(dd, df) -> tuple[bool, float]:
+    """Note 4 rule: both upper 95 % bounds within their margins (df in percentage points)."""
     up = R.upper(dd)
-    return bool(up <= MARGIN and df.mean() <= 0), up
+    return bool(up <= MARGIN and R.upper(df) <= FAIL_MARGIN), up
 
 
 CAVEAT = (
@@ -166,5 +168,55 @@ def sd_dm(root=DM) -> None:
         print(f"- {k} seeds: {dm_power(sd, 0.0, 0.0, k):.2f}")
 
 
+def cal(root: str) -> None:
+    """Calibration summary per arm (prefix before _<seed>), mean over seeds."""
+    import glob
+    import json
+    from collections import defaultdict
+
+    G = defaultdict(list)
+    for f in sorted(glob.glob(f"{root}/*/meta.json")):
+        arm = f.replace("\\", "/").split("/")[-2].rsplit("_", 1)[0]
+        G[arm].append(json.loads(Path(f).read_text(encoding="utf-8")))
+    print(
+        "| arm | seeds | e-rick / active day | spread 0/1/2/3/4+ | delivery / active day | ride-hail / active day | packs / driver-day | visits / station-day | failed |"
+    )
+    print("|---|---|---|---|---|---|---|---|---|")
+    for arm, M in G.items():
+        vb = [m["visits_by_driver"] for m in M]
+
+        def g(seg, k, vb=vb):
+            return np.mean([v[seg][k] for v in vb if seg in v], axis=0)
+
+        sp = " / ".join(f"{100 * x:.0f}" for x in g("erickshaw", "share_0_1_2_3_4plus"))
+        print(
+            f"| {arm} | {len(M)} | {g('erickshaw', 'per_active_day'):.2f} | {sp} | "
+            f"{g('delivery', 'per_active_day'):.2f} | {g('ridehail', 'per_active_day'):.2f} | "
+            f"{np.mean([m['swaps'] / (m['drivers'] * m['days']) for m in M]):.2f} | "
+            f"{np.mean([m['v2']['visits'] / (m['stations'] * m['days']) for m in M]):.0f} | "
+            f"{100 * np.mean([m['probe']['fail_rate'] for m in M]):.2f} % |"
+        )
+
+
+def hourly(root: str, arm: str) -> str:
+    import glob
+    import json
+
+    h = np.mean(
+        [
+            json.loads(Path(f).read_text(encoding="utf-8"))["visits_by_driver"]["hourly_share"]
+            for f in glob.glob(f"{root}/{arm}_*/meta.json")
+        ],
+        axis=0,
+    )
+    return " ".join(f"{i}:{100 * x:.0f}" for i, x in enumerate(h) if x > 0.004)
+
+
 if __name__ == "__main__":
-    {"aa": aa, "sd": sd_dm}[sys.argv[1]]()
+    cmd = sys.argv[1]
+    if cmd == "cal":
+        cal(sys.argv[2])
+    elif cmd == "hourly":
+        print(hourly(sys.argv[2], sys.argv[3]))
+    else:
+        {"aa": aa, "sd": sd_dm}[cmd]()

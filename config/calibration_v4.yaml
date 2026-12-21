@@ -1,0 +1,63 @@
+# World v4 = World v3 + this calibration overlay (CALIBRATION_V4.md, Session 11).
+# Applied only when the run asks for world version v4 (scripts/sim_v2_run.py). v2 and v3
+# keep their own values, so every earlier number stays reproducible with its world.
+# Sources were found by web search on 2026-12-21; the pages' claims below are as the search
+# summaries gave them (pages not opened by Claude): check before quoting.
+#
+# Physics (sourced):
+#   - pack 2 kWh (Battery Smart), an e-rickshaw carries up to two packs, 60-75 km per swap.
+#   - Wh/km is NOT changed: two 2 kWh packs giving 70-75 km per swap means about 50 Wh/km
+#     (4 kWh x ~0.9 usable / 72 km), in line with the sim's 55 Wh/km x load factor
+#     (0.85-1.3). TERI's Delhi estimate (23 Wh/km at the plug, 750 W class) is far lower: it
+#     goes into the sensitivity check, not the default.
+#   - usable capacity: the sim uses the full 0-100 % SoC of the nominal 2 kWh; drivers swap
+#     at their own threshold (below), packs count as full at the sim's full_soc.
+#   - daily km: CEEW, 70-90 km a day for e-rickshaws (Lucknow average 90 km, 86 % <= 120 km).
+#     The typical value moves from 58 to 80 km; the sourced range 37-123 km stays.
+# Behaviour (unsourced knob, tuned on tuning seeds; every attempt in docs/acceptance_log.md):
+#   - threshold_shift_erickshaw_pct: shifts each e-rickshaw driver's swap threshold.
+params:
+  battery.nominal_kwh:
+    value: 2.0
+    source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512
+    note: "Battery Smart packs about 2 kWh lithium-ion (user-supplied figure, Session 11)"
+sources:
+  swaps.pack_kwh_2w:
+    value: 2.0
+    source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512
+    note: "same 2 kWh pack for two-wheelers"
+  daily_km.erickshaw_typical:
+    value: 80.0
+    source_url: https://www.ceew.in/publications/how-does-intermediate-public-transport-system-operate-in-lucknow
+    note: "CEEW: e-rickshaws run 70-90 km a day (multi-city); Lucknow average 90 km"
+  swaps.threshold_soc_high:
+    value: 70.0
+    assumption: true
+    note: "upper clip raised so the threshold shifts can act (v2/v3: 40)"
+  swaps.window_topups_only:
+    value: 1
+    assumption: true
+    note: "the 11:00-17:00 preference comes from a plug-in charging survey: in v4 it applies only to optional top-ups; swaps happen when each driver's battery reaches his threshold (user, Session 11)"
+  swaps.subscriber_share:
+    value: 0.5
+    source_url: https://www.autocarpro.in/news-national/battery-smart-to-expand-to-25-cities-across-india-by-end-fy2023-113512
+    note: "about 50 % subscribers (unlimited swaps) / 50 % pay-per-swap, Autocar Professional interview with Battery Smart's co-founder (user-supplied)"
+  swaps.threshold_shift_subscriber_pct:
+    value: 40.0
+    assumption: true
+    note: "tuned, grid 2 (acceptance log): e-rickshaw mean 2.12 visits per active day"
+  swaps.threshold_shift_payperswap_pct:
+    value: 10.0
+    assumption: true
+    note: "tuned (acceptance log): pay-per-swap drivers swap later"
+  swaps.threshold_shift_delivery_pct:
+    value: 40.0
+    assumption: true
+    note: "tuned, grid 2: delivery riders 3.53 visits per active day (sourced 3-5)"
+evidence:  # held-out facts, not inputs
+  - "Battery Smart, Aug 2024: about 2 swaps per driver per day; 91 per station per day (all cities)"
+  - "E-ChargeUp (Delhi): drivers swap 2-3 times a day: https://www.thebetterindia.com/251900/delhi-electric-vehicle-startup-echargeup-varun-goenka-akshay-kashyap-batter-swapping-e-rickshaws-india-gop94/"
+  - "Battery Smart range per swap 70-75 km, up to two packs per e-rickshaw: https://yourstory.com/2021/03/delhi-startup-batterysmart-solving-charging-problems-e-rickshaws"
+  - "SUN Mobility auto driver 'swaps the batteries twice or thrice a day' (WEF): https://www.weforum.org/stories/2021/01/sun-mobility-ev-battery-swap-stations/"
+  - "Low end: InsideEVs reads SUN Mobility's numbers as about one swap per driver per day: https://insideevs.com/news/767384/african-indian-sun-mobility-investment/"
+  - "TERI, Delhi e-rickshaws: 2.3 kWh/100 km at the plug, 750 W class: https://www.teriin.org/library/files/mobility-of-e-Rickshaw-final.pdf"

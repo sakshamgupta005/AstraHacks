@@ -23,6 +23,51 @@ from bg.sim.policies.scheduler import OvernightScheduler
 from bg.sim.world import World, elapsed_s
 
 
+def visit_stats(w) -> dict:
+    """Visits per driver-day by segment (all driver-days, and days with at least one
+    visit), the spread (share of driver-days with 0, 1, 2, 3, 4+ visits) and the hourly
+    profile of visits (local time). From the world's visit log."""
+    if not w.visit_log:
+        return {}
+    el = np.array([v[0] for v in w.visit_log], float)
+    drv = np.array([v[1] for v in w.visit_log], int)
+    h0 = w.local_hour(w.start_ts)
+    loc = h0 + el / 3600.0
+    day = (loc // 24).astype(int)
+    n_days = int(day.max()) + 1
+    cnt = np.zeros((w.drivers.n, n_days), int)
+    np.add.at(cnt, (drv, day), 1)
+    out = {
+        "hourly_share": np.round(
+            np.bincount((loc % 24).astype(int), minlength=24) / len(el), 4
+        ).tolist()
+    }
+    why = np.array([v[5] for v in w.visit_log])
+    hr = (loc % 24).astype(int)
+    out["hourly_by_reason"] = {
+        str(r): np.bincount(hr[why == r], minlength=24).tolist() for r in np.unique(why)
+    }
+    seg = w.drivers.seg3
+    for name, m in (
+        ("erickshaw", seg == 0),
+        ("two_wheeler", seg != 0),
+        ("delivery", seg == 1),
+        ("ridehail", seg == 2),
+    ):
+        c = cnt[m]
+        if c.size == 0:
+            continue
+        act = c[c > 0]
+        out[name] = {
+            "per_driver_day": round(float(c.mean()), 3),
+            "per_active_day": round(float(act.mean()), 3) if act.size else 0.0,
+            "share_0_1_2_3_4plus": [
+                round(float((np.minimum(c, 4) == k).mean()), 3) for k in range(5)
+            ],
+        }
+    return out
+
+
 def run(
     world_kind: str,
     city: str,
@@ -46,22 +91,41 @@ def run(
     cfg, params = load_sim_config(), load_params()
     if world_version:
         cfg["world"]["version"] = world_version
+    v4 = cfg["world"].get("version") == "v4"  # world v4 = v3 + calibration overlay
     if crn:
         cfg["world"]["crn"] = True
     if drivers:
         cfg["world"]["n_drivers"] = drivers
     if stations:
         cfg["world"]["n_stations"] = stations
+    from bg.sim.v2.sources import registry, set_overrides
+
+    src_sets: dict[str, float] = {}  # --set on a sources.yaml key (world behaviour knobs)
     for kv in sets or []:
         k, v = kv.split("=", 1)
-        params.override(k, v)
+        if k in registry():
+            src_sets[k] = float(v)
+        if k not in registry() or k == "stations.share_24h":  # the one key in both files
+            params.override(k, v)
+    if v4:
+        import yaml
+
+        from bg.common.config import project_root
+
+        cal = yaml.safe_load(
+            (project_root() / "config" / "calibration_v4.yaml").read_text(encoding="utf-8")
+        )
+        src_sets = {**{k: e["value"] for k, e in cal["sources"].items()}, **src_sets}
+        for k, e in cal["params"].items():
+            params.override(k, str(e["value"]))
+    set_overrides(src_sets)
     pol = BaselinePolicy(params) if policy == "baseline" else OvernightScheduler(params)
     t0 = datetime.fromisoformat(start).replace(tzinfo=UTC)
     if world_kind == "v2":
         from bg.sim.v2.world import WorldV2
 
         W = WorldV2
-        if cfg["world"].get("version", "v2") == "v3":  # real sites, traffic, transit
+        if cfg["world"].get("version", "v2") in ("v3", "v4"):  # real sites, traffic, transit
             from bg.sim.v3.world import WorldV3 as W
         w = W(
             city,
@@ -220,6 +284,7 @@ def run(
         )
         meta["metric_defs"] = "s11"  # partial metrics per review U1
         meta["partial_diag"] = w.partial_diag
+        meta["visits_by_driver"] = visit_stats(w)  # calibration v4: each driver's own day
         pv = np.array([v[4] for v in w.visit_log]) if w.visit_log else np.zeros(0)
         st_v = np.array([v[2] for v in w.visit_log], dtype=int) if w.visit_log else np.zeros(0, int)
         meta["pair_share_true"] = [

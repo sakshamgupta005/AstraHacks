@@ -639,3 +639,116 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
   30 seeds (43-72; seeds 53-72 registered as tuning seeds now), and every verdict states its
   power.** Note 3 named seeds 43-52 for the headline rerun; that conflict goes to the user
   before the headline runs.
+
+## Session 11 note 4 (2026-12-21): failed-visit cap, seed count, calibration v4 registered
+- **Seeds (user):** the headline rerun uses the registered 30 tuning seeds, 43-72 (note 2's
+  registration wins over note 3's "43-52").
+- **Failed-visit cap replaced (user decision, made after the S2 finding and before any v4
+  result):** the point-estimate cap (paired mean <= 0) passes a truly equal policy about
+  50 % of the time at any seed count. New cap, non-inferiority: upper 95 % bound of the
+  paired failed-visit difference <= +0.15 percentage points, at 30 seeds. The driver-minutes
+  margin stays +0.5 min per driver-day (not moved after seeing the leaky pairs, which were
+  already above it). Pass = both upper bounds within their margins. Every verdict states the
+  joint power (both parts together, observed correlation).
+- **Calibration v4 (CALIBRATION_V4.md, user):** world v4 = v3 + calibration of each driver's
+  swaps from physics (2 kWh packs, sourced daily km and Wh/km) and the unsourced behaviour
+  knobs only (swap threshold, top-up habit), tuned on tuning seeds to a mean of 1.8-2.5
+  visits per e-rickshaw driver-day with a realistic spread; two-wheeler riders at their
+  sourced 3-5. No extra drivers, no demand scaling. Then N_min on v4, then the single
+  headline rerun (baseline, levels 2-4, 4R, MPC at defaults; 30 seeds, CRN, driver-minutes
+  rule + failed-visit NI cap), reported beside the leaky Session 10 numbers. Blind seeds
+  400000-400009 re-registered on v4 before Part 5. The pasted file was cut off in its
+  report section ("the hourly ..."); the report follows the parts that arrived.
+- **Calibration v4 method (registered before any calibration run):** physics overlay in
+  config/calibration_v4.yaml (2 kWh packs, e-rickshaw typical 80 km/day per CEEW; Wh/km
+  unchanged at 55, consistent with Battery Smart's 70-75 km per swap on two 2 kWh packs).
+  One unsourced knob: `swaps.threshold_shift_erickshaw_pct`. Grid {0, 10, 20, 30} points,
+  baseline policy, v4, 8,000 packs, 1,852 drivers, 44 stations, stock by demand, 7 days,
+  CRN on, tuning seeds 43 and 44. Target metric: visits per active e-rickshaw driver-day
+  (days with at least one visit; days off excluded), mean over both seeds. Pick: the grid
+  value closest to 2.15 inside [1.8, 2.5]; if none is inside, refine by 5 points between the
+  two neighbours (logged). Two-wheeler visits per active day are reported against their
+  sourced 3-5, not tuned. Before = v3 on the same code and seeds.
+- **Part 4 registration (user, 2026-12-21, before any tuning): one objective for the brain.**
+  The MPC planner and the Optuna tuning both maximise: wear INR saved (pack price mid for
+  tuning; low/mid/high reported) - driver minutes x INR 2 - coins paid (INR). The tuner
+  searches the nudge knobs (booking rules, priority pair, redirect thresholds, coin sizes)
+  in the same search as the charging knobs, not as a separate step. The service guardrail
+  (driver-minutes margin + failed-visit NI cap, 30 seeds) stays the pass/fail test; the
+  objective only changes what the brain aims for. Implemented at Part 4, on world v4.
+- **Calibration v4 grid result (data/sim_v2/s11/cal; v4, baseline, 8,000 packs, 7 d, seeds
+  43-44, mean of two seeds):**
+
+  | arm | e-rickshaw visits / active day (all days) | spread 0/1/2/3/4+ (driver-days) | 2W visits / active day | packs / driver-day | visits / station-day | failed visits |
+  |---|---|---|---|---|---|---|
+  | v3 (before) | 1.17 (0.82) | 0.30 / 0.59 / 0.11 / 0.00 / 0.00 | 1.38 | 1.65 | 38 | 0.38 % |
+  | v4, shift 0 | 1.47 (1.06) | 0.28 / 0.42 / 0.27 / 0.03 / 0.00 | 1.72 | 2.29 | 53 | 0.43 % |
+  | v4, shift 10 | 1.63 (1.29) | 0.21 / 0.37 / 0.34 / 0.07 / 0.01 | 1.72 | 2.56 | 58 | 0.83 % |
+  | v4, shift 20 | 1.88 (1.59) | 0.15 / 0.29 / 0.41 / 0.13 / 0.02 | 1.73 | 2.93 | 66 | 1.59 % |
+  | v4, shift 30 | **2.19** (1.75) | 0.20 / 0.17 / 0.38 / 0.19 / 0.06 | 1.73 | 3.40 | 76 | 3.23 % |
+
+  Pick by the registered rule: **shift 30** (closest to 2.15 inside 1.8-2.5). Shift 30
+  means e-rickshaw drivers swap at about 30 points more charge than in v3 (thresholds
+  mostly 35-60 %): a strong behavioural assumption, flagged for mentors. Two-wheeler riders
+  stay at 1.7 visits per active day, below their sourced 3-5: not tuned (no registered
+  knob); flagged. Hourly profile (v4, shift 30): one late-morning peak at 10:00-11:00 (19 %
+  and 12 % of visits) and a flat 13:00-16:00 shoulder (8-10 % per hour), not two humps: the
+  midday swap-window preference (86 % of drivers, assumption) keeps second visits inside
+  11:00-17:00. Failed visits at 8,000 packs rise to 3.2 %, so N_min on v4 moves up.
+- **Registered before running (v4):** (1) N_min recheck on v4, same rule as before (failed
+  visits <= 1 % network and <= 3 % at every station with >= 100 visits, every seed), 7 d,
+  seeds 43-44, totals 10,000-20,000 packs (data/sim_v2/s11/v4nmin). (2) ADR 026 profile
+  test, moved to v4 as CALIBRATION_V4.md asks: baseline, 5,000 packs (2.7 per driver), 21 d,
+  CRN, seeds 43-52; arms (a) current window preference, (b) preferred_window_share 0.43 and
+  window_bonus_rupees halved, (c) share 0 (data/sim_v2/s11/prof). Reported per arm: visits
+  per active driver-day, busiest-hour share, failed visits (network, worst station), N_min
+  criterion at 5,000. Arm (a) is also the validation of failure rates at 2.7 packs/driver.
+
+## Session 11 note 5 (2026-12-21): three calibration changes, registered before any v4 headline run
+- The v4 profile test / N_min batch (old timing, shift 30) was stopped after 10 of 42 runs
+  (data/sim_v2/s11/prof: a/b/c at 5,000 packs, seeds 43-46 partly): source edits for this
+  note would otherwise have reached its queued runs. The 10 finished runs are kept for
+  information only (old v4 timing); N_min is rerun after these changes. My error: I edited
+  code while the batch was queuing; stopping it is the clean fix.
+- Changes (user): (1) **swap timing**: in v4 swaps happen when each driver's battery reaches
+  his threshold; the 11:00-17:00 preference (a plug-in charging survey) applies only to
+  optional top-ups (`swaps.window_topups_only`). (2) **Subscribers vs pay-per-swap**: the
+  uniform shift is replaced by about 50 % subscribers (earlier swaps) and 50 % pay-per-swap
+  (later swaps), per Autocar Professional's interview with Battery Smart's co-founder; two
+  threshold shifts tuned so the e-rickshaw mean is 1.8-2.5 visits per active day.
+  (3) **Delivery riders**: a threshold knob calibrated to their sourced 3-5 swaps a day.
+  Evidence for 2-3 a day: WEF on a SUN Mobility auto driver ("twice or thrice a day"); low
+  end: InsideEVs' reading of about 1 a day.
+- **Method (registered before running):** v4 (new timing), baseline, 8,000 packs, 7 d, CRN,
+  seeds 43-44. Grid: (subscriber, pay-per-swap) shift in {(20, 0), (30, 10), (40, 10),
+  (40, 20)} x delivery shift {20, 40}; 16 runs. Pick: the e-rickshaw pair whose mean visits
+  per active day is closest to 2.15 inside 1.8-2.5 (subscribers >= pay-per-swap), and the
+  delivery shift whose delivery-rider mean per active day is closest to 4.0 inside 3-5. If
+  no grid value is inside a band, refine once between neighbours (logged).
+- **Grid 2 result (data/sim_v2/s11/cal2; v4 new timing, baseline, 8,000 packs, 7 d, seeds
+  43-44):**
+
+  | subscriber / pay-per-swap / delivery shift | e-rickshaw / active day | spread 0/1/2/3/4+ % | delivery / active day | ride-hail / active day | packs / driver-day | visits / station-day | failed |
+  |---|---|---|---|---|---|---|---|
+  | 20 / 0 / 20 | 1.66 | 27/34/31/7/1 | 2.46 | 1.58 | 2.64 | 61 | 0.76 % |
+  | 20 / 0 / 40 | 1.66 | 27/34/31/7/1 | 3.52 | 1.58 | 2.73 | 65 | 0.75 % |
+  | 30 / 10 / 20 | 1.90 | 26/26/34/12/3 | 2.46 | 1.58 | 3.02 | 69 | 1.47 % |
+  | 30 / 10 / 40 | 1.91 | 26/26/34/12/3 | 3.53 | 1.58 | 3.12 | 73 | 1.60 % |
+  | 40 / 10 / 20 | 2.12 | 20/23/33/16/7 | 2.46 | 1.59 | 3.35 | 76 | 2.47 % |
+  | **40 / 10 / 40** | **2.12** | 20/23/33/16/7 | **3.53** | 1.58 | 3.44 | 80 | 2.58 % |
+  | 40 / 20 / 20 | 2.25 | 20/18/35/18/8 | 2.46 | 1.58 | 3.54 | 80 | 3.44 % |
+  | 40 / 20 / 40 | 2.25 | 20/18/35/18/8 | 3.54 | 1.59 | 3.63 | 84 | 3.67 % |
+
+  Pick by the registered rule: **subscriber +40, pay-per-swap +10, delivery +40**.
+  Ride-hail riders (no knob registered) stay at 1.6 visits per active day: flagged.
+- **Hourly profile (v4, picked values, seed 43, 2 d diagnostic, visits by reason):**
+  threshold swaps peak at 10:00 (just after the 08:30-10:30 rush) and again at 20:00 (just
+  after the 17:30-20:00 rush). Drivers avoid stopping during the rush (the peak-stop penalty,
+  an assumption) and swap right after it, so the two humps sit after the rush hours rather
+  than inside them. Noon top-ups (now top-ups only) fill 11:00-16:00 (about 23 % of
+  visits), and evening top-ups for an early start fall at 13:00-18:00. Network shares by
+  hour: 10:00 18 %, 11:00 11 %, 14:00-15:00 10 % each, 20:00 4 %. Not changed: not
+  registered. Flagged for mentors (Q3b, the hourly profile).
+- Old-timing profile runs moved to data/sim_v2/s11/prof_oldtiming (information only). The
+  registered N_min recheck and ADR 026 profile test (same jobs as registered above) now run
+  on v4 with the note 5 changes and the grid 2 picks.

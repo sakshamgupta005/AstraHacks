@@ -142,6 +142,15 @@ class NudgeEngine:
         self._still_since = np.full(n, np.nan)
         self.ready_for = True
 
+    def visit_done(self, world: Any, d: int) -> None:
+        """Calibration v4: offers, bookings and look-aheads work per visit, not per day. After
+        a driver's swap his per-visit flags and offer count reset; coins stay capped per
+        offer and are tracked per week."""
+        self.la_today[d] = False
+        self.bk_today[d] = False
+        self.bt_today[d] = False
+        self.offers_today[d] = 0
+
     def _day(self, world: Any) -> int:
         return int((world.now + world.tz).toordinal())
 
@@ -491,7 +500,10 @@ class NudgeEngine:
         firm = self._firm_now(t_now, self._margin50.shape)
         for d in np.nonzero(np.isfinite(live) & (live >= 1.0) & (live <= 3.0))[0]:
             d = int(d)
-            if d in self.bk or d in self.slots or self.bk_today[d] or self.la_today[d]:
+            if d in self.bk or self.bk_today[d] or self.la_today[d]:
+                continue
+            sl = self.slots.get(d)  # calibration v4: a standing slot covers its own visit only
+            if sl is not None and abs((h_now + float(live[d]) - sl[1] + 12) % 24 - 12) <= 2.0:
                 continue
             if self.offers_today[d] >= self.guard.max_per_day:
                 continue

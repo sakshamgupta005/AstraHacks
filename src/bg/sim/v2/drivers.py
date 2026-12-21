@@ -179,6 +179,22 @@ def build_drivers_v2(
     packs = np.where(
         seg3 == ERICK, int(S("swaps.packs_per_swap_erickshaw")), int(S("swaps.packs_per_swap_2w"))
     ).astype(np.int8)
+    # Calibration v4 (all 0 in v2/v3, so their draws are unchanged): e-rickshaw drivers are
+    # subscribers (unlimited swaps: swap earlier) or pay-per-swap (swap later), each with
+    # its own threshold shift; delivery riders get their own shift. Drawn last, only in v4.
+    sub_share = S("swaps.subscriber_share")
+    sub = (rng.random(n) < sub_share) if sub_share > 0 else np.zeros(n, bool)
+    shift = np.where(
+        seg3 == ERICK,
+        np.where(
+            sub,
+            S("swaps.threshold_shift_subscriber_pct"),
+            S("swaps.threshold_shift_payperswap_pct"),
+        ),
+        np.where(seg3 == DELIVERY, S("swaps.threshold_shift_delivery_pct"), 0.0),
+    )
+    if shift.any():
+        thr = np.clip(thr + shift, S("swaps.threshold_soc_low"), S("swaps.threshold_soc_high"))
     return DriversV2(
         segment=seg2,
         home=home,

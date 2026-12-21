@@ -248,7 +248,7 @@ def main() -> None:
     ap.add_argument("--stock-by-demand", action="store_true", help="shop stock multiplier = 1")
     # Session 10 diagnostic knobs (evaluation worlds only; defaults leave the world as is)
     ap.add_argument("--start", default="2027-02-01")
-    ap.add_argument("--world-version", choices=["v2", "v3"], default=None)
+    ap.add_argument("--world-version", choices=["v2", "v3", "v4"], default=None)
     ap.add_argument("--crn", action="store_true", help="common random numbers (world.crn)")
     ap.add_argument("--km-scale", type=float, default=1.0, help="drivers' daily km x this")
     ap.add_argument("--even-demand", action="store_true", help="all corridors equally popular")

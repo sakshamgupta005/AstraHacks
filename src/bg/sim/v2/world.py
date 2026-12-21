@@ -505,6 +505,7 @@ class WorldV2(World):
         self._held_min: dict[int, float] = {}  # fix 2 headroom waits not yet served
         self._part_drv: set[int] = set()  # left the last swap with a partial pack
         self._om, self._om_t = None, None  # real open mask cache for start_charging (W3)
+        self._win_topups_only = bool(S("swaps.window_topups_only"))  # calibration v4
         self.v2 = {  # sim-side measurements (hidden; validation only)
             "visits": 0,
             "packs_moved": 0,
@@ -1073,7 +1074,8 @@ class WorldV2(World):
                 continue
             vot = float(d.vot[drv])
             u = self.k_safety * (thr[drv] - soc[drv]) - min0 * vot
-            if d.window_pref[drv] and in_win:
+            opt = soc[drv] > thr[drv] or not self._win_topups_only  # v4: noon pref = top-ups
+            if d.window_pref[drv] and in_win and opt:
                 u += S("choice.window_bonus_rupees")
             if peak and working[drv]:
                 u -= S("choice.peak_stop_penalty_rupees")
@@ -1094,7 +1096,7 @@ class WorldV2(World):
                     else "plan minimum"
                     if behind[drv]
                     else "preferred window"
-                    if (d.window_pref[drv] and in_win)
+                    if (d.window_pref[drv] and in_win and opt)
                     else "topping up"
                 )
                 self._visit(drv, cands, ev, why, el)
@@ -1392,6 +1394,8 @@ class WorldV2(World):
             if bk is not None:
                 self._release(drv, s == bk["s"], s)
             self.visit_log.append((el, drv, s, soc_in, k, why, int(poor)))
+            if self.nudger is not None and hasattr(self.nudger_raw, "visit_done"):
+                self.nudger.visit_done(self, drv)  # per-visit offers (calibration v4)
             self._log(drv, "swap", why, station=s, soc=soc_in, value=min(soc_outs))
             return
         if bk is not None:
