@@ -10,6 +10,7 @@ Writes meta.json, story.parquet (v2), visits.npz (v2). Same wear metric for v1 a
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import time
 from datetime import UTC, datetime
@@ -87,8 +88,20 @@ def run(
     stations: int | None = None,
     world_version: str | None = None,
     crn: bool = False,
+    restore_from: Path | None = None,
+    handover: dict | None = None,
+    save_at_day: float | None = None,
+    save_to: Path | None = None,
 ) -> dict:
-    cfg, params = load_sim_config(), load_params()
+    """Session 12: `restore_from` starts from a saved world (bg.sim.snapshot) instead of day
+    1; `handover` = {"sets": [...], "nudges": "learn"} switches it to a Guardian arm
+    (bg.sim.branch); `save_at_day`/`save_to` save the world after that many days. A
+    restored run's wear and floor cover only the days after the snapshot; world counters,
+    visit logs and policy logs stay cumulative from day 1 (meta['restored'] = True)."""
+    if restore_from is not None:
+        return _run_restored(Path(restore_from), days, policy, handover, out, telemetry, story)
+    # copies: both loaders are cached, and this run edits them (S12: no leak between runs)
+    cfg, params = copy.deepcopy(load_sim_config()), copy.deepcopy(load_params())
     if world_version:
         cfg["world"]["version"] = world_version
     v4 = cfg["world"].get("version") == "v4"  # world v4 = v3 + calibration overlay
@@ -141,6 +154,7 @@ def run(
         )
     else:
         w = World(cfg, params, pol, t0, n, seed)
+    w._run_cfg = cfg  # Session 12: kept with the world for snapshots
     eng = None
     if nudges != "off":
         from bg.learn.nudge import NudgeEngine
@@ -151,6 +165,76 @@ def run(
         if nudges == "perfect":  # the B5 ceiling reads the hidden price
             eng.truth_price = lambda d, kind: w._eff_price(d, kind)
         w.attach_nudger(eng)
+    return _loop(
+        w,
+        pol,
+        eng,
+        cfg,
+        params,
+        world_kind,
+        city,
+        n,
+        days,
+        seed,
+        policy,
+        out,
+        story,
+        telemetry,
+        fresh=True,
+        save_at_day=save_at_day,
+        save_to=save_to,
+    )
+
+
+def _run_restored(path, days, policy, handover, out, telemetry, story) -> dict:
+    from bg.sim.snapshot import restore
+
+    w, _ = restore(path)
+    cfg, params = w._run_cfg, w.p
+    pol, eng = w.policy._p, getattr(w, "nudger_raw", None)
+    if handover is not None:
+        from bg.sim.branch import handover as hand
+
+        pol, eng = hand(w, list(handover.get("sets", [])), handover.get("nudges", "off"))
+        policy = "scheduler"
+    return _loop(
+        w,
+        pol,
+        eng,
+        cfg,
+        params,
+        "v2",
+        w.city if hasattr(w, "city") else "delhi",
+        w.n,
+        days,
+        w.seed,
+        policy,
+        out,
+        story,
+        telemetry,
+        fresh=False,
+    )
+
+
+def _loop(
+    w,
+    pol,
+    eng,
+    cfg,
+    params,
+    world_kind,
+    city,
+    n,
+    days,
+    seed,
+    policy,
+    out,
+    story,
+    telemetry,
+    fresh,
+    save_at_day=None,
+    save_to=None,
+) -> dict:
     tick = float(cfg["modes"]["fast_forward"]["tick_s"])
     steps = int(round(days * 86400 / tick))
     wear = 0.0
@@ -173,13 +257,19 @@ def run(
 
         ap = w.truth.ap
         typ = float(params("drivers.swap_threshold_soc_mean"))
-        on_st = w.station >= 0
-        w.ret_soc[on_st] = np.minimum(w.soc[on_st], typ)
+        if fresh:  # a restored world already carries its return charges
+            on_st = w.station >= 0
+            w.ret_soc[on_st] = np.minimum(w.soc[on_st], typ)
     daily: list[dict] = []  # cumulative at each local midnight (whole run vs steady state)
     full_held, n_held = 0.0, 0
     hr_last = int(w.local_hour(w.now)) if world_kind == "v2" else -1
     dl_last = w._ld() if world_kind == "v2" else -1
-    for _ in range(steps):
+    save_step = None if save_at_day is None else int(round(save_at_day * 86400 / tick))
+    for i_step in range(steps):
+        if i_step == save_step:
+            from bg.sim.snapshot import snapshot
+
+            snapshot(w, save_to)
         if floor_on:
             sq0 = np.sqrt(w.truth.tau)
         w.step(tick)
@@ -245,9 +335,14 @@ def run(
                     )
                 )
                 acc_soc[:], acc_t[:], n_acc, day_wear[:] = 0.0, 0.0, 0, 0.0
+    if save_step is not None and save_step >= steps:  # save at the end of the run
+        from bg.sim.snapshot import snapshot
+
+        snapshot(w, save_to)
     c = w.counters
     meta = {
         "world": world_kind,
+        "restored": not fresh,
         "world_version": cfg["world"].get("version", "v2"),
         "crn": bool(cfg["world"].get("crn", False)),
         "city": city if world_kind == "v2" else "v1-bbox",
@@ -255,7 +350,7 @@ def run(
         "days": days,
         "seed": seed,
         "policy": policy,
-        "start": start,
+        "start": w.start_ts.date().isoformat(),
         "drivers": int(w.drivers.n),
         "stations": int(w.stations.n),
         "truth_wear": round(wear, 3),
@@ -395,7 +490,7 @@ def run(
                 cor_weight=w.cor.weight,
                 evening=np.array(w.evening, dtype=float).reshape(-1, 4),
                 tz_s=w.tz.total_seconds(),
-                start=t0.timestamp(),
+                start=w.start_ts.timestamp(),
             )
             if policy == "scheduler" and pol.arrival_log:  # T1 evaluation (Guardian log)
                 al = pol.arrival_log

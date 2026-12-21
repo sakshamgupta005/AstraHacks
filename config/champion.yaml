@@ -1,0 +1,13 @@
+# Session 12 Part A: the current champion (reference for every challenger round).
+# Starting champion: the Session 10 development candidate (level 3, full nudges). Replaced
+# only by a challenger that wins its full development run AND passes the service guardrail;
+# every round is logged in docs/champion_log.md.
+round: 0
+label: "level 3, nudges full (Session 10 development candidate)"
+nudges: learn
+sets:
+  - scheduler.cover_quantile=0.85
+  - scheduler.service_first_margin=0
+  - scheduler.morning_floor=1
+  - scheduler.spare_packs=2
+  - nudge.habits=1

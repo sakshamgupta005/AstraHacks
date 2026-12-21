@@ -77,7 +77,9 @@ class Ripples:
         self.stag: dict[int, tuple[int, int, float]] = {}
         self.rain_cid = -1
         self.travel_mult = 1.0
-        self.ev_id: dict[int, int] = {}  # id(event) -> cascade id
+        # position in w.events (append-only) -> cascade id; not id(event), which changes on
+        # snapshot restore and can be reused after garbage collection (Session 12)
+        self.ev_id: dict[int, int] = {}
 
     # ------------------------------------------------------------------ queues
 
@@ -230,11 +232,11 @@ class Ripples:
     def _activate(self, w) -> None:
         """Start a cascade for each chaos event that has just begun (hop 1)."""
         el = w._el()
-        for e in w.events:
-            if id(e) in self.ev_id or not e.active(w.now):
+        for i_e, e in enumerate(w.events):
+            if i_e in self.ev_id or not e.active(w.now):
                 continue
             cid = len(self.cas)
-            self.ev_id[id(e)] = cid
+            self.ev_id[i_e] = cid
             self.cas[cid] = {"kind": e.kind, "hop": defaultdict(set)}
             end_el = (e.end - w.start_ts).total_seconds()
             if e.kind in ("shop_closure", "power_cut"):

@@ -159,6 +159,12 @@ class GuardedPolicy:
         self._view = WorldView(world)
         self._world = world
 
+    def __getstate__(self) -> dict[str, Any]:  # snapshots (bg.sim.snapshot): view rebuilt
+        return {"_p": self._p, "_world": self._world}
+
+    def __setstate__(self, st: dict[str, Any]) -> None:
+        self.__init__(st["_p"], st["_world"])
+
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._p, name)
         if not callable(attr):

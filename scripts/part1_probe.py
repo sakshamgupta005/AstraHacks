@@ -277,8 +277,8 @@ def main() -> None:
     sets = list(a.set)
     nud = "off"
     if a.policy == "scheduler":
-        la = F.level_args(a.level)
-        sets += [la[i + 1] for i in range(0, len(la), 2)]
+        la = F.level_args(a.level) if a.level > 0 else []  # 0: knobs only from --set (S12)
+        sets = [la[i + 1] for i in range(0, len(la), 2)] + sets  # --set wins over the level
         pa = F.POL[a.nudges]
         nud = pa[1]
         sets += [pa[i + 1] for i in range(2, len(pa), 2)]

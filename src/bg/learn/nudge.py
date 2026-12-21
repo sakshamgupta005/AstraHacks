@@ -20,6 +20,10 @@ from bg.learn.coins import CoinBook, CoinRates
 from bg.learn.toolkit import Guardrails, reserve_ok
 
 
+def _zero_pair() -> list[int]:  # picklable defaultdict factory (snapshots)
+    return [0, 0]
+
+
 def _km(lat1, lon1, lat2, lon2) -> np.ndarray:
     return np.hypot(np.subtract(lat1, lat2), np.subtract(lon1, lon2) * 0.877) * 111.0
 
@@ -126,7 +130,7 @@ class NudgeEngine:
         self.slot_offer_day = np.full(n, -99)
         self.slot_in = np.zeros(n)
         self.slot_all = np.zeros(n)
-        self.day_sw: dict[int, list[int]] = defaultdict(lambda: [0, 0])  # day -> [all, in slot]
+        self.day_sw: dict[int, list[int]] = defaultdict(_zero_pair)  # day -> [all, in slot]
         self.coins_week: dict[int, int] = defaultdict(int)
         self.hab = defaultdict(int)  # counters
         self._prev_pos = (

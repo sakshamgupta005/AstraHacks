@@ -1,0 +1,25 @@
+# Session 12 Part A: champion-vs-challenger search space (Guardian knobs only, never world
+# behaviour). Charging and nudge knobs are searched together (Part 4 registration).
+# Ranges are assumptions: they bracket the Session 10 frontier levels and today's defaults.
+# kind: float | int | bool. Every key must exist in config/params.yaml.
+knobs:
+  scheduler.cover_quantile: {kind: float, range: [0.5, 0.95], note: "assumption: frontier levels 10-1"}
+  scheduler.service_first_margin: {kind: int, range: [0, 2], note: "assumption: frontier uses 0-1"}
+  scheduler.spare_packs: {kind: int, range: [0, 3], note: "assumption: frontier uses 0-2"}
+  scheduler.morning_floor: {kind: bool, note: "assumption: on/off, as in the frontier"}
+  scheduler.rush_protect_q: {kind: float, range: [0.0, 0.95], note: "assumption: 0 = off (Session 10 fix 1)"}
+  scheduler.partial_headroom_min: {kind: float, range: [0.0, 30.0], note: "assumption: 0 = off (Session 10 fix 2)"}
+  nudge.value_booking_rupees: {kind: float, range: [2.0, 30.0], note: "assumption: default 8"}
+  nudge.value_redirect_rupees: {kind: float, range: [10.0, 120.0], note: "assumption: default 40"}
+  nudge.max_coins_per_offer: {kind: int, range: [200, 2000], note: "assumption: default 900"}
+  nudge.redirect_max_km: {kind: float, range: [1.0, 8.0], note: "assumption: default 5"}
+  nudge.slot_after_kept: {kind: int, range: [1, 6], note: "assumption: default 3"}
+  nudge.p_target: {kind: float, range: [0.4, 0.9], note: "assumption: default 0.7"}
+# Screening (bg.sim snapshots): rungs in days after hand-over, Hyperband keeps the top third.
+screening:
+  min_days: 3
+  max_days: 27
+  reduction_factor: 3
+  pack_price_rupees: 20000  # mid (ledger.money.pack_cost_rupees), assumption
+  eol_points: 20            # replaced at 80 % SoH
+  driver_rupees_per_min: 2  # Part 4 registration

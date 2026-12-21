@@ -35,6 +35,9 @@ sim = [
     "osmnx>=2.0",
     "matplotlib>=3.8",
 ]
+tune = [
+    "optuna>=4.0",
+]
 
 [build-system]
 requires = ["hatchling"]
