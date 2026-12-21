@@ -738,3 +738,13 @@ learning:  # Stage 1–3 offline experiment assumptions, separate from simulator
     unit: multiplier
     assumption: true
     note: "Upweight nonzero orders equally in both station-slot learners to limit all-hold collapse."
+  start_slot_horizon:
+    value: 24
+    unit: hours
+    assumption: true
+    note: "Stage 3 start-slot policies can request any five-minute slot from the observed plug request to the earlier of the 24-hour limit and the replay boundary."
+  start_slot_stock_guard:
+    value: 2
+    unit: packs
+    assumption: true
+    note: "The replay can advance a planned charge when observed ready stock is below P90 plus one pair, matching the stock threshold of the earlier five-minute arm."

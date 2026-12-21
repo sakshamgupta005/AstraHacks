@@ -1,5 +1,8 @@
 # Guardian learning report through Stage 3
 
+The [start-slot follow-up](learn_report_03.md) reruns this offline comparison with longer
+actions and reports both sets of results under the same paired service gate.
+
 **Validation · Implemented and measured in offline replay.** Keep LightGBM for the
 next experiment. It saved more estimated station wear than the graph model on every
 paired trace. The improvement was small. Both matched baseline failed visits and

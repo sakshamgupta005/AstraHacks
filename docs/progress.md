@@ -1199,3 +1199,13 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
 - Station lists (raw and cleaned, Delhi and Gurugram) are not in the repo, at the user's
   request: World v3 needs the raw list in `data/external/stations/`, then `uv run python
   scripts/build_v3.py delhi` (and `gurugram`). Codex cannot run v3 without it.
+
+## Codex Stage 3 follow-up
+
+- Reproduced the original six fixed-arrival validation traces and replay scores from the
+  original simulator revision. The new trees and graph propose charge starts up to 24 hours
+  after an observed plug request. Both saved more estimated station wear and both failed
+  the existing all-trace failed-visit and partial-pack gate. The [paired report](learn_report_03.md)
+  records the wear and service counts for both action spaces.
+- `codex/learning` is based on Session 10 `main`. The experiment continues to use the
+  original frozen world for comparability. Live measurement remains pending.

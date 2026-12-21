@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from math import prod
 
 import numpy as np
 
@@ -134,7 +135,7 @@ class Trees:
         return scores, importance
 
 
-def graph_net():
+def graph_net(output_shape=(3, 2)):
     import torch
     from torch import nn
     from torch_geometric.nn import MessagePassing
@@ -162,11 +163,11 @@ def graph_net():
                 nn.SiLU(),
                 nn.Linear(48, 32),
                 nn.SiLU(),
-                nn.Linear(32, 6),
+                nn.Linear(32, prod(output_shape)),
             )
 
         def forward(self, x, nodes):
-            return self.readout(torch.cat((x, self.layer(nodes)), dim=1)).reshape(-1, 3, 2)
+            return self.readout(torch.cat((x, self.layer(nodes)), dim=1)).reshape(-1, *output_shape)
 
     return Graph()
 
