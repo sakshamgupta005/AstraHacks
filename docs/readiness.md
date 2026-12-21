@@ -30,13 +30,14 @@ wording in this file that implied otherwise is withdrawn.
 | Joint cluster charging and redirects | Implemented but unvalidated | Offline plan for 3–8 sites with forecast demand, a caller-supplied local service floor, full inbound capacity, posted closures, and charger outages. Live policy integration and paired validation are pending. |
 | Station MPC student | Implemented but unvalidated | Learns first-slot starts from the existing MPC on forecast snapshots. The replay compared separate synthetic training and held-out cases. Recorded snapshots and paired policy results are pending. |
 | Next-swap timing backtest | Implemented but unvalidated | Six timing windows with explicit no-swap-today labels, live-drain comparison and optional preselected busy days. Verification used synthetic scheduler exports. |
+| Read-only station audit | Implemented but unvalidated | Opt-in replay with per-pack high-charge dwell, two causal estimate policies and refusal checks. The paired honesty gate is ready for recorded logs. |
 | Hidden-truth wall test | Implemented and measured | `tests/test_hidden_truth.py` |
 | Shared reserve across shops | Implemented and measured: **no gain** (−0.3 to +0.8 %) | Kept off (Session A) |
 | Reactive shop compliance | Implemented and measured: **fails the partial rule at every level** | A primary case from Part 2 on; compensation pool (Part 4) is the fix to test |
 | Storage-charge effect (Schimpe 2018) | Implemented but unvalidated | `docs/degradation_validation.md`: plan written; data must be downloaded by the user |
 | Fraud radar (B6), stock moves (B7) | Implemented but unvalidated | Written, not wired into the world; blind test not run |
 | Battery-age routing | **Dropped** (Session 9) | Only moves wear between packs |
-| Graph / network forecast, what-if planner, live learned policy, persona registry, audit mode | Proposed | Session 9 Parts 3-7 |
+| Graph / network forecast, what-if planner, live learned policy, persona registry | Proposed | Session 9 Parts 3-7 |
 | Two-year physics projection, year world | Proposed | — |
 
 ## Not ready to show

@@ -1269,3 +1269,8 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   are still needed for recorded-data evaluations. The worktree passed the 220-test
   non-integration suite, synthetic export replays, and synthetic cluster checks. Forecast
   accuracy, offer calibration, and paired wear and service effects remain pending.
+
+## Codex loop
+
+- The opt-in read-only audit and its synthetic example are ready. The honesty check
+  awaits paired recorded simulator outputs. Loop progress is in `docs/brain/codex_log.md`.
