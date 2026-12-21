@@ -1199,3 +1199,78 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
 - Station lists (raw and cleaned, Delhi and Gurugram) are not in the repo, at the user's
   request: World v3 needs the raw list in `data/external/stations/`, then `uv run python
   scripts/build_v3.py delhi` (and `gurugram`). Codex cannot run v3 without it.
+
+## Where the project stands after the Codex routing work
+
+- `codex/nudge-routing` starts from the pushed Session 10 `main` (`fcdf4aa`). The learning
+  branch is also on GitHub at `21906ff`. The latest Session 11 handoff is in the user's note.
+- The nudge engine checks the on-road reserve before ranking immediate and look-ahead
+  redirects. Immediate redirects check posted hours at estimated arrival. Routing and
+  detour estimates use v3's public traffic factor when available (ADR 021).
+- Hand-authored tests cover usable alternatives, no reachable stock, closing during
+  transit, and midnight arrivals. Paired effects on service and wear are pending.
+- The local Delhi and Gurugram station CSVs are available as ignored inputs. The World v3
+  stock-allocation fix, driver-minute service rule and registered batches remain with Claude Code.
+
+## Codex follow-up: stock held for bookings
+
+- Immediate redirects now check full stock available after packs held for other drivers
+  are deducted. The hold is tracked from Guardian's own promises and follows the
+  existing booking, slot, relocation, handoff and release events (ADR 021).
+- Decision tests cover both shops in a redirect, sufficient stock after holds, hold
+  timing, no-shows, and changes to existing bookings. This gives the proposed cluster
+  planner an eligibility check for deciding which station can accept another driver.
+- Paired validation of the change is pending. The cluster planner is still proposed.
+
+## Codex follow-up: look-ahead feedback and hourly demand
+
+- The nudge engine skips look-ahead offers for drivers with a confirmed booking. Its
+  offer log now records the estimated road distance, the driver's reply, and whether
+  their first completed swap in the observation window was at the proposed shop.
+  No observed swap, a pending window, and a superseded window are recorded separately.
+- A global LightGBM Tweedie station-hour backtest uses completed pack handouts, lagged
+  counts and calendar features. It fits on early hours, calibrates P10–P90 intervals
+  on a separate block, and scores later hours against last week and the seven-day
+  seasonal mean. Rush hours are supplied before scoring.
+- The backtest reads existing run output through `uv run python -m scripts.learn.forecast_backtest`.
+  Split indices count complete local clock hours from the logged start. The replay
+  drops partial clock hours at the start and end of a run.
+- Hand-authored cases cover redirect decisions and observed outcomes. The forecast
+  backtest has been exercised on synthetic data. Real-log forecast evaluation and
+  held-out driver calibration remain pending.
+
+## Codex follow-up: offline planning and learning
+
+- Parts 5 and 11: the joint cluster prototype plans charge starts and eligible offers
+  together on observable inventory. It moves expected pack demand using follow-through
+  probabilities, preserves a caller-supplied service floor, and checks destination stock
+  against full potential inbound demand. Separate arrival slots, posted closures, and
+  charger outages have hand cases. Existing charges must remain feasible under the
+  supplied capacity schedule. The prototype plans starts for current stock. Live policy
+  wiring, returned-pack replenishment and paired comparison with the champion are pending.
+  The offline `cluster_replay` command accepts supplied probabilities or estimates them
+  from recorded offers and compares the joint plan with charging-only at the same snapshot.
+- Part 6: the offline LightGBM student copies the station MPC's first starts by slots to
+  full. It uses the MPC's forecast scenarios, rush mask and observed stock. It limits
+  its proposal to available chargers and waiting packs. The snapshot replay checks
+  agreement and decision time on held-out runs. The evidence here uses synthetic cases.
+- Part 8: look-ahead offers and confirmed bookings now share a cumulative count of
+  projected pack commitments. A reported broken promise records arrival separately from
+  the swap outcome. The backtest fits a follow-through model from completed observation
+  windows, calibrates on out-of-fold predictions grouped by driver, and reports reliability
+  on separate drivers. Its target is a completed swap at the offer's destination.
+- Part 13: the backtest predicts six timing windows from recorded habit and live-drain
+  checks plus past swaps. It keeps long waits, excludes observation windows cut off by
+  the end of the record, and compares false-imminent calls and no-swap-today predictions
+  against live drain. Busy days can be supplied before scoring. The station shortlist
+  uses previously observed stations and the driver's registered station.
+- Replay commands and input schemas are in `docs/brain/offline_learning.md`. The cloud
+  checkouts have the station inputs. Run exports (`bots.npz`, `offers.jsonl`, `arrivals.npz`)
+  are still needed for recorded-data evaluations. The worktree passed the 220-test
+  non-integration suite, synthetic export replays, and synthetic cluster checks. Forecast
+  accuracy, offer calibration, and paired wear and service effects remain pending.
+
+## Codex loop
+
+- The opt-in read-only audit and its synthetic example are ready. The honesty check
+  awaits paired recorded simulator outputs. Loop progress is in `docs/brain/codex_log.md`.
