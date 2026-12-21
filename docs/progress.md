@@ -1199,3 +1199,17 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
 - Station lists (raw and cleaned, Delhi and Gurugram) are not in the repo, at the user's
   request: World v3 needs the raw list in `data/external/stations/`, then `uv run python
   scripts/build_v3.py delhi` (and `gurugram`). Codex cannot run v3 without it.
+
+## Where the project stands (2026-12-21, Session 12 Part A)
+- **Part A (faster experiments) merged to main** (suite 172 passed incl. the wall test).
+  Reproducibility: two finished v4 baselines rerun on the merged code match exactly.
+- v4 diagnosis done (docs/reports/v4_diagnosis.md); its fixes H4 (count a stranding
+  episode once) and H5 (wait up to 30 min for a shop about to open) are proposed, not yet
+  registered or applied.
+- Snapshot + restore is exact (tests/test_snapshot.py); hand-over carries Guardian's learned
+  state into any arm; warm-up K = 7 days (acceptance log, S12 note 1).
+- Screening (`scripts/screen.py`) and the champion loop (`scripts/champion_round.py`) work
+  on smoke worlds only. Next: when v4 N_min is known, build the warm-up library
+  (`scripts/warmup_library.py --days 7 --batteries N_min 1.25xN_min --seeds 43..52`,
+  20 snapshots, about 7 sim-days each), recheck K on that world, then screening round 1.
+- **Part B (fleet right-sizing)**: registered as ADR 027; after the v4 blind test.

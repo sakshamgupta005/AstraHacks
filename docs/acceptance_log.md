@@ -867,3 +867,38 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
   missing charge). H6: subscribers swap with a median 51-52 % left. Proposed fixes (H4
   metric, H5 wait-for-opening) are NOT applied; each is registered before use. Headline
   waits.
+
+## Session 11 note 7 (2026-12-21): three v4 changes, registered before use (user decision)
+- Housekeeping: the v4 N_min and profile results above sit under the Session 12 heading
+  because both sessions appended to this log at the same time; they are Session 11 results.
+  Branch `s12-fast-experiments` (e3d6dee, snapshot-and-branch) fast-forwarded into main so
+  the N_min search can use snapshots (user's request).
+- **(1) Stranding chains.** A stranding is counted once per driver attempt chain: a chain
+  starts at a driver's first attempt after a successful swap (or run start) and ends at his
+  next successful swap. Failed-visit rates, visits per station-day and N_min count chains
+  (first attempts); retries are reported separately (`retry_attempts`). Definition only.
+- **(2) Published hours.** Drivers know each shop's published opening hours (open, close,
+  lunch break) and do not travel to a shop that is scheduled shut. If a candidate shop opens
+  within 30 min, a driver whose battery allows it may wait for it (assumption, labelled in
+  config/sources.yaml); the wait counts as queue time in driver minutes. Only unannounced
+  closures (closed days, closure events, day-to-day opening jitter beyond the published
+  time) count as wasted trips.
+- **(3) Chargers per stocked pack: default 1.0** (assumption: typical swap racks charge
+  every slot; station photos; mentor question). 0.35 is kept as a sensitivity arm for the
+  tornado chart. This replaces the Session 10 decision "keep 0.35 until mentors answer"
+  (user's decision now, before any 1.0 result).
+- Subscriber threshold +40 stays pending mentor Q3 and is added to the tornado as a
+  sensitivity.
+- Then: full suite + wall, commit, push; v4 N_min recheck at 1.0 chargers per pack (same
+  rule: network <= 1 % and every station with >= 100 first attempts <= 3 %, every seed;
+  snapshots bracket, full 7-day runs from day 1 confirm, seeds 43-44); rerun the 2.7-packs
+  plausibility check (5,000 packs, 7 d, seeds 43-44). Headline registered after, citing the
+  commit, and sent to the user before starting.
+- **Merged to main** (Part A + the three fixes), after rebasing onto f5d26c4: ruff clean,
+  full suite incl. the hidden-truth wall 172 passed, 2 skipped.
+- **Reproducibility check (user, 2026-12-21; diagnostic):** reran the finished v4 baselines
+  `diag/base_5000_43` and `diag/base_16000_43` (7 d, CRN, stock by demand) on the merged
+  code (data/repro). Every one of 193 meta fields and the whole diag.json are identical
+  (truth wear 150.081 / 1,059.761; failed visits 233,519 / 244); the only new field is
+  `restored`. So the `ripples.ev_id` fix did not touch these baselines; no earlier
+  baseline result is flagged. (Guardian numbers are superseded anyway.)
