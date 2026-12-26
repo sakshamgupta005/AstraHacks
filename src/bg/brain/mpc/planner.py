@@ -6,7 +6,9 @@ charger counts, opening hours, ambient weather) and Guardian's forecaster.
 
 from __future__ import annotations
 
+import json
 import math
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -49,7 +51,14 @@ def demand_slots(paths: np.ndarray, start_min: float, T: int, slot_min: float) -
 
 
 class MPCPlanner:
-    def __init__(self, params: Any, knobs: Knobs | None = None, costs: Costs | None = None):
+    def __init__(
+        self,
+        params: Any,
+        knobs: Knobs | None = None,
+        costs: Costs | None = None,
+        log_dir: str | Path | None = None,
+        run_id: str | None = None,
+    ):
         self.k = knobs or default_knobs()
         self.ep = EstimatorParams.from_params(params)
         self.costs = costs or Costs(pack_rupees=float(params("ledger.money.pack_cost_rupees")))
@@ -58,6 +67,39 @@ class MPCPlanner:
         self.ret_soc = float(params("drivers.swap_threshold_soc_mean"))
         self.solve_s: list[float] = []  # one entry per station solve
         self.fails = 0
+        self.run_id = run_id
+        self._log_file: Path | None = None
+        if log_dir is not None:
+            if not isinstance(run_id, str) or not run_id:
+                raise ValueError("run_id must be a non-empty string when log_dir is set")
+            out = Path(log_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "knobs.json").write_text(json.dumps(asdict(self.k), indent=2), encoding="utf-8")
+            self._log_file = out / "mpc_decisions.jsonl"
+
+    def _log_decision(
+        self,
+        st: StationState,
+        D: np.ndarray,
+        rush: np.ndarray,
+        hold: float,
+        start: list[int] | None,
+        solve_s: float,
+    ) -> None:
+        if self._log_file is None:
+            return
+        row = {
+            "run_id": self.run_id,
+            "stock": asdict(st),
+            "demand": D.tolist(),
+            "rush": rush.tolist(),
+            "hold_rupees_per_pack_slot": float(hold),
+            "start": start,
+            "fallback": start is None,
+            "solve_s": float(solve_s),
+        }
+        with self._log_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, allow_nan=False) + "\n")
 
     def rush_slots(self, fc: StationForecaster, s: int, loc_h: float, T: int) -> np.ndarray:
         """Rush window (fix-1 rule on Guardian's own swap history) as a slot mask."""
@@ -104,11 +146,13 @@ class MPCPlanner:
         paths = sample_demand_scenarios(fc, [s], int(loc), H, k.n_scenarios, seed)[0]
         D = demand_slots(paths, (loc % 1.0) * 60.0, T, k.slot_min)
         hold = hold_cost_per_hour(self.ep, amb, self.costs) * k.slot_min / 60.0
-        m, x = build(st, D, hold, self.rush_slots(fc, s, loc, T), k)
+        rush = self.rush_slots(fc, s, loc, T)
+        m, x = build(st, D, hold, rush, k)
         sol, dt = solve(m, k)
         self.solve_s.append(dt)
         if sol is None:
             self.fails += 1
+            self._log_decision(st, D, rush, hold, None, dt)
             return None
         free = len(world.inventory.free_chargers[s])
         start = []
@@ -117,7 +161,9 @@ class MPCPlanner:
                 n = int(round(sol[v]))
                 ids = [b for b, dd in zip(st.waiting_ids, st.waiting_slots, strict=True) if dd == d]
                 start += ids[:n]
-        return start[: max(free, 0)]
+        picked = start[: max(free, 0)]
+        self._log_decision(st, D, rush, hold, picked, dt)
+        return picked
 
     def timing(self) -> dict:
         t = np.array(self.solve_s) if self.solve_s else np.zeros(1)
