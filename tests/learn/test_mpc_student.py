@@ -1,0 +1,72 @@
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from bg.brain.mpc.model import Knobs, StationState
+from bg.learn.mpc_student import MPCSnapshot, MPCStudent, _features, _pack_classes, _teacher
+
+KNOBS = Knobs(horizon_slots=6, n_scenarios=2, stockout_rupees=50.0)
+
+
+def snapshot(*, arrivals=2, ready=0, finishing=(), chargers=1):
+    demand = np.zeros((2, 6))
+    demand[:, arrivals] = 1.0
+    return MPCSnapshot(
+        StationState(chargers, ready, list(finishing), [2], [101], return_slots=9),
+        demand,
+        np.zeros(6, dtype=bool),
+        1.0,
+    )
+
+
+def test_student_teacher_labels_are_first_steps_from_the_station_mpc():
+    assert _teacher(snapshot(arrivals=2), KNOBS) == {2: 1}
+    assert _teacher(snapshot(arrivals=3), KNOBS) == {2: 0}
+    assert _teacher(snapshot(arrivals=2, ready=1), KNOBS) == {2: 0}
+
+
+def test_student_features_ignore_scenario_row_order_without_losing_path_information():
+    observed = snapshot()
+    demand = observed.demand.copy()
+    demand[1, 2] = 2
+    demand[1, 3] = 1
+    a = replace(observed, demand=demand)
+    b = replace(observed, demand=demand[::-1])
+    groups = _pack_classes(a, KNOBS.horizon_slots)
+
+    np.testing.assert_array_equal(_features(a, KNOBS, groups), _features(b, KNOBS, groups))
+
+
+def test_student_reports_agreement_on_cases_supplied_separately_from_training():
+    training = [snapshot(arrivals=2), snapshot(arrivals=3), snapshot(ready=1)]
+    student = MPCStudent(training, KNOBS)
+
+    report = student.evaluate([snapshot(arrivals=4), snapshot(finishing=[1])])
+
+    assert student.training_rows == 3
+    assert report["scored"] == 2
+    assert report["teacher_failures"] == 0
+    assert 0 <= report["exact_start_class_share"] <= 1
+    assert report["teacher_median_ms"] >= 0 and report["student_median_ms"] >= 0
+
+
+def test_student_proposal_cannot_overfill_chargers_or_use_out_of_horizon_packs(monkeypatch):
+    student = MPCStudent([snapshot(), snapshot(arrivals=3)], KNOBS)
+    monkeypatch.setattr(
+        student,
+        "_model",
+        SimpleNamespace(booster_=SimpleNamespace(predict=lambda x, **_: np.full(len(x), 12.0))),
+    )
+    future = replace(
+        snapshot(),
+        stock=StationState(2, 0, [1], [3, 2, 6], [301, 201, 601], return_slots=9),
+    )
+
+    assert student.plan(future) == (201,)
+    assert student.plan(snapshot(finishing=[1])) == ()
+    with pytest.raises(ValueError, match="scenario count and horizon"):
+        student.plan(replace(future, demand=future.demand[:, :5]))
+    with pytest.raises(ValueError, match="at least two usable"):
+        MPCStudent([snapshot()], KNOBS)
