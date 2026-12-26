@@ -122,3 +122,18 @@ def test_station_only_backtest_counts_each_timestamp_once(tmp_path, monkeypatch,
     assert report["same_day_next_swaps"] == 1
     assert report["home_hits"] == 0
     assert report["top1_hits"] == report["top3_hits"] == 1
+
+
+def test_timing_recall_exposes_silence_and_keeps_the_midnight_grace_period():
+    labels = np.array([0, 1, NOT_TODAY, 3])
+    within_four = np.ones(4, dtype=bool)
+    calls = np.eye(len(WINDOWS))[[0, 3, 0, 0]]
+    report = _score(labels, within_four, calls)
+    assert report["false_imminent_calls"] == 0
+    assert report["same_day_under_1h"] == 2
+    assert report["missed_same_day_under_1h"] == 1
+    assert report["same_day_under_1h_recall"] == 0.5
+    silent = _score(labels, within_four, np.eye(len(WINDOWS))[[2] * 4])
+    assert silent["same_day_under_1h_recall"] == 0
+    assert silent["false_imminent_per_call"] is None
+    assert _score(labels[2:], within_four[2:], calls[2:])["same_day_under_1h_recall"] is None

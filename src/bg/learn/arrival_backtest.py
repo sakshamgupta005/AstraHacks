@@ -184,10 +184,17 @@ def _score(labels: np.ndarray, within_four: np.ndarray, probability: np.ndarray)
     imminent = imminent_p >= 0.5
     no_today = labels == NOT_TODAY
     predicted_no_today = no_today_p >= 0.5
+    # The long grace period for false calls does not make a late swap imminent.
+    same_day_hour = labels < 2
     false_imminent = imminent & ~within_four
     return {
         "checks": int(labels.size),
         "imminent_calls": int(imminent.sum()),
+        "same_day_under_1h": int(same_day_hour.sum()),
+        "missed_same_day_under_1h": int((same_day_hour & ~imminent).sum()),
+        "same_day_under_1h_recall": (
+            float(imminent[same_day_hour].mean()) if same_day_hour.any() else None
+        ),
         "false_imminent_calls": int(false_imminent.sum()),
         "false_imminent_per_call": float(false_imminent[imminent].mean())
         if imminent.any()
@@ -198,7 +205,7 @@ def _score(labels: np.ndarray, within_four: np.ndarray, probability: np.ndarray)
             float(no_today[predicted_no_today].mean()) if predicted_no_today.any() else None
         ),
         "correct_no_today": int((no_today & predicted_no_today).sum()),
-        "imminent_calibration": _reliability(labels < 2, imminent_p),
+        "imminent_calibration": _reliability(same_day_hour, imminent_p),
         "no_today_calibration": _reliability(no_today, no_today_p),
         "window_brier": float(
             np.mean(np.square(probability - np.eye(len(WINDOWS))[labels]).sum(axis=1))
