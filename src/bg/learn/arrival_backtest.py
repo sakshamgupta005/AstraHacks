@@ -21,6 +21,7 @@ NOT_TODAY = len(WINDOWS) - 1
 class ArrivalRows:
     features: np.ndarray
     issue_h: np.ndarray
+    driver_ids: np.ndarray
     local_day: np.ndarray
     observed_through_h: np.ndarray
     labels: np.ndarray
@@ -150,6 +151,7 @@ def prepare_arrivals(
     return ArrivalRows(
         arrival_features(checks[:, 2], checks[:, 3], hour, earlier_swaps, past_hours),
         issue,
+        drivers,
         np.floor((first_local_hour + issue) / 24.0).astype(int),
         label_end,
         labels,

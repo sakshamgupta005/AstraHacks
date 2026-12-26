@@ -97,3 +97,28 @@ def test_call_rates_exclude_unrelated_checks_and_handle_no_calls():
     assert no_calls["false_imminent_per_call"] is None
     assert no_calls["correct_no_today_per_call"] is None
     json.dumps(no_calls, allow_nan=False)
+
+
+def test_station_only_backtest_counts_each_timestamp_once(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from scripts.learn.arrival_backtest import main
+
+    (tmp_path / "meta.json").write_text(json.dumps({"days": 2}))
+    np.savez(
+        tmp_path / "bots.npz",
+        start=0,
+        tz_s=0,
+        home=[4, 6],
+        visits=np.array([[0, 0, 1], [3600, 0, 3], [3600, 0, 3], [7200, 0, 3], [86400, 0, 4]]),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["arrival_backtest", str(tmp_path), "--held-out-from-hour", "1", "--station-only"],
+    )
+    main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["same_day_next_swaps"] == 1
+    assert report["home_hits"] == 0
+    assert report["top1_hits"] == report["top3_hits"] == 1
