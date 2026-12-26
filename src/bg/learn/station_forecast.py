@@ -44,6 +44,21 @@ def _features(counts: np.ndarray, first_weekday: int, first_hour: int) -> tuple[
     return features, last_week, seasonal
 
 
+def _station_rush(counts: np.ndarray, first_hour: int, start: int, ratio: float) -> np.ndarray:
+    # Scheduler active-hour rule, frozen at each local midnight.
+    hours = first_hour + np.arange(start, counts.shape[1])
+    days, local = divmod(hours, HOURS_PER_DAY)
+    midnight = np.unique(days) * HOURS_PER_DAY - first_hour
+    if midnight[0] < HOURS_PER_WEEK:
+        raise ValueError("station rush requires seven complete local days before scoring")
+    history = sliding_window_view(counts, HOURS_PER_WEEK, axis=1)[:, midnight - HOURS_PER_WEEK]
+    profile = history.reshape(len(counts), len(midnight), 7, 24).mean(axis=2)
+    active = profile > 0
+    base = profile.sum(axis=2) / np.maximum(active.sum(axis=2), 1)
+    rush = active & (profile >= ratio * base[:, :, None])
+    return rush[:, days - days[0], local]
+
+
 def _score(
     actual: np.ndarray,
     point: np.ndarray,
@@ -58,7 +73,7 @@ def _score(
     abs_error = np.abs(actual - point)
     return {
         "mae": float(abs_error.mean()),
-        "rush_mae": float(abs_error[:, rush].mean()) if rush.any() else None,
+        "rush_mae": float(abs_error.mean(where=rush)) if rush.any() else None,
         "coverage_p10_p90": float(((actual >= p10) & (actual <= p90)).mean()),
         "mean_interval_width": float((p90 - p10).mean()),
     }
@@ -70,7 +85,8 @@ def evaluate_station_forecast(
     train_until: int,
     calibration_until: int,
     first_weekday: int,
-    rush_hours: Collection[int],
+    rush_hours: Collection[int] = (),
+    rush_ratio: float | None = None,
     first_hour: int = 0,
 ) -> dict:
     """Compare one global Tweedie LightGBM to two seasonal baselines.
@@ -86,7 +102,8 @@ def evaluate_station_forecast(
     stay fixed throughout scoring. The nominal interval targets 80% coverage. Measured
     coverage comes from the test block because station-hour residuals can be dependent.
 
-    ``rush_hours`` contains local hours selected before scoring. Every strategy uses
+    Use rush_ratio for station-specific peaks from seven finished days, or specify
+    fixed hours. ``rush_hours`` contains local hours selected before scoring. Every strategy uses
     the same chronological split and rush definition. ``rush_mae`` is None when there
     are no rush hours in the test block. Errors and interval widths are in packs/hour.
     """
@@ -142,7 +159,12 @@ def evaluate_station_forecast(
     calibration = targets[:, fit_end:cal_end]
     cut = cal_end - fit_end
     local_hours = (first_hour + np.arange(calibration_until, counts.shape[1])) % HOURS_PER_DAY
-    rush = np.isin(local_hours, list(rush_hours))
+    if rush_ratio is not None:
+        if len(rush_hours) or not np.isfinite(rush_ratio) or rush_ratio <= 0:
+            raise ValueError("use a positive finite rush_ratio alone")
+        rush = _station_rush(counts, first_hour, calibration_until, rush_ratio)
+    else:
+        rush = np.broadcast_to(np.isin(local_hours, list(rush_hours)), actual.shape)
     predictions = {
         "tweedie": tweedie,
         "last_week": last_week[:, fit_end:],
@@ -152,7 +174,7 @@ def evaluate_station_forecast(
         "fit_station_hours": fit_targets.size,
         "calibration_station_hours": n_calibration,
         "test_station_hours": actual.size,
-        "test_rush_station_hours": int(rush.sum()) * counts.shape[0],
+        "test_rush_station_hours": int(rush.sum()),
         "models": {
             name: _score(actual, point[:, cut:], calibration - point[:, :cut], rush)
             for name, point in predictions.items()

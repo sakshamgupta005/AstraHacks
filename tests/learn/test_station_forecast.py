@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from bg.brain.forecast import StationForecaster
-from bg.learn.station_forecast import _features, _score, evaluate_station_forecast
+from bg.learn.station_forecast import _features, _score, _station_rush, evaluate_station_forecast
 
 
 def test_station_features_use_only_completed_hours():
@@ -81,3 +81,16 @@ def test_too_little_calibration_data_cannot_produce_a_finite_interval():
             first_weekday=0,
             rush_hours=[8],
         )
+
+
+def test_station_rush_uses_only_completed_local_days():
+    # Start at 06:00. The first partial day must be excluded.
+    counts = np.zeros((3, 18 + 8 * 24))
+    counts[:, :18] = 500
+    counts[:2, 18:] = 1
+    counts[0, 18 + 8 :: 24] = 6
+    counts[1, 18 + 19 :: 24] = 6
+    start = 18 + 7 * 24
+    counts[:, start + 3] = 1000
+    mask = _station_rush(counts, 6, start, 1.5)
+    assert np.argwhere(mask).tolist() == [[0, 8], [1, 19]]

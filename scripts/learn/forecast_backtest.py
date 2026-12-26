@@ -47,7 +47,9 @@ def main() -> None:
     parser.add_argument(
         "--calibration-until", type=int, required=True, help="first test hour index"
     )
-    parser.add_argument("--rush-hours", type=int, nargs="+", required=True, help="local hours 0–23")
+    rush = parser.add_mutually_exclusive_group(required=True)
+    rush.add_argument("--rush-hours", type=int, nargs="+", help="local hours 0 to 23")
+    rush.add_argument("--rush-ratio", type=float, help="station peak relative to active-hour mean")
     args = parser.parse_args()
 
     try:
@@ -58,7 +60,8 @@ def main() -> None:
             calibration_until=args.calibration_until,
             first_weekday=first_local.weekday(),
             first_hour=first_local.hour,
-            rush_hours=args.rush_hours,
+            rush_hours=args.rush_hours or (),
+            rush_ratio=args.rush_ratio,
         )
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
@@ -70,7 +73,8 @@ def main() -> None:
                 "first_local_hour": first_local.isoformat(),
                 "train_until": args.train_until,
                 "calibration_until": args.calibration_until,
-                "rush_hours": sorted(set(args.rush_hours)),
+                "rush_hours": sorted(set(args.rush_hours or ())),
+                "rush_ratio": args.rush_ratio,
                 **result,
             },
             indent=2,
