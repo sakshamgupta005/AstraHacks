@@ -1213,3 +1213,24 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   (`scripts/warmup_library.py --days 7 --batteries N_min 1.25xN_min --seeds 43..52`,
   20 snapshots, about 7 sim-days each), recheck K on that world, then screening round 1.
 - **Part B (fleet right-sizing)**: registered as ADR 027; after the v4 blind test.
+
+## Where the project stands (2026-12-26, Part 2c v4 warm-up library & Codex branch review)
+- **Seed-rule reconciliation:** `43-52` (10 seeds) = warm-up library & snapshot screening
+  only (ADR 025, S12 note 1). `43-72` (30 seeds) = headline rerun and registered guardrail
+  verdicts (Session 11 note 4, overrides note 3). `CLAUDE.md`, `AGENTS.md` and ADR 025 are
+  stale on the 30-seed expansion.
+- **Headline run approval:** **NO (still `DRAFT` in `docs/acceptance_log.md`)**; not started.
+- **Part 2c v4 warm-up library built:** 20 / 20 snapshots (`14,000` and `17,500` packs x
+  seeds `43-52`, 7 days, level 0, CRN, `chargers_per_pack=1.0`, `2.0 kWh` packs) in
+  `data/snapshots/` (242 MB, 917.3 s wall, 10 workers) plus `.meta.json` sidecars saved by
+  `scripts/warmup_library.py`. Restore + handover + `step(30.0)` verified on both pack counts
+  (`fc.days = 7`).
+- **K check (honest caveat):** 10-seed `warmup_k` on the 7-day runs finds `wear` and `stock`
+  flat (`first=0`), but `failed` is **UNSETTLED** at both `14,000` and `17,500` packs (day 2
+  starts low, pulling the 6-day mean down; `17,500` also climbs mildly through days 6-7).
+  Recheck `K` on 21-day v4 baselines once approved/available.
+- **Codex branches reviewed (read-only, not merged):** `origin/codex/nudge-routing`
+  (`71a7e2c`) and `origin/codex/redirect-calibration` (`ff44a12`). Three conflicting files
+  (`docs/progress.md`, `docs/readiness.md`, `src/bg/learn/nudge.py`); key bug: `getattr(world,
+  "traffic", None)` silently swallows `HiddenTruthError` on `main`. Report:
+  `docs/reports/PART_2C_WARMUP_REPORT.md`.

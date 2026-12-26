@@ -902,3 +902,122 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
   (truth wear 150.081 / 1,059.761; failed visits 233,519 / 244); the only new field is
   `restored`. So the `ripples.ev_id` fix did not touch these baselines; no earlier
   baseline result is flagged. (Guardian numbers are superseded anyway.)
+- **Note 7 committed and pushed: 3f0f7eb** (ruff clean; full suite incl. wall and
+  test_snapshot: 172 passed, 2 skipped). Session 12 committed 459e29d on main in the same
+  checkout meanwhile (it carries my note 7 registration text); both are in 3f0f7eb.
+- **N_min at 1.0 chargers per pack (registered before running; code 3f0f7eb).** Snapshots
+  cannot speed this search up: each pack total is a different world, so there is no shared
+  warm-up to branch from (snapshots share a warm-up across arms of one world), and the
+  existing snapshots predate note 7. So the bracket is full 7-day runs from day 1: totals
+  6,000-14,000 in steps of 1,000, seeds 43-44, baseline, v4, CRN (data/sim_v2/s11/nmin7).
+  N_min = the smallest total that passes on both seeds (network <= 1 % and every station
+  with >= 100 first attempts <= 3 %, chains), provided every larger total in the grid also
+  passes; otherwise the smallest total above which all pass. 2.7-packs plausibility check:
+  5,000 packs, same settings (2 runs). Reported: failed visits (chains), retries, wasted
+  trips, waits for opening, visits per active driver-day.
+- **N_min at 1.0 chargers per pack, result (code 3f0f7eb; data/sim_v2/s11/nmin7):**
+
+  | packs | seed 43: network / worst station (first attempts) | seed 44: network / worst station | verdict |
+  |---|---|---|---|
+  | 5,000 | 51.2 % / 86.0 % (st 30, 2,551) | 68.7 % / 93.1 % (st 7, 1,501) | fail |
+  | 6,000 | 6.59 % / 30.4 % (st 9, 645) | 8.87 % / 47.1 % (st 42, 325) | fail |
+  | 7,000 | 2.11 % / 15.0 % (st 9, 648) | 2.92 % / 36.9 % (st 42, 314) | fail |
+  | 8,000 | 1.29 % / 7.5 % (st 40, 295) | 1.58 % / 20.7 % (st 42, 319) | fail |
+  | 9,000 | 1.21 % / 5.4 % (st 40, 315) | 1.11 % / 11.4 % (st 42, 316) | fail |
+  | 10,000 | 0.90 % / 2.9 % (st 27, 514) | 0.79 % / 7.3 % (st 42, 302) | fail |
+  | 11,000 | 0.90 % / 3.1 % (st 4, 385) | 0.78 % / 13.2 % (st 16, 333) | fail |
+  | 12,000 | 0.86 % / 3.2 % (st 27, 476) | 0.71 % / 6.9 % (st 16, 335) | fail |
+  | 13,000 | 0.86 % / 4.9 % (st 36, 364) | 0.55 % / 3.3 % (st 28, 367) | fail |
+  | 14,000 | 0.85 % / 2.7 % (st 27, 484) | 0.46 % / 2.4 % (st 28, 376) | **pass** |
+
+  **N_min = 14,000 packs (7.6 per driver) by the registered rule**, at the top of the grid
+  (no larger total was registered, so "every larger total passes" is untested beyond it).
+  The network rule alone passes from 10,000; the per-station rule (3 % of about 300-500
+  first attempts in 7 days, i.e. 9-15 failures) decides. Retries: 100-240 per run (6,000+
+  packs). Wasted trips (unannounced closures): 470-970 per run. Waits for opening: 0
+  (drivers already decide only when shops are published open; the arrival check skips the
+  rest). E-rickshaw visits per active day 2.10-2.17 (6,000+ packs).
+- **2.7-packs plausibility check (5,000 packs, 1.0 chargers per pack): fails.** 51 % / 69 %
+  of attempt chains fail, mostly partial packs (12,781 / 17,947 partial visits in 7 days):
+  shelves rarely hold a full pack. Strandings alone were 12.6-20.9 % of first attempts in
+  the note 6 diagnostic at the same setting. v4 needs about 2.8 times the reported ratio to
+  meet the service rule; the remaining levers are the two mentor questions (chargers per
+  pack, subscriber +40) and the unverified 2.7 itself.
+
+- **Headline registration (DRAFT, sent to the user; not started until the user approves).**
+  - World v4 = v3 + calibration (config/calibration_v4.yaml) at **code 3f0f7eb**; 14,000
+    packs (N_min), 1,852 drivers, 44 stations, stock by demand, chargers per pack 1.0, CRN
+    on, 21 days, full runs from day 1 (no snapshots). Seeds **43-72** (30).
+  - Arms (6 x 30 = 180 runs): (1) baseline `--policy baseline`; (2) level 2, (3) level 3,
+    (4) level 4: `--policy scheduler --level N --nudges full`; (5) level 4R: brain flags
+    `rush_lock,shield,b3_newsvendor` on level 4 nudges full; (6) MPC at defaults: brain flag
+    `mpc` on level 4 nudges full.
+  - Verdict per arm vs baseline, paired by seed: PASS only if the upper 95 % bound of the
+    driver-minutes difference <= +0.5 min per driver-day AND the upper 95 % bound of the
+    failed-visit difference (attempt chains, pp) <= +0.15. Joint power stated with each
+    verdict; S1 caveat (development, tuning seeds). Secondary: partial packs per 1,000 pair
+    visits, retries, wasted trips. Wear cut terminal-corrected, whole-run share of ceiling.
+  - Reported beside the leaky Session 10 numbers (labelled with their world), as the cost of
+    the leak plus the recalibration. Logged as world v4. Nothing enters docs/claims.md.
+  - v4 tornado (run after the headline, level 4 vs baseline, seeds 43-45): chargers per pack
+    0.35 vs 1.0 (centre); subscriber threshold shift +10 (no subscriber effect) vs +40
+    (centre, pending mentor Q3); PART_INR and FAIL_INR low/high; pack price low/high.
+  - Expected run time: about 8-10 h at 10 workers (14,000-pack worlds; MPC slowest).
+    Machine kept awake.
+
+## Session 12 note 2 (2026-12-26): Part 2c v4 warm-up library (registered before running)
+- **Rules reconciliation (10-seed vs 30-seed) & headline approval status:**
+  - **10 seeds (43-52):** warm-up library and snapshot-based screening only (ADR 025,
+    `docs/progress.md`, S12 note 1). Screening never enters `docs/claims.md`.
+  - **30 seeds (43-72):** registered headline rerun and guardrail verdicts (Session 11
+    note 4, user decision: overrides note 3's "43-52"; driver-minutes upper 95 % bound
+    <= +0.5 min/driver-day AND failed-visit upper 95 % bound <= +0.15 pp, joint power
+    stated). `CLAUDE.md`, `AGENTS.md`, and ADR 025 still say 43-52 and are stale on this
+    point.
+  - **Headline approval:** **NO (still DRAFT)** above; NOT started.
+- **Registered warm-up library build (code `3f0f7eb` + `.meta.json` sidecar in
+  `scripts/warmup_library.py`; no `src/` changes):**
+  - Command: `uv run python scripts/warmup_library.py --days 7 --batteries 14000 17500 --seeds 43 44 45 46 47 48 49 50 51 52 --jobs 10`
+  - World: v4 (`config/calibration_v4.yaml`, note 7 defaults: 2 kWh packs,
+    `chargers_per_pack = 1.0`, published hours on arrival + 30 min wait), CRN on, stock by
+    demand, 1,852 drivers, 44 stations, start 2027-02-01, Guardian level 0
+    (`scheduler.zero_holdback=1`). 20 snapshots in `data/snapshots/v4_n{packs}_s{seed}_k7.pkl`
+    plus `.meta.json` sidecars for the daily K check.
+  - Pre-check of K on existing `data/sim_v2/s11/nmin7/b_14000_{43,44}` (7 d, 6 daily
+    increments): Welch K = 5 days (small-count variation in failed visits: 16.3-20.3/day),
+    so `K = max(Welch K, forecast.habit_days=7) = 7` days. Caveat: a 7-day run has only 6
+    increments, so it overlaps the 7-day trailing window; full 10-seed check follows after
+    the build, and K should be rechecked once 21-day v4 baseline runs at N_min exist.
+  - Runtime estimate (from `nmin7`: `b_14000_43` 359 s, `b_14000_44` 259 s at 10 workers;
+    17.5k ~20-25 % longer): ~15-25 min total in 2 waves of 10 workers. Machine kept awake
+    via `SetThreadExecutionState`; no other heavy batch running.
+- **Warm-up library result (code `3f0f7eb` + `.meta.json` sidecar in `scripts/warmup_library.py`):**
+  - **20 / 20 snapshots built cleanly** in **917.3 s** (15.3 min wall, 10 workers; 242 MB total,
+    11.44-13.03 MB per `.pkl` + 20 `.meta.json` sidecars in `data/snapshots/`).
+  - Wall time per seed: 14,000 packs 353.6 / 365.0 / 377.0 s (min/med/max); 17,500 packs
+    492.3 / 513.3 / 523.9 s. All runs verified `world_version=v4`, `crn=True`, `drivers=1852`,
+    `stations=44`. Keep-awake caveat: the inline `0x80000001` cast failed in PS 5.1; a separate
+    daemon engaged `SetThreadExecutionState([uint32]'0x80000001')` immediately and was stopped
+    after completion.
+  - **10-seed K check (`warmup_k` rule, 6 daily increments from 7-day runs; seeds 43-52):**
+    - `14,000` packs: `wear` smooth `[132.68..135.79]` flat (`first=0`); `stock` constant
+      `10566.3` (`first=0`); **`failed` raw `[18.3, 35.2, 41.2, 34.3, 35.8, 40.3]`, smooth
+      `[26.75, 31.57, 36.9, 37.1, 36.8, 38.05]`, 6-day mean `34.53` -> `Welch_K = UNSETTLED`**
+      (day 2 low pulls the 6-day reference down, so day 7 sits just above +10 %, 38.05 vs 37.98).
+    - `17,500` packs: `wear` smooth `[166.97..170.65]` flat (`first=0`); `stock` constant
+      `14066.3` (`first=0`); **`failed` raw `[16.7, 33.8, 36.1, 35.1, 40.1, 40.8]`, smooth
+      `[25.25, 28.87, 35.0, 37.1, 38.67, 40.45]`, 6-day mean `34.22` -> `Welch_K = UNSETTLED`**
+      (mild upward climb continues through days 6-7).
+    - Conclusion: `K = 7` snapshots are usable for **screening** (not claims), with `fc.days = 7`,
+      but the Welch check cannot prove `failed` has settled from a 7-day run alone. Recheck `K`
+      once 21-day v4 baseline runs exist (e.g. from the headline run once approved).
+  - **Readiness check (`restore` + `handover` + 1 step on `s43` for both sizes):** passed.
+    `chargers_per_pack=1.0` (`10,596` / `14,096` chargers), `battery.nominal_kwh=2.0`,
+    `zero_holdback=True` -> `False` after handover, `fc.days=7`, `fc_same=True`,
+    `step(30.0)` advances to `2027-02-08T00:00:30+00:00`.
+- **Codex branch review (read-only, no merge):** `origin/codex/nudge-routing` (`71a7e2c`) and
+  `origin/codex/redirect-calibration` (`ff44a12`), base `fcdf4aa`. Overlap conflicts in
+  `docs/progress.md`, `docs/readiness.md`, `src/bg/learn/nudge.py`. Findings logged in
+  `docs/reports/PART_2C_WARMUP_REPORT.md` (notably: `getattr(world, "traffic", None)` silently
+  swallows `HiddenTruthError` on `main`; `day_sw` lambda vs `_zero_pair`; v4 `visit_done()` and
+  ±2 h `slots.get` conflict; `e62209f` and `ff44a12` are conflict-free).

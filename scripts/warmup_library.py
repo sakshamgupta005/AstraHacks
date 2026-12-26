@@ -11,6 +11,7 @@ data/snapshots/v4_n{packs}_s{seed}_k{K}.pkl. K and the worlds: acceptance log, S
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +38,7 @@ def build_one(packs: int, seed: int, days: float, drivers: int, stations: int) -
 
     W2.build_shops = bs
     out = path_for(packs, seed, days)
-    R.run(
+    meta = R.run(
         "v2",
         "delhi",
         packs,
@@ -55,6 +56,7 @@ def build_one(packs: int, seed: int, days: float, drivers: int, stations: int) -
         save_at_day=days,
         save_to=out,
     )
+    out.with_suffix(".meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return out
 
 

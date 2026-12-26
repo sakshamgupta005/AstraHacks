@@ -24,8 +24,8 @@ wording in this file that implied otherwise is withdrawn.
 | World v3 (real Battery Smart sites, TomTom traffic, OSM transit) | Implemented but unvalidated | Behind `world.version: v3` (default v2); before/after test registered, not run |
 | Nudge engine (offers, bookings, standing slots, coin taper, late detection) | Implemented and measured (development) | Session A: service gain at about 1 point of wear |
 | Hidden-truth wall test | Implemented and measured | `tests/test_hidden_truth.py` |
-| Snapshot-and-branch (save/restore world, hand-over to a Guardian arm) | Implemented and measured | Session 12: restore + N days = uninterrupted run, exact (3 seeds v2, 1 v4; tests/test_snapshot.py). Branch `s12-fast-experiments`, not merged yet |
-| Warm-up library, Hyperband screening, champion-vs-challenger loop | Implemented but unvalidated | Session 12: smoke runs only. K = 7 d (Welch 3 d, raised to the forecaster's 7-day window); blocked by v4 N_min (the library needs it). Screening is never a claim |
+| Snapshot-and-branch (save/restore world, hand-over to a Guardian arm) | Implemented and measured | Session 12: restore + N days = uninterrupted run, exact (3 seeds v2, 1 v4; tests/test_snapshot.py). Merged to `main` (`459e29d`) |
+| Warm-up library, Hyperband screening, champion-vs-challenger loop | Implemented but unvalidated | Session 12: 20 v4 snapshots built (`14,000` and `17,500` packs, seeds `43–52`, `K = 7 d`, 242 MB; restore/handover verified, `fc.days = 7`). `warmup_k` Welch check on 7-day runs flags `failed` as UNSETTLED at both pack counts; recheck `K` on 21-day v4 baselines. Screening is never a claim |
 | Fleet right-sizing (packs per driver per policy) | Proposed | ADR 027, registered; runs after the v4 blind test |
 | Shared reserve across shops | Implemented and measured: **no gain** (−0.3 to +0.8 %) | Kept off (Session A) |
 | Reactive shop compliance | Implemented and measured: **fails the partial rule at every level** | A primary case from Part 2 on; compensation pool (Part 4) is the fix to test |
