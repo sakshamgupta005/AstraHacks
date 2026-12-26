@@ -268,6 +268,11 @@ def main() -> None:
     ap.add_argument("--rebalance", type=float, default=0.0, help="nightly truck: share of shelf")
     ap.add_argument("--temp-offset", type=float, default=0.0, help="ambient + this many C")
     ap.add_argument("--price-scale", type=float, default=1.0, help="drivers' nudge price x this")
+    ap.add_argument(
+        "--export-sim",
+        action="store_true",
+        help="also write simulator exports (bots.npz, arrivals.npz) to --out",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = Path(a.out)
@@ -303,7 +308,7 @@ def main() -> None:
         a.seed,
         a.policy,
         a.start,
-        None,
+        out if a.export_sim else None,
         story=False,
         sets=sets,
         nudges=nud,
