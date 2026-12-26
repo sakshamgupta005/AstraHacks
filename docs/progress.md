@@ -1234,3 +1234,10 @@ terminal correction, chart). Level 4 set as interim. Runs: data/sim_v2/p1 (gitig
   (`docs/progress.md`, `docs/readiness.md`, `src/bg/learn/nudge.py`); key bug: `getattr(world,
   "traffic", None)` silently swallows `HiddenTruthError` on `main`. Report:
   `docs/reports/PART_2C_WARMUP_REPORT.md`.
+- **Follow-up fixes from `PART_2C_review.md` (2026-12-26):** `scripts/warmup_k.py` now
+  returns `None` / prints `K = UNSETTLED` instead of raising `StopIteration`;
+  `scripts/warmup_library.py` validates matching `.pkl` + `.meta.json` pairs (`20/20`
+  existing snapshots pass, preserved) and exits `1` on worker failure; regression tests in
+  `tests/test_warmup_tools.py`. Screening round 1 prerequisites are **not met** (`K` is
+  `UNSETTLED` on the 6-increment 7-day runs; needs longer v4 baselines; `optuna` requires
+  `--group tune`). `df70b9d` kept separate; 180-run headline DRAFT still pending approval.

@@ -1021,3 +1021,23 @@ joint check, N_min, the guardrail and frontier) are then rerun as a new register
   `docs/reports/PART_2C_WARMUP_REPORT.md` (notably: `getattr(world, "traffic", None)` silently
   swallows `HiddenTruthError` on `main`; `day_sw` lambda vs `_zero_pair`; v4 `visit_done()` and
   ±2 h `slots.get` conflict; `e62209f` and `ff44a12` are conflict-free).
+- **Codex `PART_2C_review.md` fixes (`origin/codex/reviews`) & screening round 1 prerequisite check (2026-12-26):**
+  - Fixed `scripts/warmup_k.py` (`pick_k` returns `None` instead of raising `StopIteration`; CLI
+    prints `K = UNSETTLED` and omits `axvline` when `k is None`).
+  - Fixed `scripts/warmup_library.py` (`meta_path_for`, `is_ready` checks both `.pkl` and
+    valid `.meta.json` matching `world`, `world_version`, `policy`, `crn`, `batteries`, `seed`,
+    `drivers`, `stations`, `days`; parent exits `1` if any worker fails). All 20 existing
+    snapshots pass `is_ready` (`20 / 20`, preserved untouched).
+  - Regression tests added in `tests/test_warmup_tools.py`.
+  - **Screening round 1 prerequisites — NOT MET (not registered/started):**
+    1. `K` is **UNSETTLED** at both `14,000` (`38.05` vs `37.981` +10% limit) and `17,500`
+       (`40.45` vs `37.644`) because only 6 daily increments exist from the 7-day warm-up
+       runs; the registered 7-increment trailing window (`S12 note 1`) needs longer (>= 14-21 d)
+       v4 baseline runs before `K` can be called settled.
+    2. `N_min = 14,000` remains at the top of the tested `6,000-14,000` bracket (larger totals
+       untested).
+    3. `optuna` is in dependency group `tune` (`uv run --group tune`), not the default env
+       (verified available offline; `champion_params()` matches `config/tuning_space.yaml`).
+    4. No concrete round-1 study config (packs, seeds, trial count, workers) has been fixed yet.
+    - `df70b9d` kept separate (not merged into `main`). 180-run headline DRAFT remains pending
+      user approval.

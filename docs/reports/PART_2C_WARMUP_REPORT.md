@@ -77,3 +77,19 @@ Before merging `codex/*`: resolve the 3 conflicts, fix `world.traffic` exposure,
 - `uv run ruff format --check scripts/warmup_library.py`: passed (1 file already formatted).
 - `uv run ruff check scripts/warmup_library.py`: passed.
 - `uv run pytest -q` (includes `tests/test_hidden_truth.py` and `tests/test_snapshot.py`): **172 passed, 2 skipped, 1 warning in 318.78 s**.
+
+## 8. Follow-up fixes for `PART_2C_review.md` & screening round 1 prerequisites (2026-12-26)
+- **`scripts/warmup_k.py`:** `pick_k()` now returns `None` instead of raising `StopIteration` when no trailing window stays within `±10%`; CLI prints `K = UNSETTLED (<n> seeds)` and omits `axvline` when `k is None`.
+- **`scripts/warmup_library.py`:** added `meta_path_for()` and `is_ready()` so resume skips a `(packs, seed)` pair only when both `.pkl` and valid `.meta.json` exist and match `world`, `world_version`, `policy`, `crn`, `batteries`, `seed`, `drivers`, `stations`, and `days`. Failed workers now cause the parent to exit with code `1`. All **20 / 20** existing snapshots pass `is_ready` and were preserved untouched.
+- **Regression tests:** added `tests/test_warmup_tools.py` (4 tests covering `UNSETTLED` handling, settled `K_MIN`, missing/corrupt/mismatched sidecars, and non-zero parent exit on worker failure while skipping ready pairs).
+- **Checks passed:**
+  - `uv run ruff format --check scripts/warmup_k.py scripts/warmup_library.py tests/test_warmup_tools.py`: passed.
+  - `uv run ruff check scripts/warmup_k.py scripts/warmup_library.py tests/test_warmup_tools.py`: passed.
+  - `EXISTING_20_READY = 20 / 20`.
+  - `BG_WALL_PATHS=src/bg/learn:scripts/learn uv run pytest tests/test_hidden_truth.py tests/test_warmup_tools.py -q`: **18 passed in 176.65 s**.
+  - `uv run pytest -q`: **176 passed, 2 skipped, 1 warning in 298.32 s**.
+- **Screening round 1 prerequisites — NOT MET (not registered, not started):**
+  1. **Warm-up `K` unsettled:** S12 note 1 requires rechecking `K` on the `N_min` world using the registered 7-increment trailing window before settling `K`. Both `14,000` (`38.05` vs `37.981`) and `17,500` (`40.45` vs `37.644`) only have 6 daily increments from the 7-day warm-up runs and return `UNSETTLED`. Longer (≥ 14–21 d) v4 baseline runs are needed first.
+  2. **`N_min = 14,000` boundary:** sits at the top of the tested `6,000–14,000` bracket; larger totals untested.
+  3. **Environment & study config:** `optuna` is in optional group `tune` (`uv run --group tune`, verified working offline; `champion_params()` matches `config/tuning_space.yaml`). No concrete round-1 study size (packs, seeds, trial count, workers) is registered yet (~1.5–2 h estimated for 30 trials × 3 seeds × `max_days=27` at 14k packs).
+- **Provenance & separation:** `df70b9d` kept separate (not merged into `main`). The 180-run headline `DRAFT` in `docs/acceptance_log.md` remains pending user approval.
