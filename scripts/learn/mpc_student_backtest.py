@@ -27,11 +27,21 @@ def read_snapshots(paths: Sequence[Path]) -> tuple[set[str], list[MPCSnapshot]]:
                     row = json.loads(line)
                     if not isinstance(row["run_id"], str) or not row["run_id"]:
                         raise ValueError("run_id must identify the recorded run")
+                    fallback = row.get("fallback", False)
+                    if type(fallback) is not bool:
+                        raise ValueError("fallback must be boolean")
+                    if "start" in row and not fallback and not isinstance(row["start"], list):
+                        raise ValueError(
+                            "start must be a list of pack IDs for successful decisions"
+                        )
                     snapshot = MPCSnapshot(
                         StationState(**row["stock"]),
                         np.asarray(row["demand"], dtype=float),
                         np.asarray(row["rush"], dtype=bool),
                         float(row["hold_rupees_per_pack_slot"]),
+                        start=tuple(row["start"]) if not fallback and "start" in row else None,
+                        fallback=fallback,
+                        solve_s=row.get("solve_s"),
                     )
                 except (KeyError, TypeError, ValueError) as error:
                     raise ValueError(f"{path} line {line_number}: {error}") from error

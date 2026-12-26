@@ -70,3 +70,39 @@ def test_student_proposal_cannot_overfill_chargers_or_use_out_of_horizon_packs(m
         student.plan(replace(future, demand=future.demand[:, :5]))
     with pytest.raises(ValueError, match="at least two usable"):
         MPCStudent([snapshot()], KNOBS)
+
+
+def test_exported_decisions_skip_solver_and_keep_failures_separate(tmp_path, monkeypatch):
+    import json
+    from dataclasses import asdict
+
+    from scripts.learn.mpc_student_backtest import read_snapshots
+
+    def unexpected_solve(*args):
+        pytest.fail("recorded decisions must not invoke the solver")
+
+    monkeypatch.setattr("bg.learn.mpc_student.solve", unexpected_solve)
+    case = snapshot()
+    row = {
+        "run_id": "example",
+        "stock": asdict(case.stock),
+        "demand": case.demand.tolist(),
+        "rush": case.rush.tolist(),
+        "hold_rupees_per_pack_slot": 1.0,
+        "solve_s": 0.25,
+    }
+    path = tmp_path / "decisions.jsonl"
+    rows = [dict(row, start=[101]), dict(row, start=[]), dict(row, start=None, fallback=True)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    _, samples = read_snapshots([path])
+    student = MPCStudent(samples, KNOBS)
+    assert student.training_rows == 2
+    assert student.teacher_failures == 1
+    result = student.evaluate(samples)
+    assert result["scored"] == 2
+    assert result["teacher_failures"] == 1
+    assert result["teacher_median_ms"] is None
+    assert result["recorded_solve_median_ms"] == 250
+    for starts in [(999,), (101, 101)]:
+        with pytest.raises(ValueError, match="invalid recorded"):
+            _teacher(replace(case, start=starts), KNOBS)

@@ -21,6 +21,10 @@ class MPCSnapshot:
     demand: NDArray[np.float64]  # forecast scenarios: scenario by decision slot
     rush: NDArray[np.bool_]
     hold_rupees_per_pack_slot: float
+    # Recorded teacher outputs are labels only. None means replay the solver.
+    start: tuple[int, ...] | None = None
+    fallback: bool = False
+    solve_s: float | None = None
 
 
 def _check(snapshot: MPCSnapshot, knobs: Knobs) -> None:
@@ -85,6 +89,20 @@ def _features(snapshot: MPCSnapshot, knobs: Knobs, groups: dict[int, list[int]])
 
 
 def _teacher(snapshot: MPCSnapshot, knobs: Knobs) -> dict[int, int] | None:
+    if snapshot.fallback:
+        return None
+    if snapshot.start is not None:
+        groups = _pack_classes(snapshot, knobs.horizon_slots)
+        selected = set(snapshot.start)
+        free = snapshot.stock.chargers - sum(t > 0 for t in snapshot.stock.finishing)
+        counts = {d: sum(pack in selected for pack in packs) for d, packs in groups.items()}
+        if (
+            len(selected) != len(snapshot.start)
+            or sum(counts.values()) != len(selected)
+            or len(selected) > free
+        ):
+            raise ValueError("invalid recorded MPC start IDs or charger capacity")
+        return counts
     model, variables = build(
         snapshot.stock, snapshot.demand, snapshot.hold_rupees_per_pack_slot, snapshot.rush, knobs
     )
@@ -148,9 +166,10 @@ class MPCStudent:
             result.extend(groups[duration][: min(max(round(float(count)), 0), remaining)])
         return tuple(result)
 
-    def evaluate(self, held_out: Sequence[MPCSnapshot]) -> dict[str, float | int]:
+    def evaluate(self, held_out: Sequence[MPCSnapshot]) -> dict[str, float | int | None]:
         """Score agreement and decision latency on caller-separated station snapshots."""
         teacher_ms = []
+        recorded_solve_ms = []
         student_ms = []
         exact = 0
         absolute_error = 0
@@ -165,7 +184,12 @@ class MPCStudent:
             if expected is None:
                 failures += 1
                 continue
-            teacher_ms.append(elapsed)
+            if snapshot.start is None:
+                teacher_ms.append(elapsed)
+            elif snapshot.solve_s is not None:
+                if not np.isfinite(snapshot.solve_s) or snapshot.solve_s < 0:
+                    raise ValueError("solve_s must be finite and nonnegative")
+                recorded_solve_ms.append(snapshot.solve_s * 1000)
             started = perf_counter()
             actual = set(self.plan(snapshot))
             student_ms.append((perf_counter() - started) * 1000.0)
@@ -180,9 +204,9 @@ class MPCStudent:
             absolute_error += misses + extra
             under += misses
             over += extra
-        if not teacher_ms:
+        if not student_ms:
             raise ValueError("no evaluable held-out station MPC decisions")
-        n = len(teacher_ms)
+        n = len(student_ms)
         return {
             "scored": n,
             "teacher_failures": failures,
@@ -190,6 +214,9 @@ class MPCStudent:
             "mean_absolute_start_class_error": absolute_error / n,
             "mean_missing_starts": under / n,
             "mean_extra_starts": over / n,
-            "teacher_median_ms": float(np.median(teacher_ms)),
+            "teacher_median_ms": float(np.median(teacher_ms)) if teacher_ms else None,
+            "recorded_solve_median_ms": (
+                float(np.median(recorded_solve_ms)) if recorded_solve_ms else None
+            ),
             "student_median_ms": float(np.median(student_ms)),
         }
