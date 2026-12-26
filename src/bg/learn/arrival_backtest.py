@@ -187,8 +187,14 @@ def _score(labels: np.ndarray, within_four: np.ndarray, probability: np.ndarray)
         "checks": int(labels.size),
         "imminent_calls": int(imminent.sum()),
         "false_imminent_calls": int(false_imminent.sum()),
+        "false_imminent_per_call": float(false_imminent[imminent].mean())
+        if imminent.any()
+        else None,
         "false_imminent_per_check": float(false_imminent.mean()),
         "no_today_calls": int(predicted_no_today.sum()),
+        "correct_no_today_per_call": (
+            float(no_today[predicted_no_today].mean()) if predicted_no_today.any() else None
+        ),
         "correct_no_today": int((no_today & predicted_no_today).sum()),
         "imminent_calibration": _reliability(labels < 2, imminent_p),
         "no_today_calibration": _reliability(no_today, no_today_p),

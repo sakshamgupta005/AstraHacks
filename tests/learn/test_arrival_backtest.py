@@ -1,8 +1,12 @@
+import json
+
 import numpy as np
 
 from bg.learn.arrival_backtest import (
     NOT_TODAY,
+    WINDOWS,
     ArrivalTimingModel,
+    _score,
     evaluate_arrivals,
     prepare_arrivals,
 )
@@ -78,3 +82,18 @@ def test_timing_model_produces_all_windows_when_some_have_no_training_examples()
     assert probability.shape == (4, 6)
     np.testing.assert_allclose(probability.sum(axis=1), 1.0)
     np.testing.assert_allclose(probability[:, 1:5], 0.0)
+
+
+def test_call_rates_exclude_unrelated_checks_and_handle_no_calls():
+    labels = np.array([0, 4, NOT_TODAY, 2])
+    within_four = np.array([True, False, False, True])
+    predictions = np.eye(len(WINDOWS))[[0, 1, NOT_TODAY, 2]]
+    scores = _score(labels, within_four, predictions)
+    assert scores["false_imminent_per_call"] == 0.5
+    assert scores["false_imminent_per_check"] == 0.25
+    assert scores["correct_no_today_per_call"] == 1.0
+
+    no_calls = _score(labels, within_four, np.full_like(predictions, 1 / len(WINDOWS)))
+    assert no_calls["false_imminent_per_call"] is None
+    assert no_calls["correct_no_today_per_call"] is None
+    json.dumps(no_calls, allow_nan=False)
