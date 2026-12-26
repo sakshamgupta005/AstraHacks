@@ -14,11 +14,21 @@ from bg.brain.mpc.planner import default_knobs
 from bg.learn.mpc_student import MPCSnapshot, MPCStudent
 
 
-def read_snapshots(paths: Sequence[Path]) -> tuple[set[str], list[MPCSnapshot]]:
+def read_snapshots(
+    paths: Sequence[Path], *, require_summary: bool = False
+) -> tuple[set[str], list[MPCSnapshot]]:
     """Read JSON lines with run_id, stock, forecast demand, rush and holding cost."""
     runs = set()
     snapshots = []
     for path in dict.fromkeys(p.resolve() for p in paths):
+        if require_summary:
+            run_dir = path.parent
+            summary = run_dir.with_name(run_dir.name + "_run") / "brain.json"
+            counts = json.loads(summary.read_text(encoding="utf-8"))["mpc"]
+            if run_dir.name in runs:
+                raise ValueError(f"duplicate MPC run: {run_dir.name}")
+        first = len(snapshots)
+        failures = 0
         with path.open(encoding="utf-8") as file:
             for line_number, line in enumerate(file, start=1):
                 if not line.strip():
@@ -34,6 +44,14 @@ def read_snapshots(paths: Sequence[Path]) -> tuple[set[str], list[MPCSnapshot]]:
                         raise ValueError(
                             "start must be a list of pack IDs for successful decisions"
                         )
+                    if require_summary:
+                        if row["run_id"] != run_dir.name:
+                            raise ValueError("run_id differs from the log directory")
+                        if row["fallback"] != (row["start"] is None):
+                            raise ValueError("fallback must match a null start")
+                        if not np.isfinite(row["solve_s"]) or row["solve_s"] < 0:
+                            raise ValueError("invalid solve time")
+                        failures += int(fallback)
                     snapshot = MPCSnapshot(
                         StationState(**row["stock"]),
                         np.asarray(row["demand"], dtype=float),
@@ -47,6 +65,13 @@ def read_snapshots(paths: Sequence[Path]) -> tuple[set[str], list[MPCSnapshot]]:
                     raise ValueError(f"{path} line {line_number}: {error}") from error
                 runs.add(row["run_id"])
                 snapshots.append(snapshot)
+        if require_summary:
+            count = len(snapshots) - first
+            if count != counts["solves"] or failures != counts["fails"]:
+                raise ValueError(
+                    f"{path}: read {count} rows and {failures} failures, "
+                    f"expected {counts['solves']} solves and {counts['fails']} failures"
+                )
     return runs, snapshots
 
 
@@ -78,16 +103,21 @@ def main() -> None:
     parser.add_argument(
         "--knobs", type=Path, help="JSON configuration for matching teacher settings"
     )
+    parser.add_argument(
+        "--require-summary",
+        action="store_true",
+        help="require completed sibling <run_id>_run/brain.json and matching solve/failure counts",
+    )
     args = parser.parse_args()
     try:
-        train_runs, train = read_snapshots(args.train)
-        test_runs, test = read_snapshots(args.test)
+        train_runs, train = read_snapshots(args.train, require_summary=args.require_summary)
+        test_runs, test = read_snapshots(args.test, require_summary=args.require_summary)
         if overlap := train_runs & test_runs:
             raise ValueError(f"training and held-out runs overlap: {', '.join(sorted(overlap))}")
         knobs = matching_knobs([*args.train, *args.test], args.knobs)
         student = MPCStudent(train, knobs)
         result = student.evaluate(test)
-    except (OSError, TypeError, ValueError) as error:
+    except (OSError, KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
 
     print(

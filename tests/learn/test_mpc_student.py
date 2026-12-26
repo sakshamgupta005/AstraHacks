@@ -143,3 +143,43 @@ def test_backtest_checks_recorded_costs_even_with_matching_shapes(tmp_path):
     second.write_text(json.dumps(asdict(replace(KNOBS, stockout_rupees=75))))
     with pytest.raises(ValueError, match="settings differ"):
         matching_knobs(paths, first)
+
+
+def test_completed_runs_must_match_their_own_mpc_summary(tmp_path):
+    import json
+    from dataclasses import asdict
+
+    from scripts.learn.mpc_student_backtest import read_snapshots
+
+    path = tmp_path / "fixture" / "mpc_decisions.jsonl"
+    path.parent.mkdir()
+    summary = tmp_path / "fixture_run" / "brain.json"
+    summary.parent.mkdir()
+    case = snapshot()
+    row = {
+        "run_id": "fixture",
+        "stock": asdict(case.stock),
+        "demand": case.demand.tolist(),
+        "rush": case.rush.tolist(),
+        "hold_rupees_per_pack_slot": 1,
+        "start": [],
+        "fallback": False,
+        "solve_s": 0.1,
+    }
+    path.write_text(json.dumps(row) + "\n")
+    with pytest.raises(FileNotFoundError):
+        read_snapshots([path], require_summary=True)
+    summary.write_text(json.dumps({"mpc": {"solves": 2, "fails": 1}}))
+    with pytest.raises(ValueError, match="expected 2 solves"):
+        read_snapshots([path], require_summary=True)
+    path.write_text(json.dumps(row) + "\n" + json.dumps(row))
+    with pytest.raises(ValueError, match="0 failures"):
+        read_snapshots([path], require_summary=True)
+    failure = dict(row, fallback=True, start=None)
+    path.write_text(json.dumps(row) + "\n" + json.dumps(failure))
+    runs, rows = read_snapshots([path], require_summary=True)
+    assert runs == {"fixture"}
+    assert len(rows) == 2
+    path.write_text(json.dumps(dict(row, run_id="other")))
+    with pytest.raises(ValueError, match="line 1: run_id"):
+        read_snapshots([path], require_summary=True)
