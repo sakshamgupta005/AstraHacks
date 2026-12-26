@@ -92,6 +92,19 @@ def matching_knobs(paths: Sequence[Path], explicit: Path | None = None) -> Knobs
     return reference
 
 
+def export_seeds(paths: Sequence[Path]) -> set[int]:
+    """Use the simulator's recorded seed even if the export folder was renamed."""
+    seeds = set()
+    for path in paths:
+        folder = path.resolve().parent
+        meta = folder.with_name(folder.name + "_run") / "meta.json"
+        seed = json.loads(meta.read_text(encoding="utf-8"))["seed"]
+        if type(seed) is not int:
+            raise ValueError(f"{meta}: expected an integer seed")
+        seeds.add(seed)
+    return seeds
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -106,10 +119,17 @@ def main() -> None:
     parser.add_argument(
         "--require-summary",
         action="store_true",
-        help="require completed sibling <run_id>_run/brain.json and matching solve/failure counts",
+        help="check sibling run summaries, solve counts and disjoint simulator seeds",
     )
     args = parser.parse_args()
     try:
+        split = {}
+        if args.require_summary:
+            fit_seeds = export_seeds(args.train)
+            dev_seeds = export_seeds(args.test)
+            if shared := fit_seeds & dev_seeds:
+                raise ValueError(f"training and held-out seeds overlap: {sorted(shared)}")
+            split = {"train_seeds": sorted(fit_seeds), "held_out_seeds": sorted(dev_seeds)}
         train_runs, train = read_snapshots(args.train, require_summary=args.require_summary)
         test_runs, test = read_snapshots(args.test, require_summary=args.require_summary)
         if overlap := train_runs & test_runs:
@@ -123,6 +143,7 @@ def main() -> None:
     print(
         json.dumps(
             {
+                **split,
                 "train_runs": sorted(train_runs),
                 "held_out_runs": sorted(test_runs),
                 "training_charge_classes": student.training_rows,

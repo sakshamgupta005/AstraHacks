@@ -183,3 +183,31 @@ def test_completed_runs_must_match_their_own_mpc_summary(tmp_path):
     path.write_text(json.dumps(dict(row, run_id="other")))
     with pytest.raises(ValueError, match="line 1: run_id"):
         read_snapshots([path], require_summary=True)
+
+
+def test_summary_mode_blocks_renamed_runs_with_the_same_seed(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    from scripts.learn.mpc_student_backtest import main
+
+    for name in ("fit", "renamed"):
+        run = tmp_path / (name + "_run")
+        run.mkdir()
+        (run / "meta.json").write_text(json.dumps({"seed": 105}))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "backtest",
+            "--train",
+            str(tmp_path / "fit" / "mpc_decisions.jsonl"),
+            "--test",
+            str(tmp_path / "renamed" / "mpc_decisions.jsonl"),
+            "--require-summary",
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert "seeds overlap: [105]" in capsys.readouterr().err
