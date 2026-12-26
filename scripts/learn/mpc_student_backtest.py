@@ -50,6 +50,23 @@ def read_snapshots(paths: Sequence[Path]) -> tuple[set[str], list[MPCSnapshot]]:
     return runs, snapshots
 
 
+def matching_knobs(paths: Sequence[Path], explicit: Path | None = None) -> Knobs:
+    """Check recorded teacher settings across both cohorts before fitting."""
+    files = {path.resolve().with_name("knobs.json") for path in paths}
+    settings = [path for path in files if path.is_file()]
+    if explicit is not None:
+        settings.append(explicit)
+    elif settings and len(settings) != len(files):
+        raise ValueError("missing knobs.json for part of the export; supply --knobs")
+    if not settings:
+        return default_knobs()
+    reference = Knobs(**json.loads(settings[0].read_text(encoding="utf-8")))
+    for path in settings[1:]:
+        if Knobs(**json.loads(path.read_text(encoding="utf-8"))) != reference:
+            raise ValueError(f"MPC settings differ between {settings[0]} and {path}")
+    return reference
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -67,11 +84,7 @@ def main() -> None:
         test_runs, test = read_snapshots(args.test)
         if overlap := train_runs & test_runs:
             raise ValueError(f"training and held-out runs overlap: {', '.join(sorted(overlap))}")
-        knobs = (
-            Knobs(**json.loads(args.knobs.read_text(encoding="utf-8")))
-            if args.knobs
-            else default_knobs()
-        )
+        knobs = matching_knobs([*args.train, *args.test], args.knobs)
         student = MPCStudent(train, knobs)
         result = student.evaluate(test)
     except (OSError, TypeError, ValueError) as error:

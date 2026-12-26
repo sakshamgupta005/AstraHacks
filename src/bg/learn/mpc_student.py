@@ -171,6 +171,8 @@ class MPCStudent:
         teacher_ms = []
         recorded_solve_ms = []
         student_ms = []
+        active = 0
+        missed_active = 0
         exact = 0
         absolute_error = 0
         failures = 0
@@ -194,6 +196,9 @@ class MPCStudent:
             actual = set(self.plan(snapshot))
             student_ms.append((perf_counter() - started) * 1000.0)
             groups = _pack_classes(snapshot, self._knobs.horizon_slots)
+            if any(expected.values()):
+                active += 1
+                missed_active += int(not actual)
             difference = [
                 sum(b in actual for b in packs) - expected[duration]
                 for duration, packs in groups.items()
@@ -210,6 +215,8 @@ class MPCStudent:
         return {
             "scored": n,
             "teacher_failures": failures,
+            "teacher_active_decisions": active,
+            "student_idle_when_teacher_active": missed_active,
             "exact_start_class_share": exact / n,
             "mean_absolute_start_class_error": absolute_error / n,
             "mean_missing_starts": under / n,
@@ -219,4 +226,7 @@ class MPCStudent:
                 float(np.median(recorded_solve_ms)) if recorded_solve_ms else None
             ),
             "student_median_ms": float(np.median(student_ms)),
+            "student_p95_ms": float(np.percentile(student_ms, 95)),
+            "student_max_ms": max(student_ms),
+            "student_at_or_above_10ms": sum(ms >= 10.0 for ms in student_ms),
         }
