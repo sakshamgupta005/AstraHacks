@@ -354,7 +354,7 @@ def test_undelayed_high_charge_end_rejects_low_telemetry(only_early, soc, expect
         assert report["conservative_soh_points"] is None
         assert report["central_soh_points"] is None
     if refused:
-        assert any("contradicts high charge" in reason for reason in report["reasons"])
+        assert any("at session end" in reason for reason in report["reasons"])
     elif expected == "small saving":
         assert report["reasons"] == []
         assert 0 < report["conservative_soh_points"] < report["central_soh_points"]

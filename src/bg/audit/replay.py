@@ -355,9 +355,6 @@ def audit(log: AuditLog, params: Params) -> dict[str, Any]:
             reasons.append(f"Central estimate: {central_reason}")
         return report
     if not _credited_high_charge_supported(charges, (conservative_plan, central_plan), segments):
-        reasons.append("Pack telemetry contradicts high charge during the credited delay interval.")
-        return report
-    if not _credited_high_charge_supported(charges, (conservative_plan, central_plan), segments):
         reasons.append(
             "Pack telemetry contradicts high charge at session end or during the "
             "credited delay interval."
