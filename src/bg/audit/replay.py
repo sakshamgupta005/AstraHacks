@@ -24,17 +24,58 @@ DEMAND_SHIFT = 0.50
 CLEAR_SHARE = 0.10
 
 
+def _merge_intervals(spans: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in sorted(spans):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _dedupe_samples(samples):
+    seen: dict[tuple[str, datetime], Any] = {}
+    conflict = False
+    for sample in samples:
+        key = (sample.pack_id, sample.at.astimezone(UTC))
+        prev = seen.get(key)
+        if prev is None:
+            seen[key] = sample
+        elif prev.soc_pct != sample.soc_pct or prev.on_site != sample.on_site:
+            conflict = True
+    return list(seen.values()), conflict
+
+
+def _dedupe_ready(ready):
+    seen: dict[datetime, Any] = {}
+    conflict = False
+    for row in ready:
+        key = row.at.astimezone(UTC)
+        prev = seen.get(key)
+        if prev is None:
+            seen[key] = row
+        elif prev.packs != row.packs:
+            conflict = True
+    return sorted(seen.values(), key=lambda row: row.at.astimezone(UTC)), conflict
+
+
 def _pack_hours(log: AuditLog):
+    deduped, sample_conflict = _dedupe_samples(log.samples)
     readings = defaultdict(list)
     outbound = defaultdict(list)
-    for sample in sorted(log.samples, key=lambda row: row.at):
+    for sample in sorted(deduped, key=lambda row: row.at.astimezone(UTC)):
         readings[sample.pack_id].append(sample)
-    for swap in sorted(log.handouts, key=lambda row: row.at):
-        outbound[swap.pack_id].append(swap.at)
+    for swap in sorted(log.handouts, key=lambda row: row.at.astimezone(UTC)):
+        outbound[swap.pack_id].append(swap.at.astimezone(UTC))
 
     high: dict[str, dict[str, float]] = {}
     observed: dict[str, dict[str, float]] = {}
+    segments: dict[str, list[tuple[datetime, datetime, bool]]] = defaultdict(list)
     gaps = False
+    ended_at = log.ended_at.astimezone(UTC)
     for pack, samples in readings.items():
         high_days: dict[str, float] = defaultdict(float)
         observed_days: dict[str, float] = defaultdict(float)
@@ -42,29 +83,66 @@ def _pack_hours(log: AuditLog):
         for index, sample in enumerate(samples):
             if not sample.on_site:
                 continue
-            next_sample = samples[index + 1].at if index + 1 < len(samples) else None
-            next_swap = bisect_left(handouts, sample.at)
-            stop = min(next_sample or log.ended_at, log.ended_at)
+            start_utc = sample.at.astimezone(UTC)
+            next_sample = (
+                samples[index + 1].at.astimezone(UTC) if index + 1 < len(samples) else None
+            )
+            next_swap = bisect_left(handouts, start_utc)
+            stop = min(next_sample or ended_at, ended_at)
             if next_swap < len(handouts):
                 stop = min(stop, handouts[next_swap])
-            if stop - sample.at > MAX_GAP:
+            if stop - start_utc > MAX_GAP:
                 gaps = True
                 continue
             if next_sample is None and (next_swap == len(handouts) or handouts[next_swap] > stop):
                 continue  # do not extrapolate beyond the last observation
-            cursor = sample.at.astimezone(UTC)
+            is_high = sample.soc_pct >= HIGH_SOC
+            if stop > start_utc:
+                segments[pack].append((start_utc, stop, is_high))
+            cursor = start_utc
             while cursor < stop:
                 day = cursor.date().isoformat()
                 midnight = datetime.combine(cursor.date() + timedelta(days=1), time.min, UTC)
                 end = min(stop, midnight)
                 hours = (end - cursor).total_seconds() / 3600
                 observed_days[day] += hours
-                high_days[day] += hours if sample.soc_pct >= HIGH_SOC else 0.0
+                high_days[day] += hours if is_high else 0.0
                 cursor = end
         if observed_days:
             high[pack] = dict(high_days)
             observed[pack] = dict(observed_days)
-    return high, observed, gaps
+    return high, observed, gaps, sample_conflict, segments
+
+
+def _scored_window_hours(charges, deadlines, segments):
+    """Require on-site coverage over each scored pack's high-charge interval."""
+    windows_by_pack: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
+    for session, deadline in zip(charges, deadlines, strict=True):
+        if session.end_soc_pct >= HIGH_SOC:
+            windows_by_pack[session.pack_id].append(
+                (session.end.astimezone(UTC), deadline.astimezone(UTC))
+            )
+
+    missing = False
+    scored_high = 0.0
+    scored_observed = 0.0
+    for pack, raw_windows in windows_by_pack.items():
+        windows = _merge_intervals(raw_windows)
+        segs = segments.get(pack, [])
+        merged_obs = _merge_intervals([(a, b) for a, b, _ in segs])
+        for w_start, w_end in windows:
+            if not any(a <= w_start and w_end <= b for a, b in merged_obs):
+                missing = True
+                continue
+            for s_start, s_end, is_high in segs:
+                ov_start = max(w_start, s_start)
+                ov_end = min(w_end, s_end)
+                if ov_end > ov_start:
+                    hrs = (ov_end - ov_start).total_seconds() / 3600
+                    scored_observed += hrs
+                    if is_high:
+                        scored_high += hrs
+    return scored_high, scored_observed, missing
 
 
 def _capacity_ok(windows, chargers: int) -> bool:
@@ -170,19 +248,35 @@ def _score(ep, charges, deadlines, plan, chargers: int):
 
 def audit(log: AuditLog, params: Params) -> dict[str, Any]:
     """Estimate one station's calendar-wear opportunity in SoH points, never a field claim."""
-    high, observed, pack_gaps = _pack_hours(log)
-    ready = sorted(log.ready, key=lambda row: row.at)
-    handouts = sorted(row.at for row in log.handouts)
-    charges = sorted(log.charges, key=lambda row: (row.start, row.pack_id))
+    high, observed, pack_gaps, sample_conflict, segments = _pack_hours(log)
+    ready, ready_conflict = _dedupe_ready(log.ready)
+    handouts = sorted(row.at.astimezone(UTC) for row in log.handouts)
+    charges = sorted(log.charges, key=lambda row: (row.start.astimezone(UTC), row.pack_id))
     deadlines = _deadlines(log, charges)
+    scored_high, scored_observed, missing_scored_cov = _scored_window_hours(
+        charges, deadlines, segments
+    )
     reasons = []
+    if sample_conflict:
+        reasons.append("Conflicting pack telemetry readings exist at the same UTC timestamp.")
+    if ready_conflict:
+        reasons.append("Conflicting ready-stock readings exist at the same UTC timestamp.")
     if log.ended_at - log.started_at < MIN_COVERAGE:
         reasons.append("The log covers fewer than three days.")
     if not charges:
         reasons.append("Completed charger sessions with start and end times are missing.")
     if not observed:
         reasons.append("There are no observed on-site pack telemetry intervals.")
-    ready_times = [log.started_at, *(row.at for row in ready), log.ended_at]
+    elif charges and missing_scored_cov:
+        reasons.append(
+            "Observed on-site telemetry does not cover the high-charge interval "
+            "for every scored pack."
+        )
+    ready_times = [
+        log.started_at.astimezone(UTC),
+        *(row.at.astimezone(UTC) for row in ready),
+        log.ended_at.astimezone(UTC),
+    ]
     if not ready or pack_gaps or any(b - a > MAX_GAP for a, b in pairwise(ready_times)):
         reasons.append("The telemetry or ready-stock log has a clock gap over 30 minutes.")
     if not handouts:
@@ -244,17 +338,15 @@ def audit(log: AuditLog, params: Params) -> dict[str, Any]:
     conservative = min(conservative, central)
     report["conservative_soh_points"] = conservative
     report["central_soh_points"] = central
-    total_high = sum(sum(days.values()) for days in high.values())
-    total_observed = sum(sum(days.values()) for days in observed.values())
     if (
         conservative > 0
-        and total_high > 0
-        and min(moved_hours, central_hours) >= total_high * CLEAR_SHARE
+        and scored_high > 0
+        and min(moved_hours, central_hours) >= scored_high * CLEAR_SHARE
     ):
         report["bucket"] = "clear saving"
     elif central > 0:
         report["bucket"] = "small saving"
-    elif total_high <= total_observed * CLEAR_SHARE:
+    elif scored_high <= scored_observed * CLEAR_SHARE:
         report["bucket"] = "already lean"
     else:
         report["conservative_soh_points"] = None

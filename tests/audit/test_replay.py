@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -7,6 +7,20 @@ from bg.audit.schema import AuditLog, ChargeSession, Handout, PackSample, ReadyS
 from bg.common.config import load_params
 
 START = datetime(2027, 2, 1, tzinfo=UTC)
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _cover_samples(pack_id: str, start_h: float, end_h: float, soc: float = 100.0):
+    steps = int(round((end_h - start_h) * 2)) + 1
+    return [
+        PackSample(
+            at=START + timedelta(hours=start_h) + timedelta(minutes=30 * i),
+            pack_id=pack_id,
+            soc_pct=soc,
+            on_site=True,
+        )
+        for i in range(steps)
+    ]
 
 
 def _log() -> AuditLog:
@@ -34,6 +48,8 @@ def _log() -> AuditLog:
                 soc_pct=89,
                 on_site=False,
             ),
+            # Cover the charged pack through its full high-charge interval (37:00-39:00).
+            *_cover_samples("charged", 37, 39, soc=100),
         ],
         ready=[ReadySample(at=START + timedelta(minutes=i * 15), packs=20) for i in range(289)],
         charges=[
@@ -49,9 +65,9 @@ def _log() -> AuditLog:
         ],
         handouts=[
             Handout(
-                at=START + timedelta(hours=hour), pack_id="charged" if hour == 42 else str(hour)
+                at=START + timedelta(hours=hour), pack_id="charged" if hour == 39 else str(hour)
             )
-            for hour in (6, 18, 42, 54)
+            for hour in (6, 18, 39, 54)
         ],
     )
 
@@ -76,8 +92,12 @@ def test_read_only_observed_hours_and_estimators_split_at_utc_midnight():
 
 def test_future_handout_does_not_change_delay_but_can_refuse_the_whole_estimate():
     log = _log()
-    shifted = log.handouts[2].model_copy(update={"at": START + timedelta(hours=37, minutes=20)})
-    early_visit = log.model_copy(update={"handouts": [*log.handouts[:2], shifted, log.handouts[3]]})
+    at_early = START + timedelta(hours=37, minutes=20)
+    shifted = log.handouts[2].model_copy(update={"at": at_early})
+    samples = [s for s in log.samples if not (s.pack_id == "charged" and s.at > at_early)]
+    early_visit = log.model_copy(
+        update={"handouts": [*log.handouts[:2], shifted, log.handouts[3]], "samples": samples}
+    )
     delay = timedelta(minutes=30)
     for candidate in (log, early_visit):
         assert _plan(
@@ -128,9 +148,82 @@ def test_busy_future_chargers_cause_refusal_instead_of_cherry_picking():
                 }
             )
         )
+        log.samples.extend(_cover_samples(pack, 38, 72, soc=100))
 
     report = audit(log, load_params())
     assert report["bucket"] == "can't tell"
     assert report["conservative_soh_points"] is None
     assert report["central_soh_points"] is None
     assert any("more chargers" in reason for reason in report["reasons"])
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("conflict", ["soc", "on_site"])
+def test_conflicting_pack_samples_refuse_regardless_of_order(index, conflict):
+    log = _log()
+    base = log.samples[0]
+    update = {"soc_pct": 10} if conflict == "soc" else {"on_site": not base.on_site}
+    dup = base.model_copy(update={**update, "at": base.at.astimezone(IST)})
+    log.samples.insert(index, dup)
+
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("Conflicting pack telemetry" in reason for reason in report["reasons"])
+
+
+@pytest.mark.parametrize("index", [143, 144])
+def test_conflicting_ready_readings_refuse_regardless_of_order(index):
+    log = _log()
+    dup = log.ready[143].model_copy(update={"packs": 0, "at": log.ready[143].at.astimezone(IST)})
+    log.ready.insert(index, dup)
+
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("Conflicting ready-stock" in reason for reason in report["reasons"])
+
+
+def test_identical_duplicate_readings_across_timezones_leave_report_unchanged():
+    clean = audit(_log(), load_params())
+    log = _log()
+    log.samples.insert(
+        0, log.samples[0].model_copy(update={"at": log.samples[0].at.astimezone(IST)})
+    )
+    log.ready.insert(
+        143, log.ready[143].model_copy(update={"at": log.ready[143].at.astimezone(IST)})
+    )
+    assert audit(log, load_params()) == clean
+
+
+def test_disjoint_telemetry_pack_is_refused():
+    log = _log()
+    log.samples = [s for s in log.samples if s.pack_id != "charged"]
+
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("every scored pack" in reason for reason in report["reasons"])
+
+
+def test_mixed_covered_and_uncovered_scored_packs_refuse():
+    log = _log()
+    log.charges.append(
+        log.charges[0].model_copy(
+            update={
+                "pack_id": "uncovered",
+                "start": START + timedelta(hours=40),
+                "end": START + timedelta(hours=41),
+            }
+        )
+    )
+    log.handouts.append(Handout(at=START + timedelta(hours=43), pack_id="uncovered"))
+
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("every scored pack" in reason for reason in report["reasons"])
