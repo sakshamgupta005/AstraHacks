@@ -76,9 +76,9 @@ def test_held_out_driver_rows_are_disjoint_and_reliability_accounts_for_each_off
     predicted = []
 
     class TrackingModel(FollowThroughModel):
-        def __init__(self, training):
+        def __init__(self, training, **kwargs):
             fitted.extend(row.features.distance_km for row in training)
-            super().__init__(training)
+            super().__init__(training, **kwargs)
 
         def predict(self, features):
             predicted.extend(feature.distance_km for feature in features)
@@ -124,3 +124,22 @@ def test_probability_fit_handles_too_few_driver_groups_to_calibrate():
 
     assert model.calibration == "none"
     assert model.predict([unpaid])[0] < model.predict([paid])[0]
+
+
+def test_observed_target_arrivals_can_be_scored_independently_of_swaps():
+    rows = []
+    for driver in range(16):
+        for status in ("no_swap_observed", "swap_elsewhere", "declined", "swap_at_target"):
+            row = log_row(len(rows), status, status != "declined")
+            row["driver"] = driver
+            if status in ("no_swap_observed", "swap_elsewhere"):
+                row["follow_through"]["target_arrival_at"] = row["t"]
+            rows.append(row)
+    samples, _ = examples_from_log("smoke", rows)
+    swaps = evaluate_follow_through(samples)
+    visits = evaluate_follow_through(samples, outcome="visit")
+    assert visits["held_out_offers"] == swaps["held_out_offers"] == 16
+    assert visits["held_out_target_visits"] == 12
+    assert swaps["held_out_target_swaps"] == 4
+    assert visits["training_rate_baseline"]["reliability"][0]["observed_fraction"] == 0.75
+    assert swaps["training_rate_baseline"]["reliability"][0]["observed_fraction"] == 0.25

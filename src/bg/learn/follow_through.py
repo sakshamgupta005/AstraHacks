@@ -1,4 +1,4 @@
-"""Estimate the chance a look-ahead offer leads to a completed swap at its target."""
+"""Estimate observed target visits or completed swaps after a look-ahead offer."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import cos, log1p, sin, tau
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from sklearn.calibration import CalibratedClassifierCV
@@ -46,6 +46,18 @@ class Example:
     driver: tuple[str, int]
     features: OfferFeatures
     target_swap: bool
+    target_visit: bool = False
+
+
+Target = Literal["swap", "visit"]
+
+
+def _labels(rows: Sequence[Example], target: Target) -> np.ndarray:
+    if target == "visit":
+        return np.array([row.target_visit or row.target_swap for row in rows], dtype=bool)
+    if target != "swap":
+        raise ValueError("target must be swap or visit")
+    return np.array([row.target_swap for row in rows], dtype=bool)
 
 
 # A window fully observed without a completed swap is a negative for this target.
@@ -83,7 +95,9 @@ def examples_from_log(run_id: str, rows: Iterable[dict[str, Any]]) -> tuple[list
                 previous_offers=seen,
                 previous_accepts=yes,
             )
-            examples.append(Example((run_id, driver), features, LABELS[outcome]))
+            # A station report can establish arrival even if service failed there.
+            visited = row["follow_through"].get("target_arrival_at") is not None
+            examples.append(Example((run_id, driver), features, LABELS[outcome], visited))
         elif outcome in LABELS:
             counts["missing_distance"] += 1
         history[driver] = (seen + 1, yes + int(row["accepted"]))
@@ -93,10 +107,10 @@ def examples_from_log(run_id: str, rows: Iterable[dict[str, Any]]) -> tuple[list
 class FollowThroughModel:
     """Regularized logistic model with optional grouped sigmoid calibration."""
 
-    def __init__(self, training: Sequence[Example]) -> None:
-        target = np.array([sample.target_swap for sample in training], dtype=bool)
+    def __init__(self, training: Sequence[Example], *, outcome: Target = "swap") -> None:
+        target = _labels(training, outcome)
         if np.unique(target).size != 2:
-            raise ValueError("training needs examples both with and without a target swap")
+            raise ValueError(f"training needs examples both with and without a target {outcome}")
         features = [sample.features.values() for sample in training]
         pipeline = make_pipeline(StandardScaler(), LogisticRegression(max_iter=500))
         self._model = pipeline
@@ -146,7 +160,7 @@ def _driver_groups(examples: Sequence[Example]) -> np.ndarray:
 
 
 def evaluate_follow_through(
-    examples: Sequence[Example], *, holdout_fraction: float = 0.25
+    examples: Sequence[Example], *, holdout_fraction: float = 0.25, outcome: Target = "swap"
 ) -> dict[str, Any]:
     """Evaluate without allowing a driver's offers in both the train and holdout sets."""
     groups = _driver_groups(examples)
@@ -156,16 +170,17 @@ def evaluate_follow_through(
     train_idx, test_idx = next(split.split(groups, groups=groups))
     train = [examples[i] for i in train_idx]
     held_out = [examples[i] for i in test_idx]
-    model = FollowThroughModel(train)
-    actual = np.array([row.target_swap for row in held_out], dtype=bool)
+    model = FollowThroughModel(train, outcome=outcome)
+    actual = _labels(held_out, outcome)
     probability = model.predict([row.features for row in held_out])
-    rate = (sum(row.target_swap for row in train) + 1) / (len(train) + 2)
+    rate = (int(_labels(train, outcome).sum()) + 1) / (len(train) + 2)
     return {
         "train_drivers": int(np.unique(groups[train_idx]).size),
         "held_out_drivers": int(np.unique(groups[test_idx]).size),
         "train_offers": len(train),
         "held_out_offers": len(held_out),
-        "held_out_target_swaps": int(actual.sum()),
+        "held_out_target_swaps": sum(row.target_swap for row in held_out),
+        "held_out_target_visits": int(_labels(held_out, "visit").sum()),
         "calibration": model.calibration,
         "model": _score(actual, probability),
         "training_rate_baseline": _score(actual, np.full(actual.size, rate)),

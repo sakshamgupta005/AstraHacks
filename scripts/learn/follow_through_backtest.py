@@ -28,18 +28,28 @@ def main() -> None:
     parser.add_argument(
         "runs", nargs="+", type=Path, help="run directories containing offers.jsonl"
     )
+    parser.add_argument(
+        "--target",
+        choices=["swap", "visit"],
+        default="swap",
+        help="completed target swap or observed target visit (including unserved arrivals)",
+    )
     args = parser.parse_args()
     outcomes: Counter[str] = Counter()
     try:
         examples, outcomes = read_offer_exports(args.runs)
-        report = evaluate_follow_through(examples)
+        report = evaluate_follow_through(examples, outcome=args.target)
     except (OSError, ValueError, KeyError) as error:
         parser.error(f"{error}. Log outcomes read: {dict(outcomes)}")
 
     print(
         json.dumps(
             {
-                "target": "offer followed by a completed swap at its target",
+                "target": (
+                    "offer followed by an observed visit to its target"
+                    if args.target == "visit"
+                    else "offer followed by a completed swap at its target"
+                ),
                 "log_outcomes": outcomes,
                 **report,
             },
