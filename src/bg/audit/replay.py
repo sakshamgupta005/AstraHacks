@@ -145,6 +145,25 @@ def _scored_window_hours(charges, deadlines, segments):
     return scored_high, scored_observed, missing
 
 
+def _credited_high_charge_supported(charges, plans, segments) -> bool:
+    """Every delayed high-charge session needs high-charge telemetry across its credited delay."""
+    high_by_pack: dict[str, list[tuple[datetime, datetime]]] = {}
+    for plan in plans:
+        for session, delay in zip(charges, plan, strict=True):
+            if not delay or session.end_soc_pct < HIGH_SOC:
+                continue
+            pack = session.pack_id
+            if pack not in high_by_pack:
+                high_by_pack[pack] = _merge_intervals(
+                    [(a, b) for a, b, is_high in segments.get(pack, []) if is_high]
+                )
+            start = session.end.astimezone(UTC)
+            end = start + delay
+            if not any(a <= start and end <= b for a, b in high_by_pack[pack]):
+                return False
+    return True
+
+
 def _capacity_ok(windows, chargers: int) -> bool:
     events = [(start, 1) for start, _ in windows] + [(end, -1) for _, end in windows]
     active = 0
@@ -313,25 +332,22 @@ def audit(log: AuditLog, params: Params) -> dict[str, Any]:
         return report
 
     ep = EstimatorParams.from_params(params)
+    conservative_plan = _plan(log, charges, ready, handouts, timedelta(minutes=15))
+    central_plan = _plan(log, charges, ready, handouts, timedelta(minutes=30))
     conservative, moved_hours, conservative_reason = _score(
-        ep,
-        charges,
-        deadlines,
-        _plan(log, charges, ready, handouts, timedelta(minutes=15)),
-        log.chargers,
+        ep, charges, deadlines, conservative_plan, log.chargers
     )
     central, central_hours, central_reason = _score(
-        ep,
-        charges,
-        deadlines,
-        _plan(log, charges, ready, handouts, timedelta(minutes=30)),
-        log.chargers,
+        ep, charges, deadlines, central_plan, log.chargers
     )
     if conservative_reason or central_reason:
         if conservative_reason:
             reasons.append(f"Conservative estimate: {conservative_reason}")
         if central_reason:
             reasons.append(f"Central estimate: {central_reason}")
+        return report
+    if not _credited_high_charge_supported(charges, (conservative_plan, central_plan), segments):
+        reasons.append("Pack telemetry contradicts high charge during the credited delay interval.")
         return report
 
     assert conservative is not None and central is not None

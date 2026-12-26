@@ -227,3 +227,97 @@ def test_mixed_covered_and_uncovered_scored_packs_refuse():
     assert report["conservative_soh_points"] is None
     assert report["central_soh_points"] is None
     assert any("every scored pack" in reason for reason in report["reasons"])
+
+
+def test_low_telemetry_throughout_contradicts_high_charge():
+    log = _log()
+    log.samples = [
+        s.model_copy(update={"soc_pct": 40}) if s.pack_id == "charged" else s for s in log.samples
+    ]
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("contradicts high charge" in reason for reason in report["reasons"])
+
+
+@pytest.mark.parametrize("drop_min", [10, 20])
+def test_mid_delay_drop_refuses_both_estimates(drop_min):
+    log = _log()
+    drop_at = START + timedelta(hours=37, minutes=drop_min)
+    end = START + timedelta(hours=39)
+    samples = [s for s in log.samples if not (s.pack_id == "charged" and s.at >= drop_at)]
+    t = drop_at
+    while t < end:
+        samples.append(PackSample(at=t, pack_id="charged", soc_pct=40, on_site=True))
+        t += timedelta(minutes=30)
+    samples.append(PackSample(at=end, pack_id="charged", soc_pct=40, on_site=True))
+    log.samples = samples
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("contradicts high charge" in reason for reason in report["reasons"])
+
+
+def test_mixed_station_with_one_contradictory_pack_refuses():
+    log = _log()
+    log.charges.append(
+        log.charges[0].model_copy(
+            update={
+                "pack_id": "inconsistent",
+                "start": START + timedelta(hours=40),
+                "end": START + timedelta(hours=41),
+            }
+        )
+    )
+    log.handouts.append(Handout(at=START + timedelta(hours=43), pack_id="inconsistent"))
+    log.samples.extend(_cover_samples("inconsistent", 41, 43, soc=40))
+
+    report = audit(log, load_params())
+    assert report["bucket"] == "can't tell"
+    assert report["conservative_soh_points"] is None
+    assert report["central_soh_points"] is None
+    assert any("contradicts high charge" in reason for reason in report["reasons"])
+
+
+def test_drop_after_credited_interval_keeps_valid_saving():
+    log = _log()
+    drop_at = START + timedelta(hours=37, minutes=30)
+    log.samples = [
+        s.model_copy(update={"soc_pct": 40}) if (s.pack_id == "charged" and s.at >= drop_at) else s
+        for s in log.samples
+    ]
+    report = audit(log, load_params())
+    assert report["bucket"] == "clear saving"
+    assert report["reasons"] == []
+    assert 0 < report["conservative_soh_points"] < report["central_soh_points"]
+
+
+@pytest.mark.parametrize(
+    "high_s,expected",
+    [
+        (8999, "clear saving"),
+        (9000, "clear saving"),
+        (9001, "small saving"),
+        (18000, "small saving"),
+    ],
+)
+def test_clear_saving_ten_percent_cutoff_is_inclusive(high_s, expected):
+    log = _log()
+    end = START + timedelta(hours=37) + timedelta(seconds=high_s)
+    log.handouts = [
+        h.model_copy(update={"at": end}) if h.pack_id == "charged" else h for h in log.handouts
+    ]
+    samples = [s for s in log.samples if s.pack_id != "charged"]
+    t = START + timedelta(hours=37)
+    while t < end:
+        samples.append(PackSample(at=t, pack_id="charged", soc_pct=100, on_site=True))
+        t += timedelta(minutes=30)
+    samples.append(PackSample(at=end, pack_id="charged", soc_pct=100, on_site=True))
+    log.samples = samples
+
+    report = audit(log, load_params())
+    assert report["bucket"] == expected
+    assert report["reasons"] == []
+    assert 0 < report["conservative_soh_points"] < report["central_soh_points"]
