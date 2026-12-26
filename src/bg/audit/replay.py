@@ -146,7 +146,15 @@ def _scored_window_hours(charges, deadlines, segments):
 
 
 def _credited_high_charge_supported(charges, plans, segments) -> bool:
-    """Every delayed high-charge session needs high-charge telemetry across its credited delay."""
+    """Reject low on-site readings at any high-charge end and require high charge across delays."""
+    for session in charges:
+        if session.end_soc_pct < HIGH_SOC:
+            continue
+        end_utc = session.end.astimezone(UTC)
+        if any(
+            not is_high and a <= end_utc < b for a, b, is_high in segments.get(session.pack_id, [])
+        ):
+            return False
     high_by_pack: dict[str, list[tuple[datetime, datetime]]] = {}
     for plan in plans:
         for session, delay in zip(charges, plan, strict=True):
@@ -348,6 +356,12 @@ def audit(log: AuditLog, params: Params) -> dict[str, Any]:
         return report
     if not _credited_high_charge_supported(charges, (conservative_plan, central_plan), segments):
         reasons.append("Pack telemetry contradicts high charge during the credited delay interval.")
+        return report
+    if not _credited_high_charge_supported(charges, (conservative_plan, central_plan), segments):
+        reasons.append(
+            "Pack telemetry contradicts high charge at session end or during the "
+            "credited delay interval."
+        )
         return report
 
     assert conservative is not None and central is not None

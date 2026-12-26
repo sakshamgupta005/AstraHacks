@@ -321,3 +321,40 @@ def test_clear_saving_ten_percent_cutoff_is_inclusive(high_s, expected):
     assert report["bucket"] == expected
     assert report["reasons"] == []
     assert 0 < report["conservative_soh_points"] < report["central_soh_points"]
+
+
+def _with_early_charge(soc: float, only_early: bool) -> AuditLog:
+    log = _log()
+    early = log.charges[0].model_copy(
+        update={
+            "pack_id": "early",
+            "start": START + timedelta(hours=4),
+            "end": START + timedelta(hours=5),
+        }
+    )
+    log.charges = [early] if only_early else [early, *log.charges]
+    log.handouts[0] = log.handouts[0].model_copy(update={"pack_id": "early"})
+    log.samples.extend(_cover_samples("early", 5, 6, soc=soc))
+    return log
+
+
+@pytest.mark.parametrize(
+    "only_early,soc,expected,refused",
+    [
+        (False, 100, "small saving", False),
+        (False, 40, "can't tell", True),
+        (True, 100, "can't tell", False),
+        (True, 40, "can't tell", True),
+    ],
+)
+def test_undelayed_high_charge_end_rejects_low_telemetry(only_early, soc, expected, refused):
+    report = audit(_with_early_charge(soc, only_early), load_params())
+    assert report["bucket"] == expected
+    if expected == "can't tell":
+        assert report["conservative_soh_points"] is None
+        assert report["central_soh_points"] is None
+    if refused:
+        assert any("contradicts high charge" in reason for reason in report["reasons"])
+    elif expected == "small saving":
+        assert report["reasons"] == []
+        assert 0 < report["conservative_soh_points"] < report["central_soh_points"]
