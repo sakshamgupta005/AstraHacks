@@ -121,3 +121,58 @@ def test_logger_preserves_decisions_and_writes_schema(tmp_path, monkeypatch):
     assert rows[1]["start"] == [] and rows[1]["fallback"] is False
     assert rows[2]["start"] is None and rows[2]["fallback"] is True
     assert rows[2]["solve_s"] == 0.12
+
+
+def test_logger_rejects_used_folder_and_preserves_files(tmp_path):
+    p = load_params()
+    knobs_p = tmp_path / "knobs.json"
+    log_p = tmp_path / "mpc_decisions.jsonl"
+
+    # Both exist
+    knobs_p.write_text('{"keep": 1}', encoding="utf-8")
+    log_p.write_text('{"keep": 2}\n', encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        P.MPCPlanner(p, log_dir=tmp_path, run_id="reuse")
+    assert knobs_p.read_text(encoding="utf-8") == '{"keep": 1}'
+    assert log_p.read_text(encoding="utf-8") == '{"keep": 2}\n'
+
+    # Only knobs.json exists
+    log_p.unlink()
+    with pytest.raises(FileExistsError):
+        P.MPCPlanner(p, log_dir=tmp_path, run_id="reuse_knobs")
+    assert knobs_p.read_text(encoding="utf-8") == '{"keep": 1}'
+    assert not log_p.exists()
+
+    # Only mpc_decisions.jsonl exists
+    knobs_p.unlink()
+    log_p.write_text('{"keep": 3}\n', encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        P.MPCPlanner(p, log_dir=tmp_path, run_id="reuse_log")
+    assert not knobs_p.exists()
+    assert log_p.read_text(encoding="utf-8") == '{"keep": 3}\n'
+
+
+def test_brain_policy_wires_mpc_logger_and_rejects_used_folder(tmp_path):
+    from bg.brain.pipeline import BrainPolicy
+
+    p = load_params()
+    bp = BrainPolicy(
+        SimpleNamespace(),
+        p,
+        flags={"mpc": True},
+        mpc_log_dir=tmp_path,
+        mpc_run_id="bp_s702",
+    )
+    assert bp.b_mpc_log_dir == tmp_path
+    assert bp.b_mpc_run_id == "bp_s702"
+
+    # Once a log file exists, constructing BrainPolicy fails immediately before simulation
+    (tmp_path / "knobs.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        BrainPolicy(
+            SimpleNamespace(),
+            p,
+            flags={"mpc": True},
+            mpc_log_dir=tmp_path,
+            mpc_run_id="bp_s703",
+        )

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -80,6 +81,8 @@ class BrainPolicy:
         flags: dict[str, bool] | None = None,
         costs: Costs | None = None,
         record: bool = False,
+        mpc_log_dir: str | Path | None = None,
+        mpc_run_id: str | None = None,
     ):
         self.proposer = proposer
         self.b_flags = {k: bool((flags or {}).get(k, False)) for k in FLAGS}
@@ -108,6 +111,12 @@ class BrainPolicy:
         self.b_mpc = None  # MPCPlanner, built on first use
         self.b_mpc_next: dict[int, float] = {}
         self.b_mpc_every = float(params("forecast.refresh_min")) * 60.0
+        self.b_mpc_log_dir = mpc_log_dir
+        self.b_mpc_run_id = mpc_run_id
+        if mpc_log_dir is not None:
+            from bg.brain.mpc.planner import prepare_log_paths
+
+            prepare_log_paths(mpc_log_dir, mpc_run_id)  # fail before simulation starts
         # passive forecast check (decides nothing): hourly P50 / P90 per station vs completed
         # swaps + observable lost demand, kept in every arm so arms score on the same target
         self.b_eval_pred: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
@@ -340,7 +349,12 @@ class BrainPolicy:
         if self.b_mpc is None:
             from bg.brain.mpc.planner import MPCPlanner
 
-            self.b_mpc = MPCPlanner(self.b_params, costs=self.b_costs)
+            self.b_mpc = MPCPlanner(
+                self.b_params,
+                costs=self.b_costs,
+                log_dir=self.b_mpc_log_dir,
+                run_id=self.b_mpc_run_id,
+            )
         comply = getattr(self.proposer, "complies", lambda b: True)
         keep = [c for c in mine if not comply(c.battery)]
         for c in mine:

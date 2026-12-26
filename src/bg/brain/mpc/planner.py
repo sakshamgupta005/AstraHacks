@@ -50,6 +50,17 @@ def demand_slots(paths: np.ndarray, start_min: float, T: int, slot_min: float) -
     return out[:, :T]
 
 
+def prepare_log_paths(log_dir: str | Path, run_id: str | None) -> tuple[Path, Path]:
+    """Validate an unused MPC log folder before creating or writing any file."""
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("run_id must be a non-empty string when log_dir is set")
+    out = Path(log_dir)
+    knobs_file, log_file = out / "knobs.json", out / "mpc_decisions.jsonl"
+    if knobs_file.exists() or log_file.exists():
+        raise FileExistsError(f"MPC log already exists in {out}; use a fresh folder per run")
+    return knobs_file, log_file
+
+
 class MPCPlanner:
     def __init__(
         self,
@@ -70,12 +81,10 @@ class MPCPlanner:
         self.run_id = run_id
         self._log_file: Path | None = None
         if log_dir is not None:
-            if not isinstance(run_id, str) or not run_id:
-                raise ValueError("run_id must be a non-empty string when log_dir is set")
-            out = Path(log_dir)
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "knobs.json").write_text(json.dumps(asdict(self.k), indent=2), encoding="utf-8")
-            self._log_file = out / "mpc_decisions.jsonl"
+            knobs_file, log_file = prepare_log_paths(log_dir, run_id)
+            knobs_file.parent.mkdir(parents=True, exist_ok=True)
+            knobs_file.write_text(json.dumps(asdict(self.k), indent=2), encoding="utf-8")
+            self._log_file = log_file
 
     def _log_decision(
         self,

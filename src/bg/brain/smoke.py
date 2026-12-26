@@ -1,6 +1,7 @@
 """Smoke run: Guardian wrapped in BrainPolicy, with the Session 9 probes.
 
-    uv run python -m bg.brain.smoke [--flags a,b] [--stockout 60] [--no-alt] [--record] -- \
+    uv run python -m bg.brain.smoke [--flags a,b] [--stockout 60] [--no-alt] [--record] \
+        [--mpc-log-dir DIR [--mpc-run-id ID]] -- \
         --seed 43 \
         --batteries 8000 --drivers 1852 --stations 44 --days 7 --stock-by-demand \
         --policy scheduler --level 4 --nudges full --out data/brain/smoke_x
@@ -27,6 +28,10 @@ def main() -> None:
         return own[own.index(name) + 1] if name in own else default
 
     flags = {k: True for k in (opt("--flags", "") or "").split(",") if k}
+    mpc_log_dir = opt("--mpc-log-dir")
+    mpc_run_id = opt("--mpc-run-id")
+    if mpc_log_dir is not None and not mpc_run_id and "--out" in rest:
+        mpc_run_id = Path(rest[rest.index("--out") + 1]).name
     sys.path.insert(0, str(ROOT / "scripts"))
     import part1_probe as P  # noqa: PLC0415
     import sim_v2_run as R  # noqa: PLC0415
@@ -42,7 +47,15 @@ def main() -> None:
                 alt_discount=1.0 if "--no-alt" in own else Costs.alt_discount,
                 pack_rupees=float(params("ledger.money.pack_cost_rupees")),
             )
-            b = BrainPolicy(inner_cls(params, *a), params, flags, costs, "--record" in own)
+            b = BrainPolicy(
+                inner_cls(params, *a),
+                params,
+                flags,
+                costs,
+                "--record" in own,
+                mpc_log_dir=mpc_log_dir,
+                mpc_run_id=mpc_run_id,
+            )
             held["b"] = b
             return b
 
