@@ -63,12 +63,24 @@ def radar(
     return flags
 
 
-def score(flags: dict, truth: list[dict]) -> dict:
-    """Station-day precision and recall against the planted answer key."""
+def score(
+    flags: dict,
+    truth: list[dict],
+    *,
+    observed_days: set[tuple[int, int]] | None = None,
+    review_rupees: float | None = None,
+) -> dict:
+    """Score after detection against independent station-day evaluation labels.
+
+    For Part 12 pass the complete labeled station-day panel. Treat each day without
+    a positive label in the panel as clean. A shop with any planted incident is excluded
+    from the always-honest shop denominator. Review cost is an input assumption
+    per false station-day alert, including clean days at sometimes-flagged shops.
+    """
     tset = {(int(x["station"]), int(x["day"])) for x in truth}
     fset = set(flags)
     tp = fset & tset
-    return {
+    result = {
         "flagged": len(fset),
         "planted": len(tset),
         "true_pos": len(tp),
@@ -79,3 +91,28 @@ def score(flags: dict, truth: list[dict]) -> dict:
             for x in truth
         ],
     }
+    if observed_days is None:
+        if review_rupees is not None:
+            raise ValueError("review cost requires an observed station-day panel")
+        return result
+    if not observed_days or not (tset | fset) <= observed_days:
+        raise ValueError("the observed panel must cover every incident and alert")
+    if review_rupees is not None and (not np.isfinite(review_rupees) or review_rupees < 0):
+        raise ValueError("review cost must be finite and nonnegative")
+    honest = {s for s, _ in observed_days} - {s for s, _ in tset}
+    false_days = fset - tset
+    accused = {s for s, _ in false_days} & honest
+    result.update(
+        precision=len(tp) / len(fset) if fset else None,
+        recall=len(tp) / len(tset) if tset else None,
+        observed_station_days=len(observed_days),
+        false_alert_days=len(false_days),
+        missed_days=len(tset - fset),
+        honest_shops=len(honest),
+        honest_shops_flagged=len(accused),
+        flagged_per_100_honest_shops=100 * len(accused) / len(honest) if honest else None,
+        false_alert_review_rupees=len(false_days) * review_rupees
+        if review_rupees is not None
+        else None,
+    )
+    return result

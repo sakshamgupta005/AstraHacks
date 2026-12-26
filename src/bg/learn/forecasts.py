@@ -9,6 +9,7 @@ regression for acceptance. A forecast that does not beat its baseline is not use
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TypedDict
 
 import lightgbm as lgb
 import numpy as np
@@ -16,7 +17,16 @@ from scipy.stats import poisson
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-LGB = {
+
+class _LightGBMDefaults(TypedDict):
+    n_estimators: int
+    learning_rate: float
+    num_leaves: int
+    min_child_samples: int
+    verbose: int
+
+
+LGB: _LightGBMDefaults = {
     "n_estimators": 200,
     "learning_rate": 0.05,
     "num_leaves": 15,
